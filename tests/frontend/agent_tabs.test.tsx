@@ -10,6 +10,7 @@ import Chat, { ChatHeader } from '../../src/frontend/chat/Chat';
 import { Session } from '../../src/agent_runtime/session';
 import { rememberListedModels } from '../../src/agent_runtime/providers/catalog';
 import { textOf } from '../../src/agent_runtime/types';
+import { toolCallBlockFrom } from '../../src/agent_runtime/runtime/runtime';
 import { bindScriptedRuntime, unbindRuntime } from '../support/runtime';
 import { saveSessionSnapshot, loadSessionSnapshot } from '../../src/persistence/sessions';
 import { pendingApprovals, requestPermission, resolveApproval } from '../../src/agent_runtime/permissions/approvals';
@@ -162,7 +163,7 @@ test('a background approval marks its agent without taking over the selected inp
   const session = new Session(); session.addParticipant('reviewer', 'claude-sonnet-5');
   const chat = screen(session);
   const approval = requestPermission({ sessionId: session.getId(), requester: { participant: 'reviewer' } }, {
-    sessionId: 'runtime', toolCall: { toolCallId: 'background-write', title: 'Write reviewed file', kind: 'edit' },
+    toolCall: toolCallBlockFrom({ toolCallId: 'background-write', title: 'Write reviewed file', kind: 'edit' }),
     options: [{ optionId: 'allow', name: 'Allow once', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }],
   });
   try {

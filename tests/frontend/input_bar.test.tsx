@@ -32,6 +32,7 @@ import { notifySubagents, type SubagentRun } from '../../src/agent_runtime/tools
 import type { ImageBlock, MessageBlock, ToolCallBlock } from '../../src/agent_runtime/types';
 import { pressAt, releaseAt } from '../../src/frontend/interaction/clickable';
 import stringWidth from 'string-width';
+import { toolCallBlockFrom } from '../../src/agent_runtime/runtime/runtime';
 import { bindScriptedRuntime, unbindRuntime } from '../support/runtime';
 import { editInExternalEditor } from '../../src/frontend/chat/externalEditor';
 
@@ -629,7 +630,7 @@ describe('approval prompt', () => {
   test.each(['allow_once', 'reject_always'] as const)('denial cancels only the request when the vendor offers only %s', async kind => {
     const sessionId = 'approval-without-reject';
     const response = requestPermission({ sessionId, requester: { participant: 'sirus' } }, {
-      sessionId: 'runtime', toolCall: { toolCallId: 'allow-only-call', title: 'Write file' },
+      toolCall: toolCallBlockFrom({ toolCallId: 'allow-only-call', title: 'Write file' }),
       options: [{ optionId: 'only-option', name: 'Only option', kind }],
     });
     const [request] = pendingApprovals(sessionId);

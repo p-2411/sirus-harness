@@ -5,6 +5,7 @@ import { join } from 'path';
 import { Session, type SessionStatus } from '../../src/agent_runtime/session';
 import type { RequestPermissionResponse } from '@agentclientprotocol/sdk';
 import { pendingApprovals, requestPermission, resolveApproval } from '../../src/agent_runtime/permissions/approvals';
+import { toolCallBlockFrom } from '../../src/agent_runtime/runtime/runtime';
 import { isMemoryAccessEnabled, setMemoryAccessEnabled } from '../../src/agent_runtime/memory-access';
 import { openSettings } from '../../src/persistence/settings';
 import { notificationMode, setNotificationMode, shouldNotify, terminalNotificationSequence } from '../../src/frontend/terminal/notifications';
@@ -196,8 +197,7 @@ describe('notification event subscriptions', () => {
     const request = (id: string) => requestPermission(
       { sessionId: session.getId(), requester: { participant: 'reviewer' } },
       {
-        sessionId: 'acp-session',
-        toolCall: { toolCallId: id, kind: 'edit', title: 'example.txt', rawInput: { path: 'example.txt' } },
+        toolCall: toolCallBlockFrom({ toolCallId: id, kind: 'edit', title: 'example.txt', rawInput: { path: 'example.txt' } }),
         options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
       },
     );

@@ -22,6 +22,7 @@ import {
   resolveApproval,
 } from '../../src/agent_runtime/permissions/approvals';
 import type { ToolCallBlock } from '../../src/agent_runtime/types';
+import { toolCallBlockFrom } from '../../src/agent_runtime/runtime/runtime';
 import { bindScriptedRuntime, unbindRuntime } from '../support/runtime';
 
 afterAll(() => stopSirusMcpServer());
@@ -218,8 +219,7 @@ test('tool approval indicators do not leak between sessions reusing a call ID', 
   const pending = requestPermission(
     { sessionId: second.getId(), requester: { participant: 'sirus' } },
     {
-      sessionId: 'acp-session',
-      toolCall: { toolCallId: call.id, kind: 'edit', title: 'example.txt' },
+      toolCall: toolCallBlockFrom({ toolCallId: call.id, kind: 'edit', title: 'example.txt' }),
       options: [{ optionId: 'reject', name: 'No', kind: 'reject_once' }],
     },
   );
@@ -246,8 +246,7 @@ test('a denial with no reject option to pick answers cancelled, never an allow',
   const answer = requestPermission(
     { sessionId, requester: { participant: 'sirus' } },
     {
-      sessionId: 'acp-session',
-      toolCall: { toolCallId: 'deny-call', kind: 'edit', title: 'example.txt' },
+      toolCall: toolCallBlockFrom({ toolCallId: 'deny-call', kind: 'edit', title: 'example.txt' }),
       options: [
         { optionId: 'once', name: 'Yes', kind: 'allow_once' },
         { optionId: 'always', name: 'Yes, and don’t ask again', kind: 'allow_always' },

@@ -1,9 +1,8 @@
 import type {
   CreateElicitationRequest,
   CreateElicitationResponse,
-  RequestPermissionRequest,
+  PermissionOption,
   RequestPermissionResponse,
-  SessionMode,
   StopReason,
   ToolCall,
   ToolCallUpdate,
@@ -33,12 +32,6 @@ import { UnavailableModelError } from './errors';
 // Everything above this file is written once against these shapes; a vendor
 // is a launch spec (`./launch`) and the ACP client (`./acp`) is the only code
 // that speaks the wire protocol.
-
-// The tags both adapters put on a session mode's `_meta.kind`, and what
-// Sirus's own modes map onto.
-const VENDOR_MODE_KINDS = ['standard', 'auto_review', 'full_access'] as const;
-
-export type ModeKind = typeof VENDOR_MODE_KINDS[number];
 
 // Where a compaction the runtime reports stands.
 export const COMPACTION_STATUSES = ['in_progress', 'completed', 'failed', 'cancelled'] as const;
@@ -78,13 +71,24 @@ export interface RuntimeOptions {
   permissionMode: PermissionMode;
   // Whatever the vendor escalates arrives here. A cancelled prompt must
   // answer `{ outcome: 'cancelled' }`; the signal is the prompt's.
-  onPermission: (request: RequestPermissionRequest, signal: AbortSignal) => Promise<RequestPermissionResponse>;
+  onPermission: (request: PermissionRequest, signal: AbortSignal) => Promise<RequestPermissionResponse>;
   // A question the agent puts to the user, as a form: Claude's
   // AskUserQuestion, Codex's request_user_input, an MCP server's form. A
   // runtime without it declines them. The signal is the prompt's.
   onElicitation?: (request: CreateElicitationRequest, signal: AbortSignal) => Promise<CreateElicitationResponse>;
   // Every `session/update` the runtime received, already reduced.
   onUpdate: (update: RuntimeUpdate) => void;
+}
+
+// What the vendor asks the user to approve. The call is the runtime's own
+// block for it, the request's fields laid over what the vendor reported of
+// the call before asking: the protocol's request carries a partial update, and
+// an adapter that has already sent the diff, the plan or the command does not
+// send it again. Nothing downstream reads the raw request.
+export interface PermissionRequest {
+  toolCall: ToolCallBlock;
+  // The vendor's options, in its order.
+  options: PermissionOption[];
 }
 
 // What the vendor is told about a request nobody will answer: a permission
@@ -140,9 +144,8 @@ export type RuntimeUpdate =
   // What the turn used, once it has ended.
   | { type: 'usage'; usage: TurnUsage }
   | { type: 'compaction'; status: 'in_progress' | 'completed' | 'failed' | 'cancelled'; summary?: string }
-  // The vendor changed the session's mode, on request or on its own. Kind is
-  // null when the vendor did not tag the mode.
-  | { type: 'mode'; modeId: string; kind: ModeKind | null }
+  // The vendor changed the session's mode, on request or on its own.
+  | ({ type: 'mode' } & VendorMode)
   // The slash commands the vendor's harness offers now, the whole list.
   | { type: 'commands'; commands: NativeCommand[] }
   // The models the vendor's harness offers, as its session opened.
@@ -156,6 +159,16 @@ export type RuntimeUpdate =
   | { type: 'mcp_servers'; servers: McpServerState[] }
   // The agent's plan, the whole of it: Claude's todo list, Codex's plan.
   | { type: 'plan'; entries: PlanEntry[] };
+
+// The mode a vendor's session is in: its id and name for it, and which of
+// Sirus's three modes that is. `permissionMode` is null for one of the vendor's
+// own that Sirus has no mode for, such as Claude's plan or accept-edits: the
+// session is then not on the mode Sirus asked for, and is reported as such.
+export interface VendorMode {
+  modeId: string;
+  name: string;
+  permissionMode: PermissionMode | null;
+}
 
 export interface McpServerState {
   name: string;
@@ -198,8 +211,8 @@ export interface Runtime {
   // The vendor's persisted session/thread id, including for owner forks.
   readonly sessionId: string;
   readonly model: string;
-  // The vendor's modes as `session/new` returned them, in the vendor's order.
-  readonly modes: readonly SessionMode[];
+  // The mode the vendor's session is in now.
+  readonly mode: VendorMode;
   // The latest usage update, or null before the first.
   readonly context: ContextUsage | null;
   // True once this runtime can take no more prompts: its process ended, it
@@ -209,10 +222,11 @@ export interface Runtime {
   // the signal sends `session/cancel` and rejects with the abort reason. Any
   // other rejection means the runtime is lost and must be rebuilt.
   prompt(input: PromptInput, signal: AbortSignal): Promise<PromptResult>;
-  // `session/set_mode` to the vendor mode whose kind matches Sirus's mode.
-  // Resolves to the mode the vendor settled on, which may differ (Claude drops
-  // to manual when the model lacks auto mode).
-  setPermissionMode(mode: PermissionMode): Promise<{ modeId: string; kind: ModeKind | null }>;
+  // `session/set_mode` to the vendor mode the launch spec maps Sirus's mode to.
+  // Resolves to the mode the vendor settled on, which may differ: Claude drops
+  // to accept-edits when the model lacks auto mode, and a vendor that does not
+  // offer the mode at all stays where it was.
+  setPermissionMode(mode: PermissionMode): Promise<VendorMode>;
   // `session/set_config_option` for the model. False when the option cannot
   // apply, in which case the caller rebuilds the runtime.
   setModel(model: string): Promise<boolean>;
@@ -314,26 +328,6 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     return trackRuntime(runtime);
   }).finally(() => starting.delete(controller));
   return abortable(started, signal);
-}
-
-// The kind of vendor mode each of Sirus's modes maps onto.
-export const MODE_KINDS: Record<PermissionMode, ModeKind> = {
-  ask: 'standard',
-  auto: 'auto_review',
-  bypass: 'full_access',
-};
-
-// The kind a vendor tagged its mode with; null for an untagged mode or a tag
-// Sirus has no mode for.
-export function modeKindOf(mode: SessionMode): ModeKind | null {
-  const kind = mode._meta?.kind;
-  return (VENDOR_MODE_KINDS as readonly unknown[]).includes(kind) ? kind as ModeKind : null;
-}
-
-// The first vendor mode of the kind Sirus's mode maps onto, in the vendor's
-// order; null when the vendor offers none of that kind.
-export function vendorModeFor(mode: PermissionMode, available: readonly SessionMode[]): SessionMode | null {
-  return available.find(candidate => modeKindOf(candidate) === MODE_KINDS[mode]) ?? null;
 }
 
 // ACP tool calls into the block the transcript records. A `tool_call`

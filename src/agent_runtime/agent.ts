@@ -3,7 +3,6 @@ import { statSync } from 'fs';
 import type {
   CreateElicitationRequest,
   CreateElicitationResponse,
-  RequestPermissionRequest,
   RequestPermissionResponse,
 } from '@agentclientprotocol/sdk';
 import { abortable, abortReason, errorMessage, isAbortError, throwIfAborted, TurnCancelledError } from '../abort';
@@ -14,17 +13,18 @@ import { DEFAULT_MODEL, listedSpelling, modelFacts, rememberListedModels, rememb
 import { sourceEnvironment, sourceProfileHome } from './providers/profiles';
 import { maskKeys, type Source } from './providers/sources';
 import { turnFailure, type TurnFailure } from './runtime/errors';
+import { startingMode } from './runtime/launch';
 import {
   createRuntime,
-  MODE_KINDS,
   runtimeGeneration,
   trackRuntime,
   type BackgroundTask,
   type McpServerState,
-  type ModeKind,
+  type PermissionRequest,
   type Runtime,
   type RuntimeOptions,
   type RuntimeUpdate,
+  type VendorMode,
 } from './runtime/runtime';
 import { isReportingCommand, rememberNativeCommands } from './runtime/commands';
 import { Transcript, transcriptText } from './session/transcript';
@@ -72,7 +72,7 @@ export interface RuntimeHost {
   // The Sirus MCP server entry for this agent's runtime, or null for none.
   mcpServer(agent: SessionAgent): Promise<RuntimeOptions['mcpServer']>;
   permissionMode(): PermissionMode;
-  requestPermission(agent: SessionAgent, request: RequestPermissionRequest, signal: AbortSignal): Promise<RequestPermissionResponse>;
+  requestPermission(agent: SessionAgent, request: PermissionRequest, signal: AbortSignal): Promise<RequestPermissionResponse>;
   requestAnswers(agent: SessionAgent, request: CreateElicitationRequest, signal: AbortSignal): Promise<CreateElicitationResponse>;
   // A notice received between turns has no transcript entry to sit in.
   notice(agent: SessionAgent, notice: NoticeBlock): void;
@@ -413,14 +413,16 @@ export class SessionAgent {
     try {
       const mcpServer = await abortable(this.host.mcpServer(this), signal);
       throwIfAborted(signal);
+      const readOnly = readOnlyTools(this.definition?.tools);
+      const permissionMode = this.host.permissionMode();
       const forked = await source.fork({
         directory: this.host.directory,
         model: this.model,
         thinkingLevel: this.thinkingLevel,
         systemPrompt: this.systemPrompt(),
         tools: this.definition?.tools,
-        readOnly: readOnlyTools(this.definition?.tools),
-        permissionMode: this.host.permissionMode(),
+        readOnly,
+        permissionMode,
         mcpServer,
         setupSignal: signal,
         onPermission: (request, promptSignal) => this.askPermission(request, promptSignal),
@@ -431,6 +433,7 @@ export class SessionAgent {
         forked.dispose();
         throw abortReason(signal);
       }
+      this.noteMode(startingMode({ readOnly, permissionMode }), forked.mode, false);
       this.runtime = trackRuntime(forked);
       this.generation = runtimeGeneration();
       // The fork runs on the credential the owner's process was started on,
@@ -613,7 +616,9 @@ export class SessionAgent {
     if (this.vendor === 'gpt' && readOnlyTools(this.definition?.tools)) mode = 'ask';
     void runtime.setPermissionMode(mode)
       .then(settled => this.noteMode(mode, settled, false))
-      .catch(() => { /* the vendor keeps its mode; the notice, if any, stands */ });
+      // A vendor that refuses the switch keeps its mode, and the row says so; a
+      // lost runtime is replaced in the session's mode, which is noted then.
+      .catch(() => { if (!runtime.lost) this.noteMode(mode, runtime.mode, false); });
   }
 
   private get vendor(): Vendor {
@@ -729,10 +734,16 @@ export class SessionAgent {
           runtime = await createRuntime(options);
         }
         try {
+          // The runtime was started in the mode the session had then, and the
+          // vendor may not have taken it; if the session's mode has moved
+          // since, it is asked for the new one.
+          let mode = startingMode(options);
+          let settled = runtime.mode;
           if (permissionMode !== this.host.permissionMode()) {
-            const mode = vendor === 'gpt' && readOnlyTools(this.definition?.tools) ? 'ask' : this.host.permissionMode();
-            this.noteMode(mode, await runtime.setPermissionMode(mode), false);
+            mode = vendor === 'gpt' && readOnlyTools(this.definition?.tools) ? 'ask' : this.host.permissionMode();
+            settled = await runtime.setPermissionMode(mode);
           }
+          this.noteMode(mode, settled, false);
           if (thinkingLevel !== this.thinkingLevel) await runtime.setThinkingLevel(this.thinkingLevel);
         } catch (error) {
           runtime.dispose();
@@ -842,7 +853,7 @@ export class SessionAgent {
     }
   }
 
-  private askPermission(request: RequestPermissionRequest, signal: AbortSignal): Promise<RequestPermissionResponse> {
+  private askPermission(request: PermissionRequest, signal: AbortSignal): Promise<RequestPermissionResponse> {
     return this.waitOnUser(() => this.host.requestPermission(this, request, signal));
   }
 
@@ -950,16 +961,12 @@ export class SessionAgent {
   // not take the one asked for (the model lacks it, or the user's settings
   // switch it off), or the agent moved on its own, as Claude does to the
   // mode picked when a plan is approved.
-  private noteMode(
-    requested: PermissionMode,
-    settled: { modeId: string; kind: ModeKind | null },
-    byVendor: boolean,
-  ): void {
-    const honoured = settled.kind === null || settled.kind === MODE_KINDS[requested];
-    const mode = this.runtime?.modes.find(candidate => candidate.id === settled.modeId)?.name ?? settled.modeId;
-    if (honoured) this.modeNotice = null;
-    else if (byVendor) this.modeNotice = `@${this.name} switched to ${mode}; the session is on ${PERMISSION_MODE_NAMES[requested]}`;
-    else this.modeNotice = `${PERMISSION_MODE_NAMES[requested]} is unavailable to @${this.name}, which is on ${mode}`;
+  private noteMode(requested: PermissionMode, settled: VendorMode, byVendor: boolean): void {
+    // A mode of the vendor's own that Sirus has none for (Claude's plan) is not
+    // the one asked for, whatever else is known about it.
+    if (settled.permissionMode === requested) this.modeNotice = null;
+    else if (byVendor) this.modeNotice = `@${this.name} switched to ${settled.name}; the session is on ${PERMISSION_MODE_NAMES[requested]}`;
+    else this.modeNotice = `${PERMISSION_MODE_NAMES[requested]} is unavailable to @${this.name}, which is on ${settled.name}`;
   }
 
   async spawnSubagent(prompt: string, options: SpawnOptions = {}, callId?: string, signal?: AbortSignal): Promise<SubagentRun> {

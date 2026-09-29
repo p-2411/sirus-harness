@@ -5,7 +5,7 @@ import path from 'path';
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
 import { TurnCancelledError } from '../../src/abort';
 import { startAcpRuntime } from '../../src/agent_runtime/runtime/acp';
-import type { Launch } from '../../src/agent_runtime/runtime/launch';
+import { CLAUDE_MODES, type Launch } from '../../src/agent_runtime/runtime/launch';
 import type { RuntimeOptions, RuntimeUpdate } from '../../src/agent_runtime/runtime/runtime';
 
 // The ACP client against a stand-in for a vendor's adapter, run as a real
@@ -70,6 +70,7 @@ function standIn(script: { hang?: string; prompts?: Step[][]; forkDelayMs?: numb
     args: ['-e', STAND_IN_ADAPTER],
     env: { ...process.env, STAND_IN_SCRIPT: JSON.stringify(script), STAND_IN_PID_FILE: path.join(directory, 'pid'), STAND_IN_CLOSE_FILE: path.join(directory, 'closed') },
     mode: 'ask',
+    modes: CLAUDE_MODES,
     session: () => ({ mcpServers: [] }),
     forkNeedsResume: false,
   };

@@ -66,12 +66,17 @@ function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value : undefined;
 }
 
-// The question a free-text field adds an answer to, when it is one:
-// claude-agent-acp marks it `_askUserQuestionCustomAnswer`, codex-acp
-// `codex.role: "user_note"`.
+// The question a free-text field adds an answer to, when it is one. The one
+// place the marker is read, because each adapter has its own: claude-agent-acp
+// sends `jetbrains.air.customAnswer` to a client that declares the AIR
+// extension, as Sirus does for background tasks, and no marker to any other;
+// codex-acp sends `codex.role: "user_note"`. A field marked some other way is
+// asked as a question of its own, and its answer reaches the vendor all the
+// same.
 function otherFieldOf(schema: Record<string, unknown>): string | undefined {
   const meta = isRecord(schema._meta) ? schema._meta : {};
-  const claude = meta._askUserQuestionCustomAnswer;
+  const air = isRecord(meta.jetbrains) && isRecord(meta.jetbrains.air) ? meta.jetbrains.air : {};
+  const claude = air.customAnswer;
   if (isRecord(claude) && claude.isCustomAnswer === true && typeof claude.questionId === 'string') return claude.questionId;
   const codex = meta.codex;
   if (isRecord(codex) && codex.role === 'user_note' && typeof codex.questionId === 'string') return codex.questionId;

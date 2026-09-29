@@ -2,10 +2,9 @@ import crypto from 'crypto';
 import type {
   PermissionOption,
   PermissionOptionKind,
-  RequestPermissionRequest,
   RequestPermissionResponse,
 } from '@agentclientprotocol/sdk';
-import { PERMISSION_CANCELLED, toolCallBlockFrom } from '../runtime/runtime';
+import { PERMISSION_CANCELLED, type PermissionRequest } from '../runtime/runtime';
 import { findSubagent } from '../tools/subagents';
 import type { ToolCallBlock } from '../types';
 import type { PermissionContext } from './policy';
@@ -34,8 +33,9 @@ export interface ApprovalRequest {
   id: string;
   sessionId: string;
   requester: Requester;
-  // The call as the vendor described it: title, kind, locations, content and
-  // raw input. The prompt renders from this and nothing else.
+  // The call as the runtime knows it: title, kind, locations, content and raw
+  // input, the request's own laid over what the vendor reported of the call
+  // before asking. The prompt renders from this and nothing else.
   toolCall: ToolCallBlock;
   // The vendor's options, in its order.
   options: PermissionOption[];
@@ -151,14 +151,14 @@ function chosenOption(decision: ApprovalDecision, options: readonly PermissionOp
 // option matching their choice.
 export function requestPermission(
   context: PermissionContext,
-  request: RequestPermissionRequest,
+  request: PermissionRequest,
   signal?: AbortSignal,
 ): Promise<RequestPermissionResponse> {
   const approval: ApprovalRequest = {
     id: crypto.randomUUID(),
     sessionId: context.sessionId,
     requester: context.requester,
-    toolCall: toolCallBlockFrom(request.toolCall),
+    toolCall: request.toolCall,
     options: request.options,
   };
   return approvals.ask(approval, signal, decision => {

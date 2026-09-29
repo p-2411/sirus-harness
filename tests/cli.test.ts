@@ -9,6 +9,7 @@ import packageManifest from '../package.json';
 import { Session, type SessionSnapshot } from '../src/agent_runtime/session';
 import { loadSessionSnapshots, saveSessionSnapshot } from '../src/persistence/sessions';
 import { bindScriptedRuntime, unbindRuntime } from './support/runtime';
+import { toolCallBlockFrom } from '../src/agent_runtime/runtime/runtime';
 import { stopSirusMcpServer } from '../src/agent_runtime/tools/server';
 
 describe('sirus CLI', () => {
@@ -96,7 +97,7 @@ describe('sirus CLI', () => {
     const binding = bindScriptedRuntime(model, async (input, emit, options, signal) => {
       expect(input.text).toContain('say hello');
       const permission = await options.onPermission({
-        sessionId: 'runtime-session', toolCall: { toolCallId: 'edit', title: 'Edit' },
+        toolCall: toolCallBlockFrom({ toolCallId: 'edit', title: 'Edit' }),
         options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Deny', kind: 'reject_once' }],
       }, signal);
       expect(permission.outcome).toEqual({ outcome: 'selected', optionId: 'no' });

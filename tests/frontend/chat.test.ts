@@ -18,6 +18,7 @@ import {
   beginSelection, clearSelection, extendSelection, getSelectedText, hasSelection,
 } from '../../src/frontend/interaction/selection';
 import { pressAt, releaseAt } from '../../src/frontend/interaction/clickable';
+import { toolCallBlockFrom } from '../../src/agent_runtime/runtime/runtime';
 import { bindScriptedRuntime, unbindRuntime } from '../support/runtime';
 import * as updater from '../../src/updater';
 
@@ -708,8 +709,7 @@ test('the approval prompt keeps the choice the arrows moved to while the chat re
   const answer = requestPermission(
     { sessionId: session.getId(), requester: { participant: 'sirus' } },
     {
-      sessionId: 'acp-session',
-      toolCall: { toolCallId: 'call-held-choice', kind: 'edit', title: 'notes.md' },
+      toolCall: toolCallBlockFrom({ toolCallId: 'call-held-choice', kind: 'edit', title: 'notes.md' }),
       options: [
         { optionId: 'allow', name: 'Yes', kind: 'allow_once' },
         { optionId: 'reject', name: 'No', kind: 'reject_once' },

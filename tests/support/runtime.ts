@@ -1,4 +1,6 @@
 import { randomUUID } from 'crypto';
+import type { Vendor } from '../../src/agent_runtime/providers/catalog';
+import { CLAUDE_MODES, CODEX_MODES, startingMode } from '../../src/agent_runtime/runtime/launch';
 import {
   boundRuntimes,
   type ForkOptions,
@@ -7,7 +9,14 @@ import {
   type RuntimeOptions,
   type RuntimeUpdate,
 } from '../../src/agent_runtime/runtime/runtime';
+import type { PermissionMode } from '../../src/agent_runtime/types';
 import type { ContextUsage } from '../../src/agent_runtime/usage';
+
+// The mode ids an ACP stand-in for the vendor's adapter is launched with, the
+// ones the launch specs map Sirus's modes to.
+export function vendorModes(vendor: Vendor) {
+  return vendor === 'gpt' ? CODEX_MODES : CLAUDE_MODES;
+}
 
 // One scripted turn: what a vendor would stream for this prompt. Emit updates
 // as they would arrive and return when the turn ends; throw to fail it. The
@@ -66,12 +75,14 @@ function scriptedRuntime(model: string, options: RuntimeOptions, binding: Script
     // Tests opt into persistence with a nonempty vendor session id.
     sessionId: options.resume?.sessionId ?? (binding.nativeSessions ? randomUUID() : ''),
     model: options.model,
-    modes: [],
+    // The scripted vendor takes any mode it is asked for.
+    get mode() { return { modeId: runtime.permissionMode, name: runtime.permissionMode, permissionMode: runtime.permissionMode as PermissionMode }; },
     context: null,
     disposed: false,
     get lost() { return runtime.disposed; },
     prompts: [],
-    permissionMode: options.permissionMode,
+    // Started in the mode a real runtime starts in.
+    permissionMode: startingMode(options),
     thinkingLevel: options.thinkingLevel,
     steers: [],
     stoppedTasks: [],
@@ -102,7 +113,7 @@ function scriptedRuntime(model: string, options: RuntimeOptions, binding: Script
     },
     async setPermissionMode(mode) {
       runtime.permissionMode = mode;
-      return { modeId: mode, kind: null };
+      return runtime.mode;
     },
     async setModel(model) {
       runtime.model = model;

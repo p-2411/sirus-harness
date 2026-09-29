@@ -2,17 +2,20 @@ import { PERMISSION_MODES, type PermissionMode } from '../types';
 import type { Requester } from './approvals';
 
 // Sirus's three modes are the vendor's. Setting one switches each participant's
-// session with `session/set_mode` to the vendor mode of the matching kind:
-//   ask    — standard: Claude asks about every action that is not a read;
-//            Codex's standard mode (`read-only` in codex-acp) still writes
-//            and runs commands inside the working directory without asking,
-//            in its sandbox with no network, and asks about what leaves it
-//   auto   — auto_review: the vendor's own reviewer decides and escalates only
-//            what it judges unsafe
-//   bypass — full_access: nothing is asked
-// The kind each mode maps onto is `MODE_KINDS` in `runtime/runtime.ts`, which
-// also picks the vendor mode. Whatever the vendor escalates arrives as
-// `session/request_permission` and is answered by `./approvals`.
+// session with `session/set_mode` to the vendor mode the launch spec lists for it:
+//   ask    — Claude's `default` asks about every action that is not a read;
+//            Codex's `read-only` still writes and runs commands inside the
+//            working directory without asking, in its sandbox with no
+//            network, and asks about what leaves it
+//   auto   — Claude's `auto` and Codex's `agent`: the vendor's own reviewer
+//            decides and escalates only what it judges unsafe
+//   bypass — Claude's `bypassPermissions` and Codex's `agent-full-access`:
+//            nothing is asked
+// The ids are `CLAUDE_MODES` and `CODEX_MODES` in `runtime/launch.ts`, the one
+// place the mapping lives; a vendor mode that is none of them, such as
+// Claude's plan, is reported as not being the session's. Whatever the vendor
+// escalates arrives as `session/request_permission` and is answered by
+// `./approvals`.
 
 export const PERMISSION_MODE_NAMES: Record<PermissionMode, string> = {
   ask: 'ask for approval',

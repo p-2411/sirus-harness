@@ -15,6 +15,7 @@ import {
 import Sidebar from '../../src/frontend/Sidebar';
 import ResumePicker from '../../src/frontend/ResumePicker';
 import { requestPermission } from '../../src/agent_runtime/permissions/approvals';
+import { toolCallBlockFrom } from '../../src/agent_runtime/runtime/runtime';
 import { requestAnswers } from '../../src/agent_runtime/permissions/questions';
 import { theme } from '../../src/frontend/styles/theme';
 import { moveAt, pressAt, releaseAt } from '../../src/frontend/interaction/clickable';
@@ -483,7 +484,7 @@ describe('sidebar management', () => {
     const context = { sessionId: session.getId(), requester: { participant: 'sirus' } };
     const approvalController = new AbortController();
     const approval = requestPermission(context, {
-      sessionId: session.getId(), toolCall: { toolCallId: 'call', title: 'Edit file', kind: 'edit', status: 'pending' },
+      toolCall: toolCallBlockFrom({ toolCallId: 'call', title: 'Edit file', kind: 'edit', status: 'pending' }),
       options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
     }, approvalController.signal);
     expect(render(session)).toContain('! Waiting');

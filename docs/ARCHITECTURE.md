@@ -44,7 +44,8 @@ One user prompt, in the order a reader opens the files:
 5. `agent_runtime/runtime/runtime.ts`: `createRuntime` starts the vendor's adapter, or the
    scripted runtime the test suite bound to that model id.
 6. `agent_runtime/runtime/acp.ts`: the ACP client. Spawn, `initialize` advertising
-   compaction and form elicitation and nothing else, `session/new` (or `session/resume` for a saved vendor session), `session/set_mode`, one `session/prompt` per
+   compaction, notices, form elicitation and background tasks (as an AIR client, below) and
+   nothing else, `session/new` (or `session/resume` for a saved vendor session), `session/set_mode`, one `session/prompt` per
    turn, `session/cancel` to stop one, `session/fork` for a worker that starts from its
    owner's conversation, and `_session/steering` to put text into a prompt in flight. One
    process can hold several sessions, so every update is routed by the session id it names.
@@ -183,10 +184,10 @@ worker begins with the conversation its owner has had; `steer` puts text into th
 session is running, which is how a worker is sent instructions mid-task. Disposing a fork
 ends that session alone, and disposing the runtime it came from takes the process and the
 fork with it. `runtime/runtime.ts` is the contract, the tool-call reduction every update
-goes through, the mapping from Sirus's modes onto the vendor mode kinds, and
-`boundRuntimes`, the seam the test suite binds scripted runtimes to so sessions run without
-an agent process. `acp.ts` is the only code that speaks the wire protocol. `launch.ts` is
-the per-vendor part: Claude through `@agentclientprotocol/claude-agent-acp` with a tool
+goes through, and `boundRuntimes`, the seam the test suite binds scripted runtimes to so
+sessions run without an agent process. `acp.ts` is the only code that speaks the wire
+protocol. `launch.ts` is the per-vendor part, and the one place Sirus's three modes are
+mapped onto each vendor's own mode ids (`CLAUDE_MODES`, `CODEX_MODES`): Claude through `@agentclientprotocol/claude-agent-acp` with a tool
 denylist (`CLAUDE_TOOLS_OFF`, passed as `disallowedTools`) and Sirus's addendum appended to
 the Claude Code preset prompt in `_meta`, Codex through `@agentclientprotocol/codex-acp` with
 the addendum inline as `developer_instructions` in `CODEX_CONFIG`, which also switches
@@ -194,6 +195,18 @@ Codex's own subagents off (`multi_agent`) and `request_user_input` on in every m
 `launchFor` is asynchronous because Claude's launch first asks which Claude Code to run
 (`providers/anthropic/claude-code.ts`, below) and hands the adapter its answer as
 `CLAUDE_CODE_EXECUTABLE`.
+Sirus declares itself a JetBrains AIR client (`_meta.jetbrains.air` in `CLIENT_CAPABILITIES`,
+with the `asyncTasks` capability only), because that is how claude-agent-acp is asked for
+background-task updates. The adapter treats any client that declares the object as AIR and
+sends it the AIR shape of everything else too, which is not the shape it sends other clients:
+a permission request that carries only the call's id, title and arguments (the diff, the plan
+and the command are in the `tool_call` sent before it), `rawInput` without a file's text, no
+result text for a read or search that names a path, and the session modes' kind and a
+question's custom-answer marker under `jetbrains.air`, where they are sent to no one else.
+Sirus therefore reads none of the adapters' `_meta` tags to tell its modes apart, merges a
+permission request into the call the runtime already holds, and reads a question's marker in
+one place (`questions.ts`). A change of the adapter that moves such a shape shows up in the
+tests, whose ACP stand-ins for Claude build their answers with the adapter's own code.
 `Launch.session` builds what one session carries, whether it is opened by `session/new`,
 `session/fork` or `session/resume`, so the vendor's extras are written once and each
 session names the participant it was opened for; `forkNeedsResume` says whether the
@@ -386,11 +399,20 @@ creation error fails the spawn. Rewind interlocks identify directories by their 
 so sessions and in-place workers reached through symlinks still share the same guard.
 
 Permissions are the vendor's. `policy.ts` holds the vocabulary of the three modes;
-`runtime/runtime.ts` maps each onto the vendor mode kind (`standard`, `auto_review`,
-`full_access`) and picks the first vendor mode of that kind. In `ask` the vendor asks about
+`runtime/launch.ts` lists each vendor's own id for them (Claude's `default`, `auto` and
+`bypassPermissions`; Codex's `read-only`, `agent` and `agent-full-access`), which
+`session/set_mode` sends and which a mode the vendor reports is read back through. Ids
+rather than the `_meta.kind` tags the adapters also put on their modes, which are the
+adapters' own and moved in claude-agent-acp 0.82. A mode the session does not list is not
+sent, and a vendor mode that is none of the three (Claude's plan or accept-edits) is not the
+session's: the runtime reports the mode it is on (`Runtime.mode`), and the agent shows a
+notice when that is not the one asked for, at startup as well as after a switch or a switch
+the vendor made itself. In `ask` the vendor asks about
 every action that is not a read, in `auto` its own reviewer escalates only what it judges
 unsafe, in `bypass` nothing is asked. `approvals.ts` is the queue for what does get
-escalated: the prompt renders from the ACP tool call and nothing else, and the answer is one
+escalated: the prompt renders from the runtime's tool call and nothing else, that being the
+request's fields laid over the call the vendor reported before asking (`acp.ts` merges them,
+since the protocol's request is a partial update), and the answer is one
 of the vendor's own options, so "allow for this session" is the vendor's allow-always and
 Sirus keeps no allowance of its own. What the user decided stays on the call itself: the
 ACP client marks one they declined, and the transcript keeps saying so after a restart. There is no `permissions/index.ts`: every import names
@@ -401,8 +423,8 @@ on) and Codex's request_user_input (on in every mode through
 `default_mode_request_user_input`), and any form an MCP server raises through either. Both
 adapters send them as ACP form elicitations, which Sirus advertises; codex-acp still sends
 tool approvals as permission requests. `questions.ts` reads the form into fields, folding
-each question's free-text field (marked in its `_meta` by either adapter) into it as
-"Other", queues it in its own `userRequestQueue`, and answers with the form's content; the
+each question's free-text field (marked in its `_meta` by either adapter, in the one place
+`otherFieldOf` reads it) into it as "Other", queues it in its own `userRequestQueue`, and answers with the form's content; the
 chat shows a session's questions only once none of its approvals is waiting. A subagent's
 question is declined at once. `frontend/chat/QuestionCard.tsx` asks it one field at a time
 in the same `FramedCard` the approval prompt uses; time spent waiting on either is not

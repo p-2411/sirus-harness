@@ -6,6 +6,7 @@ import * as launch from '../../src/agent_runtime/runtime/launch';
 import { discoverMissingModels } from '../../src/agent_runtime/providers/discovery';
 import { modelIds, rememberListedModels } from '../../src/agent_runtime/providers/catalog';
 import { providerFor } from '../../src/agent_runtime/providers';
+import { vendorModes } from '../support/runtime';
 
 let directory: string;
 let previous: Record<string, string | undefined>;
@@ -55,7 +56,7 @@ test('cold discovery reads both vendors without choosing a model or sending a pr
       }
     `],
     env: options.env, mode: 'ask',
-    session: () => ({ mcpServers: [] }), forkNeedsResume: false,
+    modes: vendorModes(options.vendor), session: () => ({ mcpServers: [] }), forkNeedsResume: false,
   }));
   try {
     expect(await discoverMissingModels(directory)).toBe(true);
@@ -114,7 +115,7 @@ test('an empty model list lets discovery try the next credential', async () => {
         }] });
       }
     `],
-    env: options.env, mode: 'ask', session: () => ({ mcpServers: [] }), forkNeedsResume: false,
+    env: options.env, mode: 'ask', modes: vendorModes(options.vendor), session: () => ({ mcpServers: [] }), forkNeedsResume: false,
   }));
   try {
     expect(await discoverMissingModels(directory)).toBe(true);
@@ -142,7 +143,7 @@ test('concurrent discovery shares an in-flight credential probe', async () => {
         }
       }
     `],
-    env: options.env, mode: 'ask', session: () => ({ mcpServers: [] }), forkNeedsResume: false,
+    env: options.env, mode: 'ask', modes: vendorModes(options.vendor), session: () => ({ mcpServers: [] }), forkNeedsResume: false,
   }));
   try {
     const first = discoverMissingModels(directory);

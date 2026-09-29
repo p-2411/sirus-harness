@@ -1,14 +1,18 @@
 import { afterEach, describe, expect, jest, setSystemTime, spyOn, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
+import type { CreateElicitationRequest } from '@agentclientprotocol/sdk';
+import { askUserQuestionsToCreateRequest } from '@agentclientprotocol/claude-agent-acp/dist/elicitation.js';
+import { AIR_CUSTOM_ANSWER_KEY, withAirMeta } from '@agentclientprotocol/claude-agent-acp/dist/air-extension.js';
 import * as checkpoints from '../../src/checkpoints';
 import * as naming from '../../src/agent_runtime/session/naming';
 import * as launch from '../../src/agent_runtime/runtime/launch';
 import * as acp from '../../src/agent_runtime/runtime/acp';
 import { startAcpRuntime } from '../../src/agent_runtime/runtime/acp';
 import { pendingQuestions, questionFields, requestAnswers, resolveQuestion } from '../../src/agent_runtime/permissions/questions';
-import { invalidateAllRuntimes, type Runtime, type RuntimeOptions, type RuntimeUpdate } from '../../src/agent_runtime/runtime/runtime';
+import { invalidateAllRuntimes, type PermissionRequest, type Runtime, type RuntimeOptions, type RuntimeUpdate } from '../../src/agent_runtime/runtime/runtime';
 import type { Draft } from '../../src/agent_runtime/session/timeline';
 import { Session } from '../../src/agent_runtime/session';
 import { sirusMcpServerEntry } from '../../src/agent_runtime/tools/server';
@@ -16,7 +20,7 @@ import { findSubagent } from '../../src/agent_runtime/tools/subagents';
 import { subagentDone, TOOL_WAIT_LIMIT_MS } from '../../src/agent_runtime/tools/subagents/run';
 import * as worktree from '../../src/agent_runtime/tools/subagents/worktree';
 import { textOf } from '../../src/agent_runtime/types';
-import { bindScriptedRuntime, textTurn, unbindRuntime, type ScriptedTurn } from '../support/runtime';
+import { bindScriptedRuntime, textTurn, unbindRuntime, vendorModes, type ScriptedTurn } from '../support/runtime';
 
 const testModel = 'test-session-model';
 const secondTestModel = 'test-second-session-model';
@@ -41,6 +45,15 @@ afterEach(() => {
   unbindRuntime(secondTestModel);
   unbindRuntime(thirdTestModel);
 });
+
+
+// A file of the pinned claude-agent-acp. The stand-ins that speak for Claude
+// build their answers with the adapter's own code, from what Sirus said in
+// `initialize`, so what they send is the shape the adapter really sends that
+// client: hand-written copies of it are how 0.82's changes went unnoticed.
+function claudeAdapterFile(file: string): string {
+  return path.join(path.dirname(createRequire(import.meta.url).resolve('@agentclientprotocol/claude-agent-acp/package.json')), 'dist', file);
+}
 
 test('ACP opts into notices and routes early notices to the session being opened', async () => {
   const adapter = `
@@ -72,6 +85,7 @@ test('ACP opts into notices and routes early notices to the session being opened
     args: ['-e', adapter],
     env: options.env,
     mode: options.permissionMode,
+    modes: vendorModes(options.vendor),
     session: () => ({ mcpServers: [] }),
     forkNeedsResume: false,
   }));
@@ -137,7 +151,7 @@ test.each([
   `;
   const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
     command: process.execPath, args: ['-e', adapter], env: { ...options.env, CALLS: String(calls) }, mode: options.permissionMode,
-    session: () => ({ mcpServers: [] }), forkNeedsResume: false, turnTokens,
+    modes: vendorModes(options.vendor), session: () => ({ mcpServers: [] }), forkNeedsResume: false, turnTokens,
   }));
   const updates: RuntimeUpdate[] = [];
   let runtime: Runtime | undefined;
@@ -193,7 +207,7 @@ test('ACP leaves a session with no thinking level at its model’s default, and 
   `;
   const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
     command: process.execPath, args: ['-e', adapter], env: { ...options.env }, mode: options.permissionMode,
-    session: () => ({ mcpServers: [] }), forkNeedsResume: false,
+    modes: vendorModes(options.vendor), session: () => ({ mcpServers: [] }), forkNeedsResume: false,
   }));
   const updates: RuntimeUpdate[] = [];
   let runtime: Runtime | undefined;
@@ -234,10 +248,24 @@ test.each([
       { id: 'model', name: 'Model', type: 'select', currentValue: 'old', options: [{ value: 'chosen', name: 'Chosen' }] },
       { id: '${vendor === 'claude' ? 'effort' : 'reasoning_effort'}', name: 'Thinking', type: 'select', currentValue: 'low', options: [{ value: 'high', name: 'High' }] },
     ];
+    let availableModes;
     for await (const line of createInterface({ input: process.stdin })) {
       const request = JSON.parse(line);
       const reply = result => send({ id: request.id, result });
       if (request.method === 'initialize') {
+        ${vendor === 'claude' ? `
+        // The modes claude-agent-acp lists for a client that declares what Sirus declared.
+        const { SessionModeManager } = await import(${JSON.stringify(claudeAdapterFile('session-mode.js'))});
+        const { isAirClient } = await import(${JSON.stringify(claudeAdapterFile('air-extension.js'))});
+        availableModes = new SessionModeManager({ airClient: () => isAirClient(request.params.clientCapabilities) }).buildAvailableModes(true);
+        ` : `
+        // codex-acp's AgentMode.toSessionMode(), for everyone.
+        availableModes = [
+          { id: 'read-only', name: 'Ask for approval', description: 'Always ask to edit external files and use the internet', _meta: { kind: 'standard' } },
+          { id: 'agent', name: 'Approve for me', description: 'Only ask for actions detected as potentially unsafe', _meta: { kind: 'auto_review' } },
+          { id: 'agent-full-access', name: 'Full access', description: 'Unrestricted access to the internet and any file on your computer', _meta: { kind: 'full_access' } },
+        ];
+        `}
         reply({ protocolVersion: 1, agentCapabilities: {
           loadSession: true, sessionCapabilities: ${method === 'resume' ? '{ resume: {} }' : '{}'},
         } });
@@ -252,9 +280,7 @@ test.each([
         update({ sessionUpdate: 'async_task_spawned', asyncTaskId: 'restored-task', name: 'Restored task', state: 'running', canStop: true });
         update({ sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'compact', description: 'Compact history' }] });
         update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Last replayed answer' } });
-        reply({ configOptions, modes: {
-          currentModeId: 'manual', availableModes: [{ id: 'auto', name: 'Auto', _meta: { kind: 'auto_review' } }],
-        } });
+        reply({ configOptions, modes: { currentModeId: '${vendor === 'claude' ? 'default' : 'read-only'}', availableModes } });
       } else if (request.method === 'session/set_mode') {
         requests.push(request);
         reply({});
@@ -274,7 +300,7 @@ test.each([
     expect(options.directory).toBe('/recorded/project');
     return {
       command: process.execPath, args: ['-e', adapter], env: options.env,
-      mode: options.permissionMode, forkNeedsResume: true,
+      mode: options.permissionMode, modes: vendorModes(options.vendor), forkNeedsResume: true,
       session: session => {
         expect(session.directory).toBe('/recorded/project');
         return { mcpServers: [], meta: { refreshed: true }, additionalDirectories: ['/skills'] };
@@ -292,6 +318,9 @@ test.each([
       onUpdate: update => { updates.push(update); },
     });
     expect(runtime.sessionId).toBe('saved-session');
+    expect(runtime.mode).toEqual(vendor === 'claude'
+      ? { modeId: 'auto', name: 'Auto', permissionMode: 'auto' }
+      : { modeId: 'agent', name: 'Approve for me', permissionMode: 'auto' });
     expect(runtime.context).toEqual({ tokens: 99, window: 1000 });
     expect(updates.map(update => update.type).sort()).toEqual(['async_task', 'commands', 'context', 'efforts', 'models']);
     await runtime.prompt({ text: 'Continue', images: [] }, new AbortController().signal);
@@ -306,7 +335,9 @@ test.each([
       _meta: { refreshed: true }, additionalDirectories: ['/skills'],
     });
     expect(requests.slice(1).map((request: { params: unknown }) => request.params)).toEqual([
-      { sessionId: 'saved-session', modeId: 'auto' },
+      // Sirus's auto is each vendor's own mode id, chosen from the launch spec
+      // and found among the modes the adapter really lists.
+      { sessionId: 'saved-session', modeId: vendor === 'claude' ? 'auto' : 'agent' },
       { sessionId: 'saved-session', configId: 'model', value: 'chosen' },
       { sessionId: 'saved-session', configId: vendor === 'claude' ? 'effort' : 'reasoning_effort', value: 'high' },
     ]);
@@ -317,11 +348,14 @@ test.each([
 });
 
 test('ACP keeps messages apart, marks a declined call, and reports what the turn used', async () => {
+  const file = path.join(process.cwd(), 'a.txt');
   const adapter = `
     import { createInterface } from 'node:readline';
+    import { AcpToolCallRenderer } from ${JSON.stringify(claudeAdapterFile('tool-calls/renderer.js'))};
     const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\\n');
     const update = update => send({ method: 'session/update', params: { sessionId: 'owner', update } });
     let promptId;
+    let renderer;
     for await (const line of createInterface({ input: process.stdin })) {
       const request = JSON.parse(line);
       const reply = result => send({ id: request.id, result });
@@ -333,16 +367,20 @@ test('ACP keeps messages apart, marks a declined call, and reports what the turn
         send({ id: promptId, result: { stopReason: 'end_turn', usage: {
           inputTokens: 100, outputTokens: 40, cachedReadTokens: 900, totalTokens: 1040,
         } } });
-      } else if (request.method === 'initialize') reply({ protocolVersion: 1 });
-      else if (request.method === 'session/new') reply({ sessionId: 'owner' });
+      } else if (request.method === 'initialize') {
+        // The adapter reports a call in the shape its client's declaration asks for.
+        renderer = AcpToolCallRenderer.for(request.params.clientCapabilities);
+        reply({ protocolVersion: 1 });
+      } else if (request.method === 'session/new') reply({ sessionId: 'owner' });
       else if (request.method === 'session/prompt') {
         promptId = request.id;
+        const write = { id: 'write-1', name: 'Write', input: { file_path: ${JSON.stringify(file)}, content: 'a' } };
         update({ sessionUpdate: 'agent_message_chunk', messageId: 'first', content: { type: 'text', text: 'task details.' } });
         update({ sessionUpdate: 'agent_message_chunk', messageId: 'second', content: { type: 'text', text: 'What next?' } });
-        update({ sessionUpdate: 'tool_call', toolCallId: 'write-1', title: 'Write a.txt', kind: 'edit', status: 'pending',
-          locations: [{ path: 'a.txt' }], content: [{ type: 'diff', path: 'a.txt', oldText: null, newText: 'a' }] });
+        // The call first, then the request: the adapter emits the tool_call before it asks.
+        update(renderer.toolCall(write, { cwd: process.cwd() }));
         send({ id: 'approval', method: 'session/request_permission', params: {
-          sessionId: 'owner', toolCall: { toolCallId: 'write-1', title: 'Write a.txt', kind: 'edit' },
+          sessionId: 'owner', toolCall: renderer.permissionToolCall(write, { cwd: process.cwd() }),
           options: [{ optionId: 'yes', name: 'Yes', kind: 'allow_once' }, { optionId: 'no', name: 'No', kind: 'reject_once' }],
         } });
       } else if (request.id !== undefined) reply({});
@@ -350,17 +388,21 @@ test('ACP keeps messages apart, marks a declined call, and reports what the turn
   `;
   const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
     command: process.execPath, args: ['-e', adapter], env: options.env,
-    mode: options.permissionMode, session: () => ({ mcpServers: [] }), forkNeedsResume: false,
+    mode: options.permissionMode, modes: vendorModes(options.vendor), session: () => ({ mcpServers: [] }), forkNeedsResume: false,
   }));
   const updates: RuntimeUpdate[] = [];
+  const asked: PermissionRequest[] = [];
   let runtime: Runtime | undefined;
   try {
     runtime = await startAcpRuntime({
       vendor: 'claude', model: 'claude-sonnet-5', thinkingLevel: 'high', directory: process.cwd(),
       systemPrompt: '', env: { ...process.env }, mcpServer: null, permissionMode: 'ask',
-      onPermission: async () => ({ outcome: { outcome: 'selected', optionId: 'no' } }),
+      onPermission: async request => { asked.push(request); return { outcome: { outcome: 'selected', optionId: 'no' } }; },
       onUpdate: update => { updates.push(update); },
     });
+    // This adapter lists no modes, so the session is on none of Sirus's: the
+    // runtime says so, where an untagged mode used to count as the one asked for.
+    expect(runtime.mode.permissionMode).toBeNull();
     await runtime.prompt({ text: 'Write it', images: [] }, new AbortController().signal);
     expect(updates.filter(update => update.type === 'text')).toEqual([
       { type: 'text', text: 'task details.', messageId: 'first' },
@@ -373,7 +415,15 @@ test('ACP keeps messages apart, marks a declined call, and reports what the turn
       ['pending', undefined], ['pending', 'declined'], ['failed', 'declined'],
     ]);
     // A new file's diff starts at its first line.
-    expect(calls[0]?.content[0]).toEqual({ type: 'diff', path: 'a.txt', oldText: null, newText: 'a', line: 1 });
+    expect(calls[0]?.content[0]).toEqual({ type: 'diff', path: file, oldText: null, newText: 'a', line: 1 });
+    // What the user is asked is the whole call. The request of a client that
+    // declares AIR carries the call's id, title and arguments alone, without
+    // the file's text, and the diff and the file are in what came before it.
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.toolCall).toMatchObject({
+      id: 'write-1', kind: 'edit', input: { file_path: file },
+      locations: [{ path: file }], content: [{ type: 'diff', path: file, oldText: null, newText: 'a' }],
+    });
     expect(updates.at(-1)).toEqual({ type: 'usage', usage: {
       inputTokens: 100, outputTokens: 40, cachedReadTokens: 900, totalTokens: 1040, costUsd: 0.25,
     } });
@@ -397,7 +447,7 @@ test('ACP resume failure rejects creation so the caller can seed a fresh runtime
   `;
   const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
     command: process.execPath, args: ['-e', adapter], env: options.env,
-    mode: options.permissionMode, session: () => ({ mcpServers: [] }), forkNeedsResume: true,
+    mode: options.permissionMode, modes: vendorModes(options.vendor), session: () => ({ mcpServers: [] }), forkNeedsResume: true,
   }));
   try {
     await expect(startAcpRuntime({
@@ -445,7 +495,7 @@ test.each(['answer', 'withdraw', 'turn-cancel', 'disconnect'] as const)('ACP que
   `;
   const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
     command: process.execPath, args: ['-e', adapter], env: options.env,
-    mode: options.permissionMode, session: () => ({ mcpServers: [] }), forkNeedsResume: false,
+    mode: options.permissionMode, modes: vendorModes(options.vendor), session: () => ({ mcpServers: [] }), forkNeedsResume: false,
   }));
   const context = { sessionId: `question-${ending}`, requester: { participant: 'sirus' } };
   const updates: RuntimeUpdate[] = [];
@@ -486,7 +536,7 @@ test('question schemas retain choice requirements and fold custom answers', () =
     sessionId: 'owner', mode: 'form', message: 'Choose preferences',
     requestedSchema: { type: 'object', required: ['features'], properties: {
       features: { type: 'array', title: 'Features', minItems: 1, maxItems: 2, items: { type: 'string', enum: ['Search', 'Export'] } },
-      custom: { type: 'string', _meta: { _askUserQuestionCustomAnswer: { isCustomAnswer: true, questionId: 'features' } } },
+      custom: { type: 'string', _meta: withAirMeta(undefined, AIR_CUSTOM_ANSWER_KEY, { isCustomAnswer: true, questionId: 'features' }) },
       theme: { type: 'string', title: 'Theme', enum: ['Dark', 'Light'] },
     } },
   });
@@ -495,6 +545,19 @@ test('question schemas retain choice requirements and fold custom answers', () =
       options: [{ value: 'Search', label: 'Search' }, { value: 'Export', label: 'Export' }], other: { key: 'custom' } },
     { kind: 'choice', key: 'theme', title: 'Theme', multiple: false, required: false,
       options: [{ value: 'Dark', label: 'Dark' }, { value: 'Light', label: 'Light' }] },
+  ]);
+});
+
+test('a Claude question is asked with its custom answer folded into "Other", as the adapter sends it to Sirus', () => {
+  // Sirus declares the AIR extension, for background tasks, so this is the
+  // form claude-agent-acp builds for it: the marker of the free-text field is
+  // under `jetbrains.air`, and no other client is sent one.
+  const request = askUserQuestionsToCreateRequest([
+    { question: 'Which framework?', header: 'Framework', multiSelect: false, options: [{ label: 'React', description: 'ui' }, { label: 'Vue' }] },
+  ] as Parameters<typeof askUserQuestionsToCreateRequest>[0], 'owner', 'tool-1', true);
+  expect(questionFields(request as CreateElicitationRequest)).toEqual([
+    { kind: 'choice', key: 'question_0', title: 'Framework', multiple: false, required: false,
+      options: [{ value: 'React', label: 'React', description: 'ui' }, { value: 'Vue', label: 'Vue' }], other: { key: 'question_0_custom' } },
   ]);
 });
 
@@ -3052,7 +3115,7 @@ test.each(['gpt', 'claude'] as const)('ACP %s advertises async tasks and stops c
   `;
   const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
     command: process.execPath, args: ['-e', adapter], env: options.env,
-    mode: options.permissionMode, session: () => ({ mcpServers: [] }), forkNeedsResume: false,
+    mode: options.permissionMode, modes: vendorModes(options.vendor), session: () => ({ mcpServers: [] }), forkNeedsResume: false,
   }));
   const updates: RuntimeUpdate[] = [];
   const workerUpdates: RuntimeUpdate[] = [];
@@ -3189,7 +3252,7 @@ test.each(['initialize', 'session/new'])('cancelling ACP startup terminates an a
   `;
   const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
     command: process.execPath, args: ['-e', adapter], env: { ...options.env, HANG_PHASE: phase, PID_FILE: pidFile },
-    mode: options.permissionMode, session: () => ({ mcpServers: [] }), forkNeedsResume: false,
+    mode: options.permissionMode, modes: vendorModes(options.vendor), session: () => ({ mcpServers: [] }), forkNeedsResume: false,
   }));
   const controller = new AbortController();
   const opening = startAcpRuntime({

@@ -54,7 +54,7 @@ test.skipIf(process.platform === 'win32').each(['idle', 'adapter startup', 'hear
           process.stdin.on('data', () => { writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); });
           setInterval(() => {}, 1000);
         `)}],
-        env: options.env, mode: 'ask', session: () => ({ mcpServers: [] }), forkNeedsResume: false,
+        env: options.env, mode: 'ask', modes: launch.CLAUDE_MODES, session: () => ({ mcpServers: [] }), forkNeedsResume: false,
       }));
       const { runCli } = await import(${JSON.stringify(join(root, 'src/cli'))});
       await runCli([]);

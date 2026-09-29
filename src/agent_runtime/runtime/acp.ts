@@ -21,7 +21,7 @@ import { imageData } from '../../images';
 import { SIRUS_VERSION } from '../../version';
 
 import { VENDOR_INFO, type ListedModel, type Vendor } from '../providers/catalog';
-import { fitThinkingLevel, offeredThinkingLevels, PLAN_ENTRY_STATUSES, type PermissionMode, type ThinkingLevel, type ToolCallBlock, type ToolCallOutcome, type TurnUsage } from '../types';
+import { fitThinkingLevel, offeredThinkingLevels, PERMISSION_MODES, PLAN_ENTRY_STATUSES, type PermissionMode, type ThinkingLevel, type ToolCallBlock, type ToolCallOutcome, type TurnUsage } from '../types';
 import type { ContextUsage } from '../usage';
 import { nativeCommandFrom } from './commands';
 import { AdapterLostError } from './errors';
@@ -29,21 +29,19 @@ import { launchFor, type Launch, type SessionParams } from './launch';
 import {
   backgroundTaskFrom,
   COMPACTION_STATUSES,
-  modeKindOf,
   PERMISSION_CANCELLED,
   QUESTION_CANCELLED,
   QUESTION_DECLINED,
   toolCallBlockFrom,
-  vendorModeFor,
   type BackgroundTask,
 type CompactionStatus,
   type ForkOptions,
-  type ModeKind,
   type PromptInput,
   type PromptResult,
   type Runtime,
   type RuntimeOptions,
   type RuntimeUpdate,
+  type VendorMode,
 } from './runtime';
 
 // A prompt response's usage as the transcript keeps it, with the turn's share
@@ -85,6 +83,13 @@ const CANCEL_GRACE_MS = 30_000;
 // themselves and nothing pulls execution back into this process. Forms are
 // how both adapters put a question to the user; codex-acp still sends its
 // tool approvals as permission requests either way.
+//
+// The `jetbrains.air` object is what asks claude-agent-acp for async task
+// updates, and it also makes the adapter treat Sirus as the JetBrains AIR
+// client and send the AIR shape of the rest: an approval request without the
+// call's diff, plan or command, session modes and question fields tagged under
+// `jetbrains.air` and not at all otherwise. Nothing here reads those tags; see
+// `permission()`, `Launch.modes` and `otherFieldOf`.
 const CLIENT_CAPABILITIES: ClientCapabilities = {
   session: { compaction: {}, notices: {} },
   elicitation: { form: {} },
@@ -468,12 +473,10 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
         if (update.summary) state.summaries.set(update.compactionId, textOf(update.summary));
         return compaction(state, update.compactionId, status);
       }
-      case 'current_mode_update': {
+      case 'current_mode_update':
         state.currentModeId = update.currentModeId;
         state.modeUpdates++;
-        const mode = state.modes.find(candidate => candidate.id === state.currentModeId);
-        return { type: 'mode', modeId: state.currentModeId, kind: mode ? modeKindOf(mode) : null };
-      }
+        return { type: 'mode', ...currentMode(state) };
       case 'config_option_update':
         state.configOptions = update.configOptions;
         return effortsUpdate(state);
@@ -561,9 +564,14 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     const state = answeringSession(request.sessionId, request.toolCall);
     const signal = state?.turn?.signal;
     if (!state || !signal || signal.aborted) return PERMISSION_CANCELLED;
+    // The request is a partial update of a call the vendor has already
+    // reported, which it sends before asking: the diff, the plan or the command
+    // is in that report, and the request may carry only its id, title and
+    // arguments. Whoever answers gets the whole call.
+    const toolCall = toolCallBlockFrom(request.toolCall, state.toolCalls.get(request.toolCall.toolCallId));
     let response: RequestPermissionResponse;
     try {
-      response = await state.hooks.onPermission(request, signal);
+      response = await state.hooks.onPermission({ toolCall, options: request.options }, signal);
     } catch (error) {
       if (signal.aborted) return PERMISSION_CANCELLED;
       throw error;
@@ -785,25 +793,33 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     });
   }
 
-  async function setPermissionMode(
-    state: SessionState,
-    mode: PermissionMode,
-  ): Promise<{ modeId: string; kind: ModeKind | null }> {
+  // The mode the session is in, as Sirus's own: the one of the three the launch
+  // spec lists the vendor's mode under, or none when it is one of the vendor's
+  // own.
+  function currentMode(state: SessionState): VendorMode {
+    const listed = state.modes.find(candidate => candidate.id === state.currentModeId);
+    const permissionMode = PERMISSION_MODES.find(candidate => launch.modes[candidate] === state.currentModeId);
+    return { modeId: state.currentModeId, name: listed?.name ?? state.currentModeId, permissionMode: permissionMode ?? null };
+  }
+
+  async function setPermissionMode(state: SessionState, mode: PermissionMode): Promise<VendorMode> {
     live(state);
-    const target = vendorModeFor(mode, state.modes);
-    if (target) {
+    const modeId = launch.modes[mode];
+    // A mode the session does not list is not asked for, and the session stays
+    // where it is: the result is the mode it is on, which is not the one
+    // asked for, and the caller says so.
+    if (state.modes.some(candidate => candidate.id === modeId)) {
       // A mode the vendor pushes while answering wins over the one asked for
-      // (Claude drops to manual when the model lacks auto mode).
+      // (Claude drops to accept-edits when the model lacks auto mode).
       const seen = state.modeUpdates;
       try {
-        await connection.agent.request(methods.agent.session.setMode, { sessionId: state.id, modeId: target.id });
+        await connection.agent.request(methods.agent.session.setMode, { sessionId: state.id, modeId });
       } catch (error) {
         throw settled(error);
       }
-      if (state.modeUpdates === seen) state.currentModeId = target.id;
+      if (state.modeUpdates === seen) state.currentModeId = modeId;
     }
-    const current = state.modes.find(candidate => candidate.id === state.currentModeId);
-    return { modeId: state.currentModeId, kind: current ? modeKindOf(current) : null };
+    return currentMode(state);
   }
 
   // Sends the value and says whether it took. The offered values are a hint,
@@ -990,7 +1006,7 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
       vendor: options.vendor,
       sessionId: state.id,
       get model() { return state.model; },
-      get modes() { return state.modes; },
+      get mode() { return currentMode(state); },
       get context() { return state.context; },
       get lost() { return dead !== null || state.closed || state.stuck; },
       prompt: (input, signal) => prompt(state, input, signal),

@@ -48,6 +48,10 @@ export interface Launch {
   // The mode the session starts in. A bare runtime answers one question and
   // starts read-only whatever the session's mode is.
   mode: PermissionMode;
+  // The vendor's own id for each of Sirus's modes. This is the one place the
+  // mapping lives: `session/set_mode` sends the id, and a mode the vendor
+  // reports is read back to the Sirus mode it is listed under.
+  modes: Record<PermissionMode, string>;
   // Every session opened on this process goes through here — the first one
   // and every fork — so the vendor's extras are written once and each
   // session carries the participant it was opened for. Claude takes its
@@ -130,6 +134,19 @@ function agentsPointer(directory: string): string {
   return `\n\n# Project instructions\nThis project keeps its agent instructions in ${files}, not in CLAUDE.md. Read ${agentsFiles.length === 1 ? 'that file' : 'those files'} before you start work here and follow ${agentsFiles.length === 1 ? 'it' : 'them'} as you would CLAUDE.md.`;
 }
 
+// Claude Code's permission modes by the mode of Sirus's each stands for: the
+// ids its `permissions.defaultMode` setting takes, which claude-agent-acp lists
+// as its session modes. These are ids rather than the `_meta.kind` tags the
+// adapter also puts on them: a tag is the adapter's own, and 0.82 moved it
+// under `jetbrains.air` and sends it to AIR clients only, which left every
+// Sirus mode unmatched. An id the adapter stops listing is never sent, and the
+// runtime reports the mode the session stayed on instead.
+export const CLAUDE_MODES: Record<PermissionMode, string> = {
+  ask: 'default',
+  auto: 'auto',
+  bypass: 'bypassPermissions',
+};
+
 async function claudeLaunch(options: RuntimeOptions, mode: PermissionMode): Promise<Launch> {
   // The adapter runs the Claude Code it is told to; left alone it would run
   // the one the Agent SDK ships, whatever the user has installed.
@@ -141,6 +158,7 @@ async function claudeLaunch(options: RuntimeOptions, mode: PermissionMode): Prom
     // credential and CLAUDE_CONFIG_DIR reach Claude Code as they are.
     env: { ...options.env, CLAUDE_CODE_EXECUTABLE: claudeCode.path },
     mode,
+    modes: CLAUDE_MODES,
     session: spec => ({
       meta: options.bare
         // A bare runtime answers one question: its prompt is the whole
@@ -172,12 +190,12 @@ async function claudeLaunch(options: RuntimeOptions, mode: PermissionMode): Prom
 
 // ── Codex ───────────────────────────────────────────────────────────────
 
-// codex-acp's mode ids by the kind Sirus's modes map onto (`_AgentMode` in
+// codex-acp's mode ids by the mode of Sirus's each stands for (`AgentMode` in
 // its source). The adapter reads the initial one from the environment.
 // In 1.13.1, "read-only" still permits workspace writes. Its fixed turn
 // policies override CODEX_CONFIG; neither metadata nor set_config_option
 // exposes a stricter policy. The UI explains this vendor difference.
-const CODEX_MODES: Record<PermissionMode, string> = {
+export const CODEX_MODES: Record<PermissionMode, string> = {
   ask: 'read-only',
   auto: 'agent',
   bypass: 'agent-full-access',
@@ -272,6 +290,7 @@ function codexLaunch(options: RuntimeOptions, mode: PermissionMode): Launch {
       ...(codex ? { CODEX_PATH: codex } : {}),
     },
     mode,
+    modes: CODEX_MODES,
     // Developer instructions and shared skills belong to the whole process;
     // each fork takes its own MCP entry.
     session: spec => ({
@@ -304,8 +323,14 @@ const LAUNCHES: Record<Vendor, (options: RuntimeOptions, mode: PermissionMode) =
   gpt: codexLaunch,
 };
 
+// The mode a runtime starts in: the session's, except that a bare runtime and
+// a read-only agent start in ask.
+export function startingMode(options: Pick<RuntimeOptions, 'bare' | 'readOnly' | 'permissionMode'>): PermissionMode {
+  return options.bare || options.readOnly ? 'ask' : options.permissionMode;
+}
+
 // Asynchronous because a vendor may have to ask the machine something first:
 // which Claude Code is installed.
 export async function launchFor(options: RuntimeOptions): Promise<Launch> {
-  return LAUNCHES[options.vendor](options, options.bare || options.readOnly ? 'ask' : options.permissionMode);
+  return LAUNCHES[options.vendor](options, startingMode(options));
 }
