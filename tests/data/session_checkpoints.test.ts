@@ -247,17 +247,54 @@ describe('session checkpoint integration', () => {
       expect(binding.starts[2].resume).toEqual(originalNative);
       expect(binding.runtimes[2].prompts[0].text).toBe('Continue the original');
       expect(session.toSnapshot().participants[0].nativeSession!.sessionId).toBe(originalNative.sessionId);
-
-      const forkNative = fork.toSnapshot().participants[0].nativeSession!;
-      fork.clear();
-      expect(fork.toSnapshot().participants[0].nativeSession).toBeUndefined();
-      expect(fork.toSnapshot().defaultModel.nativeSession).toBeUndefined();
-      await fork.sendMessage({ role: 'user', content: [{ type: 'text', text: 'After clear' }] });
-      expect(binding.starts[3].resume).toBeUndefined();
-      expect(binding.runtimes[3].prompts[0].text).toBe('After clear');
-      expect(fork.toSnapshot().participants[0].nativeSession!.sessionId).not.toBe(forkNative.sessionId);
     } finally {
       await fork?.dispose();
+      await session.dispose();
+      if (previousHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previousHome;
+    }
+  });
+
+  // What /new and /clear open: the same settings, and no part of the record,
+  // the vendor conversation included.
+  test('a successor starts its own vendor session while the source remains resumable', async () => {
+    const previousHome = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = root;
+    const binding = bindScriptedRuntime(model, (_input, emit) => { emit({ type: 'text', text: 'Done' }); }, true);
+    // Naming the new session starts a bare runtime of its own; only the agents' are counted.
+    const participantStarts = () => binding.starts.filter(start => !start.bare);
+    let successor: Session | undefined;
+    try {
+      session.addParticipant('peer', model);
+      session.setSubagentModel(model);
+      session.setInputContent('half typed');
+      await session.sendMessage(prompt);
+      const source = session.toSnapshot();
+      const sourceNative = source.participants[0].nativeSession!;
+
+      successor = session.successor('Next');
+      const fresh = successor.toSnapshot();
+      expect(fresh).toMatchObject({
+        name: 'Next', directory: project, permissionMode: 'bypass', subagentModel: model,
+        messages: [], inputContent: '', autoNamePending: true,
+      });
+      expect(fresh.id).not.toBe(source.id);
+      expect(fresh.participants).toEqual([{ name: 'sirus', model }, { name: 'peer', model }]);
+      expect(fresh.defaultModel).toEqual({ name: 'sirus', model });
+      expect(fresh.checkpoints).toBeUndefined();
+      expect(fresh.workers).toBeUndefined();
+
+      await successor.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Start over' }] });
+      expect(participantStarts()).toHaveLength(2);
+      expect(participantStarts()[1].resume).toBeUndefined();
+      expect(binding.runtimes.flatMap(runtime => runtime.prompts.map(input => input.text))).toContain('Start over');
+      expect(successor.toSnapshot().participants[0].nativeSession!.sessionId).not.toBe(sourceNative.sessionId);
+
+      expect(session.toSnapshot().participants[0].nativeSession).toEqual(sourceNative);
+      binding.runtimes[0].dispose();
+      await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Continue the original' }] });
+      expect(participantStarts()[2].resume).toEqual(sourceNative);
+    } finally {
+      await successor?.dispose();
       await session.dispose();
       if (previousHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previousHome;
     }
@@ -318,25 +355,21 @@ describe('session checkpoint integration', () => {
   });
 
   test.each([new Error('runtime failed'), new TurnCancelledError()])(
-    'settles a snapshot before a failed or cancelled turn can be cleared: %s', async error => {
+    'a failed or cancelled turn keeps its checkpoint and settles the session: %s', async error => {
       bindScriptedRuntime(model, () => { throw error; });
       await expect(session.sendMessage(prompt)).rejects.toThrow(error instanceof TurnCancelledError ? error.message : 'refused or could not complete');
       expect(session.getCheckpoints()).toHaveLength(1);
       expect(session.getStatus()).toBe(error.name === 'AbortError' ? 'idle' : 'error');
       expect(session.wasLastTurnCancelled()).toBe(error.name === 'AbortError');
-      session.clear();
-      expect(session.getCheckpoints()).toEqual([]);
-      expect(session.getMessages()).toEqual([]);
     },
   );
 
-  test('prevents new turns, clearing, and overlapping rewinds while restoring files', async () => {
+  test('prevents new turns and overlapping rewinds while restoring files', async () => {
     writeResponse();
     await session.sendMessage(prompt);
     const [checkpoint] = session.getCheckpoints();
     const rewind = session.rewind(checkpoint.id, { files: true, chat: true });
     await expect(session.sendMessage(prompt)).rejects.toThrow('Wait for the rewind');
-    expect(() => session.clear()).toThrow('Wait for the current operation');
     await expect(session.rewind(checkpoint.id, { files: false, chat: true }))
       .rejects.toThrow('Wait for the current rewind');
     expect((await rewind).fork?.messages).toEqual([]);

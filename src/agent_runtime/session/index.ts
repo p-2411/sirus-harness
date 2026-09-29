@@ -822,23 +822,6 @@ export class Session {
     return this.compacting;
   }
 
-  // A vendor runtime's conversation must not outlive the record it mirrors.
-  // Checkpoints go with it: they point into the history that was cleared.
-  // Like a chat rewind, it is refused while workers are working or being set
-  // up: a report landing in the emptied history would wake its owner to
-  // answer a call that is gone.
-  clear(): void {
-    if (this.activeSends > 0 || this.rewinding) throw new Error('Wait for the current operation to finish before clearing the session.');
-    if (this.roster.hasWorkingSubagents()) throw new Error('Wait for this session’s subagents to finish before clearing it.');
-    if (this.timeline.isEmpty()) return;
-    this.stopNaming();
-    this.turns.cancel();
-    this.timeline.clear();
-    this.checkpoints.clear();
-    this.roster.resetRuntimes();
-    this.changes.notify();
-  }
-
   getCheckpoints(): Checkpoint[] {
     return this.checkpoints.list();
   }
@@ -865,21 +848,43 @@ export class Session {
     this.changes.notify();
   }
 
+  // What a session derived from this one starts with, and the only place that
+  // says so: its settings, and none of its record. A vendor conversation is
+  // part of the record: it holds every turn so far, and a derived session
+  // that reopened it would append its own turns to the original's. A fork, a
+  // rewind, /new and /clear all take their settings from here.
+  private carriedSettings(): Pick<SessionSnapshot, 'directory' | 'participants' | 'defaultModel' | 'permissionMode' | 'subagentModel'> {
+    const withoutNativeSession = ({ nativeSession: _, ...participant }: Participant): Participant => participant;
+    return {
+      directory: this.directory,
+      participants: this.getParticipants().map(withoutNativeSession),
+      defaultModel: withoutNativeSession(this.roster.default.toParticipant()),
+      permissionMode: this.permissionMode,
+      ...(this.subagentModel ? { subagentModel: this.subagentModel } : {}),
+    };
+  }
+
   // A fork carries independent records and starts its own runtimes on demand.
   // Live workers belong to the original session and must not be registered twice.
+  // Its settings are the carried ones, laid over the copy of the record.
   fork(): SessionSnapshot {
     const snapshot = structuredClone(this.toSnapshot());
     delete snapshot.workers;
     // Remote control is turned on per session, with /rc, never inherited.
     delete snapshot.remote;
-    // A copied or rewound Sirus record must never reopen and append to the
-    // original vendor session, whose history may include later turns.
-    for (const participant of snapshot.participants) delete participant.nativeSession;
-    delete snapshot.defaultModel.nativeSession;
     return {
-      ...snapshot, id: crypto.randomUUID(), name: `${this.name} (fork)`,
+      ...snapshot, ...this.carriedSettings(), id: crypto.randomUUID(), name: `${this.name} (fork)`,
       archived: false, updatedAt: Date.now(), autoNamePending: false,
     };
+  }
+
+  // The empty session /new and /clear open: this one's settings and nothing
+  // of its record, which stays here, still resumable.
+  successor(name: string): Session {
+    return Session.fromSnapshot({
+      ...this.carriedSettings(), id: crypto.randomUUID(), name,
+      messages: [], updatedAt: Date.now(), autoNamePending: true,
+    });
   }
 
   async previewRewind(checkpointId: string, options: RewindOptions): Promise<RewindPreview> {

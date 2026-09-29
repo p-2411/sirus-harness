@@ -480,6 +480,11 @@ describe('executeCommand', () => {
       session, signal: new AbortController().signal, notify() {}, newSession() { fresh++; },
     })).toThrow('Usage: /clear');
     expect(fresh).toBe(2);
+    // Where a session cannot be opened, the phone for one, each says which command it was.
+    for (const command of ['clear', 'new']) {
+      expect(() => executeCommand(command, [], { session, signal: new AbortController().signal, notify() {} }))
+        .toThrow(`/${command} is not available here.`);
+    }
   });
 
   test('rename accepts a title or derives one from content', async () => {

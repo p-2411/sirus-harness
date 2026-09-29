@@ -384,13 +384,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   }
 
   function newSession() {
-    const previous = activeSession.toSnapshot();
-    const fresh = new Session({
-      name: nextSessionName(sessions), directory: previous.directory,
-      participants: previous.participants, defaultParticipant: previous.defaultModel.name,
-      model: previous.defaultModel.model, permissionMode: previous.permissionMode,
-      subagentModel: previous.subagentModel, autoNamePending: true,
-    });
+    const fresh = activeSession.successor(nextSessionName(sessions));
     setWorkspace(current => ({ ...current, selectedSession: null, draftSession: fresh }));
   }
 

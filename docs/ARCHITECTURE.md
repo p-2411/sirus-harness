@@ -104,10 +104,18 @@ chat forks the session (`Session.fork`): the new one keeps every participant's e
 before that number, with no vendor session to reopen and none of the workers, so each
 runtime is seeded from the record that is left, and the original stays as it was. A rewind
 is refused, not queued, while other work could be caught by it: the chat while any of the
-session's workers is working or still being set up, and `clear` the same way; the files
-while a worker of any session is working in the project directory itself, or another
-session has a turn or a restore running there. A worker in its own worktree changes
-nothing in the project directory, so it does not hold up a file restore.
+session's workers is working or still being set up; the files while a worker of any session
+is working in the project directory itself, or another session has a turn or a restore
+running there. A worker in its own worktree changes nothing in the project directory, so it
+does not hold up a file restore.
+
+A session derived from another takes its settings from one place, `Session.carriedSettings`:
+the participants with their models and thinking levels, the default participant, the
+permission mode, the subagent model and the directory. A vendor session is part of the
+record, never of the settings, so none is carried. A fork adds a copy of the record to
+those settings; `/new` and `/clear` are `Session.successor`, an empty session on them,
+opened beside the old one, which keeps its history and its vendor conversation. Nothing
+clears a session in place.
 
 The snapshots themselves (`src/checkpoints.ts`) are commits in a shadow git repository per
 directory under the data directory, never the project's own. A capture takes the files the
@@ -265,8 +273,8 @@ session's fixed subagent model, else the one the spawn named, else its agent def
 else the owner's) and thinking level (the spawn's, else the definition's, else the owner's),
 has `worktree.ts` cut it a checkout when the spawn asked for one, and returns as soon as the
 run is under way. Until then the spawn is in
-`settingUp`, and the session counts it as a working worker, so a chat rewind and `clear`
-are refused and `dispose` waits for it. `createSubagent` builds the worker as a
+`settingUp`, and the session counts it as a working worker, so a chat rewind is refused and
+`dispose` waits for it. `createSubagent` builds the worker as a
 `SessionAgent` of its own under `host.forWorker(id, directory)`, with the subagent contract
 and none of the delegation tools. A worker started from its owner's conversation has
 `forkFrom` start its first runtime as a fork of the owner's, falling back to a fresh runtime
@@ -286,8 +294,9 @@ in the original directory; Codex resumes its thread log. `acp.ts` prefers `sessi
 and uses `session/load` only when resume is not advertised, suppressing replayed transcript
 updates while preserving live session configuration and recovered background tasks.
 
-A rewind, clear, incompatible model switch or system-prompt change discards the native
-handle and starts fresh with the bounded text recap. Prompt hashes catch changes across
+An incompatible model switch or a system-prompt change discards the native handle and
+starts fresh with the bounded text recap; a fork, a rewind, `/new` and `/clear` never carry
+one over, so their sessions start fresh too. Prompt hashes catch changes across
 app restarts too. Missing sessions, directories, credentials or profile homes, and vendor
 resume refusals, produce a brief notice and use the same recap fallback. A cancelled
 startup keeps an existing handle for the next attempt. A turn that is cancelled or fails

@@ -15,12 +15,12 @@ This change was rebased over A2's per-session storage and A3's runtime recovery,
 | `src/agent_runtime/providers/profiles.ts` | Resolves a credential's profile home without creating it, so a deleted profile is detected before ordinary startup recreates directories. |
 | `src/agent_runtime/tools/subagents/index.ts` | Saves the live worker's native reference with each worker record. |
 | `src/agent_runtime/tools/subagents/run.ts` | Restores that reference before SendMessage continuation; discards it when a cleaned worktree is replaced. |
-| `src/agent_runtime/session/index.ts` | Clears native references from Sirus chat forks, including rewinds, to prevent appending to the original vendor session or recovering later messages. |
+| `src/agent_runtime/session/index.ts` | Keeps native references out of every session derived from another, through `carriedSettings`: chat forks, rewinds, `/new` and `/clear`. That prevents appending to the original vendor session or recovering later messages. |
 | `src/persistence/sessions.ts` | Validates and preserves native references for participants and workers in A2's per-session files, while accepting older snapshots without them. |
 | `tests/support/runtime.ts` | Adds opt-in native IDs and resume behavior to scripted runtimes. |
 | `tests/data/data.test.ts` | Covers ACP resume/load, replay timing, configuration, forks, participant/worker recovery, missing sessions/directories/profiles/credentials, cancelled startup, tab changes and credential fallback. |
 | `tests/data/persistence.test.ts` | Checks participant and worker native-reference round trips through per-session storage. |
-| `tests/data/session_checkpoints.test.ts` | Checks native-session independence for fork, rewind and clear, while the original conversation remains resumable. |
+| `tests/data/session_checkpoints.test.ts` | Checks native-session independence for fork, rewind and a new session (`/new`, `/clear`), while the original conversation remains resumable. |
 | `docs/ARCHITECTURE.md` | Documents native recovery and invalidation rules. |
 
 ## Decisions
@@ -29,8 +29,8 @@ This change was rebased over A2's per-session storage and A3's runtime recovery,
 - Native history replay never becomes a second copy of the Sirus transcript. The client also drains pending SDK notification handlers before enabling new transcript output.
 - Successful native recovery is warm. Owner-context worker forks are persisted as their own vendor sessions.
 - The saved credential is tried first. Another credential can reuse the session when it uses the same profile home. A missing credential, changed/missing profile home, missing session directory, missing session or vendor refusal triggers a fresh runtime with a notice. Logs are not copied across credential homes.
-- A compatible live model change preserves the session. An incompatible/refused model change, a change without a live session to apply it to, rewind, clear or a system-prompt change starts fresh. The prompt hash detects changes across Sirus restarts, including memory settings.
-- Sirus chat forks start independent vendor sessions from the recap. They must never share the original native ID; owner-context worker forks still use ACP's real fork operation.
+- A compatible live model change preserves the session. An incompatible/refused model change, a change without a live session to apply it to or a system-prompt change starts fresh. A rewind, fork or new session never inherits a native session. The prompt hash detects changes across Sirus restarts, including memory settings.
+- Sirus chat forks and new sessions (`/new`, `/clear`) start independent vendor sessions, from the recap when they carry a record. They must never share the original native ID; owner-context worker forks still use ACP's real fork operation.
 
 ## Verification
 

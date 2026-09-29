@@ -665,10 +665,11 @@ describe('Session model', () => {
       const session = new Session({ model });
       await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'First' }] });
       expect(session.getContextUsage()).toEqual({ tokens: 40_000, window: 1_000_000 });
-      session.clear();
+      // The next session on the model starts from what this one learned.
+      const next = session.successor('Next');
       window = 200_000;
-      await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Again' }] });
-      expect(session.getContextUsage()).toEqual({ tokens: 40_000, window: 1_000_000 });
+      await next.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Again' }] });
+      expect(next.getContextUsage()).toEqual({ tokens: 40_000, window: 1_000_000 });
     } finally {
       unbindRuntime(model);
     }
@@ -727,13 +728,11 @@ describe('Session model', () => {
     expect(() => session.addParticipant('subagent', 'claude-sonnet-5')).toThrow(/Invalid participant name/);
   });
 
-  test('is empty until its first message and becomes empty again when cleared', () => {
+  test('is empty until its first message', () => {
     const session = new Session();
     expect(session.isEmpty()).toBe(true);
     session.append({ role: 'user', content: [{ type: 'text', text: 'hello' }] });
     expect(session.isEmpty()).toBe(false);
-    session.clear();
-    expect(session.isEmpty()).toBe(true);
   });
 
   test('round-trips its persisted fields through a snapshot', () => {
@@ -827,8 +826,8 @@ describe('Session model', () => {
     let refuse!: (error: Error) => void;
     binding.runtimes[0].setThinkingLevel = () => new Promise((_, reject) => { refuse = reject; });
     session.setThinkingLevel('low');
-    // The runtime is replaced before the vendor answers.
-    session.clear();
+    // The runtime is lost, and the next turn replaces it, before the vendor answers.
+    binding.runtimes[0].dispose();
     await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Second' }] });
     refuse(new Error('The vendor refused the level'));
     await new Promise(resolve => setTimeout(resolve, 0));
@@ -1373,39 +1372,6 @@ describe('Session model', () => {
     }
   });
 
-  test('clearing waits for the session’s workers, whose reports belong to the history it drops', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => { release = resolve; });
-    let session!: Session;
-    let spawned = false;
-    bindScriptedRuntime(testModel, async (_input, emit, options) => {
-      if (isWorker(options)) {
-        await gate;
-        return;
-      }
-      if (!spawned) {
-        spawned = true;
-        await session.subagentHostFor('sirus')!.spawn('Background task', { context: 'fresh' }, { callId: 'spawn' });
-      }
-      emit({ type: 'text', text: 'Noted' });
-    });
-    session = new Session({ id: 'clear-with-workers', name: 'Clear', model: testModel });
-    try {
-      await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Delegate it' }] });
-      const [worker] = session.getWorkers();
-      expect(() => session.clear()).toThrow('Wait for this session’s subagents to finish before clearing it.');
-      expect(session.isEmpty()).toBe(false);
-
-      release();
-      await until(() => worker.status === 'done' && session.getStatus() === 'idle', 'the report turn');
-      session.clear();
-      expect(session.isEmpty()).toBe(true);
-    } finally {
-      release();
-      await session.dispose();
-    }
-  });
-
   test('a worker still being set up counts as working, and deleting the session stops it', async () => {
     bindScriptedRuntime(testModel, textTurn('Done'));
     // Never created: the worktree is stubbed out below.
@@ -1422,7 +1388,6 @@ describe('Session model', () => {
       await until(() => create.mock.calls.length === 1, 'the spawn to ask for a worktree');
       // The run does not exist yet, but its worker starts from this record.
       expect(session.getActiveSubagentCount()).toBe(1);
-      expect(() => session.clear()).toThrow('Wait for this session’s subagents to finish');
 
       const disposed = session.dispose();
       cut();
@@ -2351,26 +2316,6 @@ describe('Session subscriptions', () => {
     session.subscribe(() => calls++);
     session.append({ role: 'user', content: [{ type: 'text', text: 'hi' }] });
     expect(calls).toBe(1);
-  });
-
-  test('clear removes history and notifies subscribers', () => {
-    const session = new Session();
-    session.append({ role: 'user', content: [{ type: 'text', text: 'hi' }] });
-    let calls = 0;
-    session.subscribe(() => calls++);
-
-    session.clear();
-
-    expect(session.getMessages()).toEqual([]);
-    expect(calls).toBe(1);
-  });
-
-  test('clearing an empty history is a no-op', () => {
-    const session = new Session();
-    let calls = 0;
-    session.subscribe(() => calls++);
-    session.clear();
-    expect(calls).toBe(0);
   });
 
   test('unsubscribe stops notifications', () => {

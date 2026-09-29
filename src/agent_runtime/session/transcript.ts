@@ -43,10 +43,6 @@ export class Transcript {
     this.items = kept;
     return dropped;
   }
-
-  clear(): void {
-    this.items = [];
-  }
 }
 
 const VERBS: Record<ToolCallBlock['kind'], string> = {

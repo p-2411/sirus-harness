@@ -133,12 +133,6 @@ export class CheckpointLog {
     return [...this.checkpoints];
   }
 
-  // Checkpoints go with a cleared history: they point into messages that
-  // are gone.
-  clear(): void {
-    this.checkpoints = [];
-  }
-
   // Captures the directory as it stood before a turn. The vendors run their
   // tools themselves and cannot wait on a barrier, so the caller awaits this
   // before any runtime is prompted.

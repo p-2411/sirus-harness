@@ -8,15 +8,18 @@ import { generateSessionName } from '../../agent_runtime/session/naming';
 import { notificationMode } from '../../frontend/terminal/notifications';
 import { takesOne, type CommandSpec } from '../types';
 
-export const clearCommand: CommandSpec = {
-  name: 'clear',
+// /clear and /new are one command under two names.
+const newSessionCommand = (name: string): CommandSpec => ({
+  name,
   description: 'start a new session, keeping this conversation',
   standalone: true,
   run: (_args, context) => {
-    if (!context.newSession) throw new Error('/clear is not available here.');
+    if (!context.newSession) throw new Error(`/${name} is not available here.`);
     context.newSession();
   },
-};
+});
+
+export const clearCommand = newSessionCommand('clear');
 
 export const compactCommandSpec: CommandSpec = {
   name: 'compact',
@@ -90,7 +93,7 @@ export const permissionsCommandSpec: CommandSpec = {
   menu: args => args.length === 0 ? permissionsMenuItems() : null,
 };
 
-export const newCommand: CommandSpec = { ...clearCommand, name: 'new' };
+export const newCommand = newSessionCommand('new');
 
 export const resumeCommand: CommandSpec = {
   name: 'resume', args: '[query]', description: 'search and resume a saved session', standalone: true,

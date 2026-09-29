@@ -121,16 +121,14 @@ describe('background session naming', () => {
     expect(session.getName()).toBe('Session 9');
   });
 
-  test('clearing history discards and aborts an in-flight name', async () => {
+  test('a disposed session aborts and discards an in-flight name', async () => {
     const session = createSession();
     await session.sendMessage(prompt('Old task'));
-    session.clear();
+    await session.dispose();
     expect(generate.mock.calls[0]?.[3]?.aborted).toBe(true);
-    await session.sendMessage(prompt('New task'));
     finishNaming('Old title');
     await flush();
     expect(session.getName()).toBe('Session 9');
-    expect(generate).toHaveBeenCalledTimes(1);
   });
 
   test('rewinding preserves the original session and its in-flight name', async () => {

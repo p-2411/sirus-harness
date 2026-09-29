@@ -135,14 +135,6 @@ export class Timeline {
     this.finishedAt = Date.now();
   }
 
-  // Dropping history is part of a larger operation (clearing the session, or
-  // rewinding it); the caller repaints once when the whole of it is done.
-  clear(): void {
-    for (const transcript of this.transcripts()) transcript.clear();
-    this.seq = 0;
-    this.activityAt = Date.now();
-  }
-
   // Cuts every transcript back to before a checkpoint. Returns how many
   // entries went from the timeline.
   truncateFrom(seq: number): number {

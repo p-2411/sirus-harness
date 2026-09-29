@@ -412,10 +412,6 @@ describe('Session rounds', () => {
       await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Continue' }] });
       expect(calls).toBe(16);
       expect(session.getStatus()).toBe('idle');
-      session.clear();
-      calls = 0;
-      await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Fresh start' }] });
-      expect(calls).toBe(8);
     } finally {
       await session.dispose();
     }

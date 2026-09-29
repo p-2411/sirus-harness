@@ -544,8 +544,7 @@ export class SessionAgent {
   }
 
   // Drops the vendor runtime so the next turn starts a new one, reseeded
-  // from this agent's record: after a rewind, a cleared history, or a change
-  // the running session cannot take.
+  // from this agent's record: after a change the running session cannot take.
   resetRuntime(): void {
     this.savedSession = undefined;
     this.releaseRuntime();
