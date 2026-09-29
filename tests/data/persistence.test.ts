@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import os from 'os';
 import path from 'path';
 import { Session } from '../../src/agent_runtime/session';
@@ -17,6 +17,7 @@ import {
 } from '../../src/persistence/sessions';
 import { openSettings } from '../../src/persistence/settings';
 import { createJson } from '../../src/persistence/atomicJson';
+import * as atomicJson from '../../src/persistence/atomicJson';
 import {
   claimSession,
   foreignOwner,
@@ -30,7 +31,7 @@ import {
 import * as sessionOwners from '../../src/persistence/sessionOwners';
 import * as processStart from '../../src/persistence/processStart';
 import { parseProcStat } from '../../src/persistence/processStart';
-import { crash, otherWindow, zombieWindow } from '../support/window';
+import { crash, otherWindow, unreapedWindow, zombieWindow } from '../support/window';
 
 let directory: string;
 
@@ -976,23 +977,137 @@ describe('session ownership', () => {
     }
   });
 
-  test('describes a live owner once, while its claim stays as it is, and a dead one never again', async () => {
+  test('the refresh describes a live owner once while its claim stays as it is, a claim or a save afresh, and a dead one never again', async () => {
     const other = await otherWindow('watched', directory);
     const describe = spyOn(processStart, 'describeProcesses');
     const looksAt = (pid: number) => describe.mock.calls.filter(([pids]) => pids.includes(pid)).length;
     try {
       for (let look = 0; look < 5; look++) expect(foreignOwners(directory).get('watched')?.pid).toBe(other.pid);
+      expect(looksAt(other.pid)).toBe(1);
+      // A pid that answers a signal may be a zombie or another process by
+      // now, and taking the session or refusing a save goes by what it is.
       expect(claimSession('watched', directory)).toMatchObject({ pid: other.pid });
       expect(foreignOwner('watched', directory)?.pid).toBe(other.pid);
-      expect(looksAt(other.pid)).toBe(1);
+      expect(looksAt(other.pid)).toBe(3);
       // Gone is seen without describing it, and stays gone.
       await crash(other);
       expect(foreignOwners(directory).size).toBe(0);
       expect(claimSession('watched', directory)).toBeNull();
-      expect(looksAt(other.pid)).toBe(1);
+      expect(looksAt(other.pid)).toBe(3);
     } finally {
       describe.mockRestore();
       other.kill();
+    }
+  });
+
+  test('an owner seen running that has since died and not been collected does not keep the session from a window that claims it', async () => {
+    const owner = await unreapedWindow('undead', directory);
+    try {
+      expect(foreignOwners(directory).get('undead')?.pid).toBe(owner.pid);
+      await owner.die();
+      expect(() => process.kill(owner.pid, 0)).not.toThrow();
+      expect(foreignOwner('undead', directory)).toBeNull();
+      expect(claimSession('undead', directory)).toBeNull();
+      // What the claim found is what the refresh goes by from then on.
+      expect(foreignOwners(directory).size).toBe(0);
+    } finally {
+      owner.end();
+    }
+  });
+
+  test('judges an owner whose start is not known by its pid each time, never by what was found of an earlier process with the pid', async () => {
+    const other = await otherWindow('other-blank', directory);
+    // The claim of a window that could not read its own start.
+    writeFileSync(path.join(directory, 'owners', 'blank.1'), JSON.stringify({ pid: other.pid, startedAt: '' }));
+    // The first look finds no process with the pid: the one that had it then
+    // has ended, and the window that has it now came after.
+    const exists = spyOn(processStart, 'processExists').mockImplementationOnce(() => false);
+    try {
+      expect(foreignOwner('blank', directory)).toBeNull();
+      expect(foreignOwner('blank', directory)?.pid).toBe(other.pid);
+      expect(foreignOwners(directory).get('blank')?.pid).toBe(other.pid);
+      expect(claimSession('blank', directory)).toMatchObject({ pid: other.pid });
+    } finally {
+      exists.mockRestore();
+      other.kill();
+    }
+  });
+
+  test('a claim made after other windows have claimed past it is not held, however long the window stopped before making it', async () => {
+    const other = await otherWindow('other-stalled', directory);
+    const owners = path.join(directory, 'owners');
+    expect(claimSession('stalled', directory)).toBeNull();
+    releaseSession('stalled', directory);
+    const create = atomicJson.createJson;
+    const stalled = spyOn(atomicJson, 'createJson').mockImplementationOnce((file, value) => {
+      // While this window was stopped between looking and creating, another
+      // claimed the session (generation 2) and let go of it, and a third
+      // claimed it after (3), removing the claims below its own.
+      writeFileSync(path.join(owners, 'stalled.3'), readFileSync(path.join(owners, 'other-stalled.1')));
+      unlinkSync(path.join(owners, 'stalled.1'));
+      return create(file, value);
+    });
+    try {
+      expect(claimSession('stalled', directory)).toMatchObject({ pid: other.pid });
+      expect(holdsSession('stalled', directory)).toBe(false);
+      expect(claims()).toEqual(['other-stalled.1', 'stalled.3']);
+    } finally {
+      stalled.mockRestore();
+      other.kill();
+    }
+  });
+
+  test('looks again after asking whether an owner is running, and makes no claim that others have passed meanwhile', async () => {
+    const other = await otherWindow('other-asked', directory);
+    const owners = path.join(directory, 'owners');
+    // A dead window's claim whose pid is in use by another process, so it
+    // takes `ps` to tell. The start is one no other test uses, since what is
+    // found gone is remembered.
+    writeFileSync(path.join(owners, 'asked.1'), JSON.stringify({ pid: process.ppid, startedAt: 'Tue Jan  2 00:00:00 2001' }));
+    const describeNow = processStart.describeProcesses;
+    let asked = false;
+    const describe = spyOn(processStart, 'describeProcesses').mockImplementation((pids, timeoutMs) => {
+      if (!asked && pids.includes(process.ppid)) {
+        asked = true;
+        // While `ps` ran, another window took the session over (2) and let
+        // go, and a third claimed it after (3), removing the claims below.
+        writeFileSync(path.join(owners, 'asked.3'), readFileSync(path.join(owners, 'other-asked.1')));
+        unlinkSync(path.join(owners, 'asked.1'));
+      }
+      return describeNow(pids, timeoutMs);
+    });
+    const create = spyOn(atomicJson, 'createJson');
+    try {
+      expect(claimSession('asked', directory)).toMatchObject({ pid: other.pid });
+      expect(create).not.toHaveBeenCalled();
+      expect(claims()).toEqual(['asked.3', 'other-asked.1']);
+    } finally {
+      describe.mockRestore();
+      create.mockRestore();
+      other.kill();
+    }
+  });
+
+  // On Linux a window reads its own start from /proc and spawns nothing.
+  test.skipIf(process.platform === 'linux')('a window whose first ps runs while others claim the session and let go of it does not end up holding it beside them', async () => {
+    const other = await otherWindow('other-late', directory);
+    const owners = path.join(directory, 'owners');
+    // A fresh process, whose first `ps` reads its own start. While it runs,
+    // one window claims the session and lets go of it, and another claims it
+    // after, removing the first claim.
+    const bin = mkdtempSync(path.join(os.tmpdir(), 'sirus-busy-ps-'));
+    writeFileSync(path.join(bin, 'ps'), `#!/bin/sh\nif [ ! -e "${bin}/ran" ]; then : > "${bin}/ran"; cp "${owners}/other-late.1" "${owners}/late.2"; fi\nexec /bin/ps "$@"\n`, { mode: 0o755 });
+    const module = path.resolve(import.meta.dir, '../../src/persistence/sessionOwners.ts');
+    try {
+      const { stdout } = Bun.spawnSync([process.execPath, '-e', `
+        import { claimSession } from ${JSON.stringify(module)};
+        console.log(JSON.stringify(claimSession('late', ${JSON.stringify(directory)})));
+      `], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+      expect(JSON.parse(stdout.toString())).toMatchObject({ pid: other.pid });
+      expect(claims()).toEqual(['late.2', 'other-late.1']);
+    } finally {
+      other.kill();
+      rmSync(bin, { recursive: true, force: true });
     }
   });
 

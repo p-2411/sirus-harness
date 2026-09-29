@@ -502,9 +502,15 @@ a pid in use that cannot be described counts as running, because failing to look
 missing, or given up on after a second) is not evidence of a crash, and for the same reason
 a claim file that cannot be read counts as held by a window nobody can check on (unless it
 is the very claim this window made, which it knows by its generation). What a look found is
-remembered by pid and start: an owner found gone stays gone, and one found running is
-checked from then on with a signal alone, so the refresh spawns `ps` once per claim rather
-than every 1.5 s. Deleting a session removes its claim files, and the older claims of a
+remembered by pid and start: an owner found gone stays gone, and the refresh checks one found
+running from then on with a signal alone, so it spawns `ps` once per claim rather than every
+1.5 s. A pid that answers a signal may by then be a zombie or another process, so claiming a
+session and refusing a save describe the owner afresh, and the refresh goes by what they
+find; until something does, a window that died and was not collected, or whose pid was
+handed on between two looks, still shows as the owner in the list and the view on screen,
+and opening the session again frees it. An owner whose start is unknown is never
+remembered, since its pid alone would stand for every process that ever has the number.
+Deleting a session removes its claim files, and the older claims of a
 session are removed when a newer one is made; the temporary file of a process that died
 between writing and linking is swept by the next claim (`removeAbandonedTemporaries`, which
 recognises it by the pid in its name, as it does the ones session saves leave). Where
@@ -513,16 +519,24 @@ claims in memory only, as before ownership existed, and says so once in a notice
 (`onUnenforcedClaims`); the revision check before each save is then all that keeps one
 window from saving over another's changes.
 
-What the protocol cannot rule out is a window that stopped for so long between looking and
-creating that two claims came and were tidied away meanwhile, or one that another window
-judged dead when it was not. The owner therefore checks before each save that its claim is
+A window that stops between looking and creating, for long enough that other windows claim
+the session and remove the claims below theirs, can still create the generation it wanted,
+since that file is gone by then. A claim is therefore held only once the window has looked
+again and found nothing newer; otherwise it removes its file and starts over. So that this
+stays rare, nothing that can take long sits between a look and what is done on it: a window
+reads its own identity (which can spawn `ps`) before it looks, and after asking whether an
+owner is still running (which can too) it looks again before it creates.
+
+What the protocol cannot rule out is a window that another window judged dead when it was
+not. The owner therefore checks before each save that its claim is
 still the newest (it claims again, which is also how a window finds out), and the refresh
 checks every session the window holds against the claims other windows have: a session
 that turns out to be another window's is no longer saved or run here, the person is told,
 and it is shown as any other window's session (below). A session that still shows as owned
 by a window that is not running (a pid that the system handed to a new process that started
-in the same second, say) is freed by deleting its files, `owners/<session id>.*`, from the
-data directory; the id is percent-encoded in the names, and nothing else needs touching.
+in the same second, say), or by a claim file that cannot be read, is freed the same way: by
+deleting its files, `owners/<session id>.*`, from the data directory; the id is
+percent-encoded in the names, and nothing else needs touching.
 
 `app.tsx` holds a whole `Session` only for the sessions the window owns. A session belongs
 to the window that opens it, and that window keeps it until it exits: switching to another

@@ -23,13 +23,20 @@ import { describeProcesses, processExists } from './processStart';
 // behind. The claims below the newest are never looked at, and each new claim
 // removes them.
 //
-// What this cannot rule out is a window that stopped between looking and
-// creating for so long that two claims came and were tidied away in the
-// meantime, and then links a generation that is gone. It would hold
-// a claim that is not the newest, so a window checks before each save that its
-// claim still is (`claimSession` again), and `saveSessionSnapshot` refuses
-// when the newest claim is another running window's whatever this one
-// believes.
+// A window that stops between looking and creating, for long enough that
+// other windows claim the session and remove the claims below theirs, can
+// still create the generation it wanted: that file is gone by then. So a claim
+// is held only once the window has looked again and found nothing newer, and
+// one that is not the newest is removed and the window starts over. So that
+// this stays rare, nothing that can take long sits between a look and what is
+// done on it: a window reads what it is (`thisWindow`, which can spawn `ps`)
+// before it looks, and where it has had to ask whether an owner is still
+// running, which can spawn `ps` too, it looks again before it creates.
+//
+// What this cannot rule out is a window that another judged dead when it was
+// not, so a window checks before each save that its claim is still the newest
+// (`claimSession` again), and `saveSessionSnapshot` refuses when the newest
+// claim is another running window's whatever this one believes.
 
 // One window, as another window can recognise it: the pid, and when that
 // process started (see `processStart.ts`), since a pid names a process only
@@ -68,38 +75,54 @@ function sameWindow(left: SessionOwner, right: SessionOwner): boolean {
 
 // What was found of each owner that was described, by pid and start. One found
 // gone stays gone: a process that has ended never runs again, and whatever has
-// its pid next is another one. One found running is known by its pid from then
-// on, which a signal checks at no cost, while `ps` is a process spawned on the
-// thread that reads input, and the refresh asks every 1.5 s. A look that could
-// not describe the owner is not remembered, and the next one asks again.
+// its pid next is another one. One found running is, for the refresh, known by
+// its pid from then on, which a signal checks at no cost, while `ps` is a
+// process spawned on the thread that reads input, and the refresh asks every
+// 1.5 s. A pid that answers a signal may by now be a zombie or another
+// process, though, so taking a session or refusing a save describes the owner
+// again, and what that finds is what the refresh goes by from then on. A look
+// that could not describe the owner is not remembered, and neither is an owner
+// whose start is not known: its pid alone would stand for every process that
+// ever has the number.
 const described = new Map<string, 'running' | 'gone'>();
 
-function ownerKey(owner: SessionOwner): string {
-  return `${owner.pid}\0${owner.startedAt}`;
+function checkable(owner: SessionOwner): owner is Window {
+  return owner.pid !== null;
+}
+
+function verdictOn(owner: Window): 'running' | 'gone' | undefined {
+  return owner.startedAt === '' ? undefined : described.get(`${owner.pid}\0${owner.startedAt}`);
+}
+
+function remember(owner: Window, verdict: 'running' | 'gone'): void {
+  if (owner.startedAt !== '') described.set(`${owner.pid}\0${owner.startedAt}`, verdict);
 }
 
 // Those of the owners whose process is still the one that made the claim: the
 // pid is in use, it is not a zombie, and it started when the claim says. A pid
 // in use that nothing can be told of counts as running, and so does a claim
 // that cannot be read: being unable to look is not evidence of a crash, and
-// taking a live window's session would let two windows write it.
-function stillRunning(owners: readonly SessionOwner[]): SessionOwner[] {
-  const existing = owners.filter(owner => {
-    if (owner.pid === null) return true;
-    if (described.get(ownerKey(owner)) === 'gone') return false;
-    if (processExists(owner.pid)) return true;
-    described.set(ownerKey(owner), 'gone');
-    return false;
-  });
-  const unknown = existing.filter((owner): owner is Window => owner.pid !== null && !described.has(ownerKey(owner)));
+// taking a live window's session would let two windows write it. `recall` is
+// what may be taken from earlier looks: that an owner is gone always, that it
+// is running only for the refresh.
+function stillRunning(owners: readonly SessionOwner[], recall: 'gone' | 'running and gone'): SessionOwner[] {
+  const running = new Set<SessionOwner>();
+  const unknown: Window[] = [];
+  for (const owner of owners) {
+    if (!checkable(owner)) running.add(owner);
+    else if (verdictOn(owner) === 'gone') continue;
+    else if (!processExists(owner.pid)) remember(owner, 'gone');
+    else if (recall === 'running and gone' && verdictOn(owner) === 'running') running.add(owner);
+    else unknown.push(owner);
+  }
   const info = describeProcesses([...new Set(unknown.map(owner => owner.pid))]);
   for (const owner of unknown) {
     const seen = info.get(owner.pid);
-    if (!seen) continue;
-    const running = !seen.zombie && (owner.startedAt === '' || owner.startedAt === seen.started);
-    described.set(ownerKey(owner), running ? 'running' : 'gone');
+    const alive = !seen || (!seen.zombie && (owner.startedAt === '' || owner.startedAt === seen.started));
+    if (seen) remember(owner, alive ? 'running' : 'gone');
+    if (alive) running.add(owner);
   }
-  return existing.filter(owner => described.get(ownerKey(owner)) !== 'gone');
+  return owners.filter(owner => running.has(owner));
 }
 
 function ownerIn(value: unknown): Window | null {
@@ -169,16 +192,17 @@ function newestClaims(directory: string, only?: string): Map<string, Claim> {
   return new Map([...newest].map(([id, file]) => [id, { ...file, owner: claimIn(readJson(file.path)) }]));
 }
 
-function removeClaims(directory: string, id: string, below = Infinity): void {
-  for (const file of claimFiles(directory)) {
-    if (file.id !== id || file.generation >= below) continue;
-    try {
-      unlinkSync(file.path);
-    } catch {
-      // Another window got there first, or the disk refused: a claim that is
-      // older than the newest one is never looked at.
-    }
+function removeClaim(file: string): void {
+  try {
+    unlinkSync(file);
+  } catch {
+    // Another window got there first, or the disk refused: a claim that is
+    // older than the newest one is never looked at.
   }
+}
+
+function removeClaims(directory: string, id: string, below = Infinity): void {
+  for (const file of claimFiles(directory)) if (file.id === id && file.generation < below) removeClaim(file.path);
 }
 
 // The claims this window has made and not let go of, by data directory, with
@@ -209,13 +233,19 @@ export function heldSessions(directory: string = dataDirectory()): string[] {
   return [...held.keys()].filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length));
 }
 
-// Whether the newest claim is this window's: its own by what it says, or,
-// where it cannot be read, the very claim this window made.
-function isMine(claim: Claim, directory: string): boolean {
+// Whether the newest claim is this window's, `me`: its own by what it says,
+// or, where it cannot be read, the very claim this window made.
+function isMine(claim: Claim, directory: string, me: Window): boolean {
   if (!claim.owner) return false;
   return claim.owner.pid === null
     ? held.get(heldKey(claim.id, directory)) === claim.generation
-    : sameWindow(claim.owner, thisWindow());
+    : sameWindow(claim.owner, me);
+}
+
+// The same claim file as it was: the generation, and the owner it names.
+function sameClaim(claim: Claim, other: Claim | undefined): boolean {
+  return other !== undefined && claim.generation === other.generation
+    && claim.owner?.pid === other.owner?.pid && claim.owner?.startedAt === other.owner?.startedAt;
 }
 
 // The data directories whose `owners/` would not take a claim, and who is to
@@ -252,31 +282,47 @@ export function onUnenforcedClaims(listener: (directory: string) => void, direct
 // window working as it did before claims existed, and whoever listens
 // (`onUnenforcedClaims`) is told.
 export function claimSession(id: string, directory: string = dataDirectory()): SessionOwner | null {
+  // Read before the look, since it can spawn `ps` (see the top of this file).
+  const me = thisWindow();
   let lost = -1;
+  // The newest claim as it was when its owner was found gone.
+  let free: Claim | undefined;
   for (;;) {
     const newest = newestClaims(directory, id).get(id);
-    if (newest?.owner) {
-      if (isMine(newest, directory)) {
+    if (newest?.owner && !sameClaim(newest, free)) {
+      if (isMine(newest, directory, me)) {
         hold(id, directory, newest.generation);
         return null;
       }
-      if (stillRunning([newest.owner]).length > 0) {
+      if (stillRunning([newest.owner], 'gone').length > 0) {
         unhold(id, directory);
         return newest.owner;
       }
+      // Finding that out may have taken a while: the claim is taken only if
+      // it is still the newest when the window looks again.
+      free = newest;
+      continue;
     }
     const generation = (newest?.generation ?? 0) + 1;
     removeAbandonedTemporaries(ownersDirectory(directory));
-    const created = createJson(claimPath(id, generation, directory), thisWindow());
+    const file = claimPath(id, generation, directory);
+    const created = createJson(file, me);
     // Losing again to a generation this window cannot see means the
     // directory cannot be read, and looking again would not change that.
     if (created === 'exists' && generation !== lost) {
       lost = generation;
       continue;
     }
+    if (created === 'created') {
+      // Made too late, after newer claims took the place of the one this
+      // window saw.
+      if ((newestClaims(directory, id).get(id)?.generation ?? 0) > generation) {
+        removeClaim(file);
+        continue;
+      }
+      removeClaims(directory, id, generation);
+    } else claimsNotKept(directory);
     hold(id, directory, generation);
-    if (created === 'created') removeClaims(directory, id, generation);
-    else claimsNotKept(directory);
     return null;
   }
 }
@@ -286,8 +332,9 @@ export function claimSession(id: string, directory: string = dataDirectory()): S
 // another window has taken the session already, this one had lost it and
 // there is nothing to let go of.
 export function releaseSession(id: string, directory: string = dataDirectory()): void {
+  const me = thisWindow();
   const newest = newestClaims(directory, id).get(id);
-  const mine = newest !== undefined && isMine(newest, directory);
+  const mine = newest !== undefined && isMine(newest, directory, me);
   unhold(id, directory);
   // If the write fails the claim stays as it was, and other windows see this
   // one as its owner until it exits.
@@ -302,17 +349,20 @@ export function releaseAllSessions(directory: string = dataDirectory()): void {
 // running, else null: the session is this window's or free to be claimed. It
 // is the disk that says so, whatever this window believes it holds.
 export function foreignOwner(id: string, directory: string = dataDirectory()): SessionOwner | null {
+  const me = thisWindow();
   const newest = newestClaims(directory, id).get(id);
-  return newest?.owner && !isMine(newest, directory) && stillRunning([newest.owner]).length > 0 ? newest.owner : null;
+  return newest?.owner && !isMine(newest, directory, me) && stillRunning([newest.owner], 'gone').length > 0 ? newest.owner : null;
 }
 
 // Every session another window that is still running owns, in one look at the
 // directory and at most one at the processes, for the sidebar and the refresh
-// to read.
+// to read. An owner found running before is taken to be running while its pid
+// is in use (see `described`).
 export function foreignOwners(directory: string = dataDirectory()): Map<string, SessionOwner> {
+  const me = thisWindow();
   const claimed = [...newestClaims(directory)].flatMap(([id, claim]) =>
-    claim.owner && !isMine(claim, directory) ? [[id, claim.owner] as const] : []);
-  const running = new Set(stillRunning(claimed.map(([, owner]) => owner)));
+    claim.owner && !isMine(claim, directory, me) ? [[id, claim.owner] as const] : []);
+  const running = new Set(stillRunning(claimed.map(([, owner]) => owner), 'running and gone'));
   return new Map(claimed.filter(([, owner]) => running.has(owner)));
 }
 

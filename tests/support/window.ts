@@ -99,11 +99,10 @@ export async function crash(window: Window): Promise<void> {
   await window.exited;
 }
 
-// A window that has died and not been collected: a process that has exited
-// stays a zombie until its parent looks, and this one's parent never does. Its
-// claim was made while it ran. `end` gets rid of the parent, and with it the
-// zombie.
-export async function zombieWindow(id: string, directory: string): Promise<{ pid: number; end: () => void }> {
+// A window whose parent never collects it: once it dies (`die`) it stays a
+// zombie, a process that has exited but is still listed and whose pid still
+// answers a signal. `end` gets rid of the parent, and with it the zombie.
+export async function unreapedWindow(id: string, directory: string): Promise<{ pid: number; die: () => Promise<void>; end: () => void }> {
   const parent = Bun.spawn([process.execPath, '-e', `
     import { spawn } from 'node:child_process';
     const window = spawn(process.execPath, ['-e', ${JSON.stringify(windowProgram(id, directory))}], { stdio: ['pipe', 'pipe', 'inherit'] });
@@ -114,12 +113,23 @@ export async function zombieWindow(id: string, directory: string): Promise<{ pid
     });
   `], { stdout: 'pipe', stderr: 'pipe' });
   const pid = Number(await nextLine(parent));
-  process.kill(pid, 'SIGKILL');
-  for (;;) {
-    const { stdout } = Bun.spawnSync(['ps', '-o', 'stat=', '-p', String(pid)]);
-    if (stdout.toString().trim().startsWith('Z')) return { pid, end: () => parent.kill('SIGKILL') };
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
+  const die = async () => {
+    process.kill(pid, 'SIGKILL');
+    for (;;) {
+      const { stdout } = Bun.spawnSync(['ps', '-o', 'stat=', '-p', String(pid)]);
+      if (stdout.toString().trim().startsWith('Z')) return;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  };
+  return { pid, die, end: () => parent.kill('SIGKILL') };
+}
+
+// A window that has died and not been collected. Its claim was made while it
+// ran.
+export async function zombieWindow(id: string, directory: string): Promise<{ pid: number; end: () => void }> {
+  const window = await unreapedWindow(id, directory);
+  await window.die();
+  return window;
 }
 
 // What another window would be told if it tried to claim the session now: the
