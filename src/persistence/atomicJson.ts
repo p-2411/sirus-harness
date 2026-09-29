@@ -1,7 +1,8 @@
 import crypto from 'crypto';
-import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs';
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import path from 'path';
 import { dataDirectory } from '../dataDirectory';
+import { processExists } from './processStart';
 
 // Every file Sirus owns is read and written through here: a missing or
 // unreadable file is `null` rather than a throw, and a write lands whole or
@@ -13,6 +14,36 @@ export function readJson(filePath: string): unknown | null {
     return JSON.parse(readFileSync(filePath, 'utf8')) as unknown;
   } catch {
     return null;
+  }
+}
+
+// Where a write is staged before it is published: `<file>.<pid>.<random>.tmp`.
+// The pid says whose it is, so that the temporary file of a process that died
+// mid-write can be told from one still being written (`removeAbandonedTemporaries`).
+function temporaryPathFor(filePath: string): string {
+  return `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+}
+
+const TEMPORARY_FILE = /\.(\d+)\.[^./]+\.tmp$/;
+
+// A process killed between staging a file and publishing it leaves the staged
+// copy behind. Those of processes that are gone are removed; a process that is
+// running may be in the middle of its write.
+export function removeAbandonedTemporaries(directory: string): void {
+  let names: string[];
+  try {
+    names = readdirSync(directory);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const pid = TEMPORARY_FILE.exec(name)?.[1];
+    if (pid === undefined || processExists(Number(pid))) continue;
+    try {
+      unlinkSync(path.join(directory, name));
+    } catch {
+      // Another window swept it first, or the disk refused: it is only litter.
+    }
   }
 }
 
@@ -38,7 +69,7 @@ export function fileRevision(filePath: string): string | null {
 // even if another process replaces the file an instant later.
 export function writeJsonRevision(filePath: string, value: unknown): string | null {
   const directory = path.dirname(filePath);
-  const temporaryPath = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  const temporaryPath = temporaryPathFor(filePath);
   try {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     writeFileSync(temporaryPath, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
@@ -68,7 +99,7 @@ export function writeJson(filePath: string, value: unknown): boolean {
 // and hard-linked into place, and a link fails where the name is taken, so
 // there is no moment at which the path exists without its content.
 export function createJson(filePath: string, value: unknown): 'created' | 'exists' | 'failed' {
-  const temporaryPath = `${filePath}.${crypto.randomUUID()}.tmp`;
+  const temporaryPath = temporaryPathFor(filePath);
   try {
     mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
     writeFileSync(temporaryPath, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });

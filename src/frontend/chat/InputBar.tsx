@@ -23,7 +23,6 @@ import {
   draftRows,
   inputEditForKey,
   isForeignInput,
-  isKeyboardProtocolReport,
   isTypedText,
   moveDraftRow,
   normalizeNewlines,
@@ -32,8 +31,7 @@ import {
 } from './editor';
 import { composeContent, removedPlaceholders, reserveImagePlaceholder, stripPlaceholders, useDraftImages, createDraftImageState, type DraftImageState } from './draft';
 import { MentionText, participantColorMap } from '../MentionText';
-import { isMouseInput } from '../interaction/mouse';
-import { isFocusInput } from '../terminal/window-focus';
+import { isTerminalReport, useExitConfirmation } from './exitConfirmation';
 import { clearSelection, getSelectionSnapshot, hasSelection, subscribeSelection } from '../interaction/selection';
 import { useSelectionRegion } from '../interaction/useTextSelection';
 import type { Feedback } from '../../commands/feedback';
@@ -112,9 +110,6 @@ interface InputBarProps {
   draftState?: InputDraftState;
   onSelectAgent?: (direction: -1 | 1) => void;
 }
-
-// A second Ctrl+C this soon after the first quits.
-export const EXIT_CONFIRM_MS = 1000;
 
 const TEXT_MODE: InputMode = { type: 'text' };
 const NO_WORKERS: readonly SubagentRun[] = [];
@@ -198,7 +193,7 @@ export function InputBar({
   const editHistory = useRef(createInputHistory());
   const clearedPrompts = useRef<{ text: string; after: number }[]>([]);
   const lastEscape = useRef(0);
-  const lastInterrupt = useRef(0);
+  const exitConfirmation = useExitConfirmation();
   const [cursor, setCursor] = useState(memory.cursor ?? input.length);
   useEffect(() => { memory.cursor = cursor; }, [cursor, memory]);
   const previousInputContent = useRef(input);
@@ -444,9 +439,7 @@ export function InputBar({
   usePaste(pasteText);
 
   useInput((enteredInput, key) => {
-    if (isKeyboardProtocolReport(enteredInput)) return;
-    if (key.eventType === 'release') return;
-    if (isMouseInput(enteredInput) || isFocusInput(enteredInput)) return;
+    if (isTerminalReport(enteredInput, key)) return;
     if (editingExternally) return;
     if (shortcuts === null && !search && onSelectAgent && !key.ctrl && !key.meta && !key.shift
       && (key.leftArrow || key.rightArrow)) {
@@ -471,11 +464,10 @@ export function InputBar({
     }
     if (key.ctrl && enteredInput === 'c') {
       if (onInterrupt?.()) {
-        lastInterrupt.current = 0;
+        exitConfirmation.disarm();
         return;
       }
-      const now = Date.now();
-      if (!input && attachments.length === 0 && now - lastInterrupt.current < EXIT_CONFIRM_MS) {
+      if (!input && attachments.length === 0 && exitConfirmation.confirms()) {
         onExit?.();
         return;
       }
@@ -488,11 +480,11 @@ export function InputBar({
         setRecall(null);
         editHistory.current.undo = [];
       }
-      lastInterrupt.current = now;
+      exitConfirmation.arm();
       onExitHint?.();
       return;
     }
-    lastInterrupt.current = 0;
+    exitConfirmation.disarm();
     // The prompt modes read their own Escape and editing keys.
     if (mode.type !== 'text') return;
     if (isForeignInput(enteredInput, key)) return;

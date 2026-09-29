@@ -27,7 +27,8 @@ import {
   releaseAllSessions,
   releaseSession,
 } from '../../src/persistence/sessionOwners';
-import { crash, otherWindow } from '../support/window';
+import { parseProcStat } from '../../src/persistence/processStart';
+import { crash, otherWindow, zombieWindow } from '../support/window';
 
 let directory: string;
 
@@ -826,9 +827,11 @@ describe('session ownership', () => {
     expect(heldSessions(directory)).toEqual(['a.b']);
     releaseSession('a.b', directory);
     expect(holdsSession('a.b', directory)).toBe(false);
-    expect(claims()).toEqual(['a.b.1.released']);
+    // Letting go is the next generation, so 1 stays taken.
+    expect(claims()).toEqual(['a.b.1', 'a.b.2']);
+    expect(foreignOwner('a.b', directory)).toBeNull();
     expect(claimSession('a.b', directory)).toBeNull();
-    expect(claims()).toEqual(['a.b.2']);
+    expect(claims()).toEqual(['a.b.3']);
     forgetSession('a.b', directory);
     expect(claims()).toEqual([]);
     expect(holdsSession('a.b', directory)).toBe(false);
@@ -877,6 +880,172 @@ describe('session ownership', () => {
     expect(claimSession('gone', directory)).toBeNull();
     expect(claims()).toEqual(['gone.2', 'reused.2']);
   });
+
+  test('refuses to save or delete a session another running window has taken the claim of, whatever this one believes', async () => {
+    const taken = session('taken');
+    expect(saveSessionSnapshot(taken, directory)).not.toBeNull();
+    expect(claimSession('taken', directory)).toBeNull();
+    // Another window judged this one dead and took the session.
+    const other = await otherWindow('other-taken', directory);
+    try {
+      writeFileSync(path.join(directory, 'owners', 'taken.2'), readFileSync(path.join(directory, 'owners', 'other-taken.1')));
+      const revision = loadSessionRevision('taken', directory);
+      expect(holdsSession('taken', directory)).toBe(true);
+      expect(saveSessionSnapshot({ ...taken, name: 'Late' }, directory)).toBeNull();
+      expect(deleteSessionSnapshot('taken', directory)).toBe(false);
+      expect(loadSessionRevision('taken', directory)).toBe(revision);
+      // Claiming again is how the window finds out, and it has let go in its own record.
+      expect(claimSession('taken', directory)).toMatchObject({ pid: other.pid });
+      expect(holdsSession('taken', directory)).toBe(false);
+    } finally {
+      other.kill();
+    }
+  });
+
+  test('a window in another time zone is still a live owner', async () => {
+    // A start time read back as text is the local time of whoever reads it.
+    const zone = process.env.TZ;
+    process.env.TZ = 'America/Los_Angeles';
+    const other = await otherWindow('zoned', directory, { ...process.env, TZ: 'Asia/Tokyo' });
+    try {
+      expect(foreignOwner('zoned', directory)?.pid).toBe(other.pid);
+      expect(foreignOwners(directory).get('zoned')?.pid).toBe(other.pid);
+      expect(claimSession('zoned', directory)).toMatchObject({ pid: other.pid });
+      expect(holdsSession('zoned', directory)).toBe(false);
+    } finally {
+      other.kill();
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
+
+  test('a released claim keeps its generation, so a window that looked before it cannot take that generation', () => {
+    const owners = path.join(directory, 'owners');
+    expect(claimSession('used', directory)).toBeNull();
+    releaseSession('used', directory);
+    expect(createJson(path.join(owners, 'used.1'), { pid: process.pid, startedAt: '' })).toBe('exists');
+    // Only one file is the newest, whichever windows tried.
+    expect(foreignOwner('used', directory)).toBeNull();
+    expect(claimSession('used', directory)).toBeNull();
+    expect(claims().filter(name => name.startsWith('used.'))).toHaveLength(1);
+  });
+
+  test('reads a Linux process start from the tick count in /proc, past a command name with spaces and parentheses', () => {
+    const stat = '4242 (Web Content (x)) S 1 4242 4242 0 -1 4194560 100 0 0 0 5 6 0 0 20 0 3 0 987654 12345678 500 18446744073709551615 1 1 0 0 0';
+    expect(parseProcStat(stat, 'boot-a')).toEqual({ started: 'boot-a:987654', zombie: false });
+    expect(parseProcStat(stat.replace(') S ', ') Z '), 'boot-a')?.zombie).toBe(true);
+    // The same count after another boot is another process.
+    expect(parseProcStat(stat, 'boot-b')?.started).not.toBe(parseProcStat(stat, 'boot-a')?.started);
+    expect(parseProcStat('4242 (short) S 1', 'boot-a')).toBeNull();
+  });
+
+  test('gives up on a ps that hangs, and counts the owner as running', async () => {
+    const other = await otherWindow('slow', directory);
+    const bin = mkdtempSync(path.join(os.tmpdir(), 'sirus-slow-ps-'));
+    writeFileSync(path.join(bin, 'ps'), '#!/bin/sh\nexec sleep 8\n', { mode: 0o755 });
+    const paths = process.env.PATH;
+    process.env.PATH = `${bin}:${paths}`;
+    try {
+      const started = Date.now();
+      expect(foreignOwner('slow', directory)?.pid).toBe(other.pid);
+      expect(Date.now() - started).toBeLessThan(4_000);
+    } finally {
+      process.env.PATH = paths;
+      other.kill();
+      rmSync(bin, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  test('counts an owner ps says nothing of as running', async () => {
+    const other = await otherWindow('unsaid', directory);
+    const bin = mkdtempSync(path.join(os.tmpdir(), 'sirus-mute-ps-'));
+    writeFileSync(path.join(bin, 'ps'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const paths = process.env.PATH;
+    process.env.PATH = `${bin}:${paths}`;
+    try {
+      expect(foreignOwner('unsaid', directory)?.pid).toBe(other.pid);
+      expect(claimSession('unsaid', directory)).toMatchObject({ pid: other.pid });
+    } finally {
+      process.env.PATH = paths;
+      other.kill();
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
+  test('a window that died and has not been collected is not a live owner', async () => {
+    // The process is still listed and its pid still answers a signal.
+    const zombie = await zombieWindow('zombie', directory);
+    try {
+      expect(() => process.kill(zombie.pid, 0)).not.toThrow();
+      expect(foreignOwner('zombie', directory)).toBeNull();
+      expect(foreignOwners(directory).size).toBe(0);
+      expect(claimSession('zombie', directory)).toBeNull();
+    } finally {
+      zombie.end();
+    }
+  });
+
+  test('sweeps the staged copy a window left when it died while saving a session', async () => {
+    const saved = session('sweep');
+    expect(saveSessionSnapshot(saved, directory)).not.toBeNull();
+    const gone = Bun.spawn(['true']);
+    await gone.exited;
+    const leftover = path.join(directory, 'sessions', `session-sweep.json.${gone.pid}.0f9c.tmp`);
+    writeFileSync(leftover, '{"half":');
+    expect(loadSessionSnapshots(directory).snapshots.map(snapshot => snapshot.id)).toEqual(['sweep']);
+    expect(existsSync(leftover)).toBe(false);
+  });
+
+  test('sweeps the temporary files of windows that died mid-claim, and leaves those of running ones', async () => {
+    const owners = path.join(directory, 'owners');
+    mkdirSync(owners, { recursive: true });
+    const gone = Bun.spawn(['true']);
+    await gone.exited;
+    // `<file>.<pid>.<random>.tmp`, as the atomic writes name them.
+    writeFileSync(path.join(owners, `swept.1.${gone.pid}.0f9c.tmp`), '{}');
+    writeFileSync(path.join(owners, `busy.1.${process.pid}.0f9c.tmp`), '{}');
+    expect(claimSession('swept', directory)).toBeNull();
+    expect(claims()).toEqual([`busy.1.${process.pid}.0f9c.tmp`, 'swept.1']);
+  });
+
+  test('of many windows claiming one session at the same moment, exactly one gets it', async () => {
+    const module = path.resolve(import.meta.dir, '../../src/persistence/sessionOwners.ts');
+    const barrier = path.join(directory, 'go');
+    const round = async () => {
+      const windows = Array.from({ length: 12 }, () => Bun.spawn([process.execPath, '-e', `
+        import { claimSession } from ${JSON.stringify(module)};
+        import { existsSync } from 'node:fs';
+        console.log('ready');
+        while (!existsSync(${JSON.stringify(barrier)})) { /* every window starts on the same file */ }
+        console.log(claimSession('raced', ${JSON.stringify(directory)}) === null ? 'claimed' : 'refused');
+        process.stdin.resume();
+      `], { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' }));
+      const readers = windows.map(window => (window.stdout as ReadableStream<Uint8Array>).getReader());
+      const line = async (reader: ReadableStreamDefaultReader<Uint8Array>) => {
+        let text = '';
+        while (!text.includes('\n')) text += new TextDecoder().decode((await reader.read()).value);
+        return text.trim();
+      };
+      try {
+        for (const reader of readers) expect(await line(reader)).toBe('ready');
+        writeFileSync(barrier, '');
+        const results = await Promise.all(readers.map(line));
+        expect(results.filter(result => result === 'claimed')).toHaveLength(1);
+        return windows;
+      } catch (error) {
+        for (const window of windows) window.kill('SIGKILL');
+        throw error;
+      }
+    };
+    const first = await round();
+    expect(claims()).toEqual(['raced.1']);
+    // The winner dies with its claim, and the next moment is the same again.
+    for (const window of first) await crash(window);
+    rmSync(barrier);
+    const second = await round();
+    for (const window of second) window.kill('SIGKILL');
+    expect(claims()).toEqual(['raced.2']);
+  }, 30_000);
 
   test('lists the revision of every session file without reading any, and not a deleted one', () => {
     const first = session('first');

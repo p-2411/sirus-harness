@@ -483,40 +483,74 @@ are the zero-dependency `agent_runtime/types.ts`, `src/dataDirectory.ts` and, in
 Several windows (processes) share one data directory, and a session is changed by one of
 them at a time: the one that owns it. `persistence/sessionOwners.ts` keeps the claims. A
 claim is a file in `owners/` named `<session id>.<generation>`, holding the owner's pid and
-the start time `ps` reports for it; a pid alone would be mistaken for whatever process is
-handed the number after a crash. A window claims a session by creating the file for the
-generation after the newest it sees, with a hard link from a finished temporary file
-(`createJson`, the same create-if-absent step migration uses). Of any number of windows
-doing that at once exactly one gets the file, and the rest look again and find its claim;
-a session is claimed at most once at a time whether it was free, released or left by a dead
+the moment its process started (`persistence/processStart.ts`); a pid alone would be
+mistaken for whatever process is handed the number after a crash. The start is read the same
+way by every window whatever its time zone or clock: `ps` is asked in UTC, and on Linux the
+tick count in `/proc/<pid>/stat` is used with the boot id, since `ps` derives its date from
+the wall clock and a stepped clock would move it. A window claims a session by creating the
+file for the generation after the newest it sees, with a hard link from a finished temporary
+file (`createJson`, the same create-if-absent step migration uses). Of any number of windows
+doing that at once exactly one gets the file, and the rest look again and find its claim; a
+session is claimed at most once at a time whether it was free, released or left by a dead
 owner, because taking a dead owner's claim is a new generation, never a removal that two
-windows could both do. Letting go renames the file to `<name>.released` and keeps the
-number, so generations never go back and a window that looked before the release cannot
-claim one a newer window already holds. A dead owner is one whose pid is gone, is a
-zombie, or started at another time than the claim says; a pid in use that `ps` cannot
-describe counts as running, because failing to look is not evidence of a crash. Deleting a
-session removes its claim files, and the older claims of a session are removed when a
-newer one is made.
+windows could both do. Letting go is a claim of its own that names nobody, created the same
+way at the next generation, so a generation is never used twice and the newest claim is
+always one file: a window that looked before the release finds the generation it wanted
+taken and looks again. A dead owner is one whose pid is gone, is a zombie, or started at
+another time than the claim says; a pid in use that cannot be described counts as running,
+because failing to look (`ps` missing, or given up on after a second) is not evidence of a
+crash. Deleting a session removes its claim files, and the older claims of a session are
+removed when a newer one is made; the temporary file of a process that died between
+writing and linking is swept by the next claim (`removeAbandonedTemporaries`, which
+recognises it by the pid in its name, as it does the ones session saves leave).
+
+What the protocol cannot rule out is a window that stopped for so long between looking and
+creating that two claims came and were tidied away meanwhile, or one that another window
+judged dead when it was not. The owner therefore checks before each save that its claim is
+still the newest (it claims again, which is also how a window finds out): if not, it stops
+writing that copy, says so, and reads the file again once nothing runs in it. A session
+that still shows as owned by a window that is not running (a pid that the system handed to
+a new process that started in the same second, say) is freed by deleting its files,
+`owners/<session id>.*`, from the data directory; the id is percent-encoded in the names,
+and nothing else needs touching.
 
 `app.tsx` decides which sessions the window wants. It owns the session on screen and any
 session where something is going on that only this process can carry on
 (`Session.isOccupied`: a turn, a worker or the report of one, compaction, a queued
-message, or `/rc`). It claims a session when it is selected, started from the draft or
-opened, and at startup for the session it resumes and the ones a previous run left serving
-`/rc`; it reads the session again once claimed, since the previous owner may have saved
-after the first read. It lets go, after saving the session's last state, as soon as the
-session is off screen and idle, and again for all of them on exit. A window that is killed
-leaves its claims, and every other window sees them as dead. Only the owner writes:
-`persist` skips a session the window does not hold, and `saveSessionSnapshot` and
-`deleteSessionSnapshot` refuse a session another running window owns, which keeps a stale
-copy from replacing the owner's file whichever caller wrote it. Any other window shows the
-session as a copy of its file: the refresh reloads it when the owner saves (reading its
-open tool calls as still going, since the owner is running them), the sidebar marks it, the
-input bar is replaced by `chat/ReadOnlyBar.tsx`, and renaming or deleting it is refused. A
-copy on screen whose owner lets go is claimed by the next refresh, so the window that is
-looking at a session takes it over. `--print` claims the session it resumes and refuses one
-another window owns. Only sessions the window owns are handed to remote control and to
-`keepAwake`, so the phone never reaches a session through two windows.
+message, its name being made, or `/rc`). It claims a session when it is selected, started
+from the draft or opened, and at startup for the session it resumes and the ones a previous
+run left serving `/rc`; it reads the session again once claimed, since the previous owner
+may have saved after the first read. It lets go, after saving the session's last state, as
+soon as the session is off screen and idle, and again for all of them on exit. A save that
+fails keeps the session held, and the 1.5 s refresh saves and lets go of any session that is
+held, off screen and idle, so a missed release is a delay, not a loss. A window that is
+killed leaves its claims, and every other window sees them as dead. What the window holds is
+kept in one place, `sessionOwners`, and the screen hears of it through
+`subscribeOwnership`; which sessions other windows own is read from the disk by the refresh.
+
+Only the owner writes, and `persist` is where that is decided for every change to every
+session, whoever made it (typing, a rename in the sidebar, a name that arrives late, a
+background task's notice). A session the window holds is checked to be still its own. One it
+does not hold is claimed for the save and let go of again once it is saved and idle; if
+another window owns it, or changed its file since this copy was read, the change is dropped,
+the person is told, and the copy is read again. `saveSessionSnapshot` and
+`deleteSessionSnapshot` refuse a session another running window owns whatever this window
+believes it holds, which keeps a stale copy from replacing the owner's file whichever
+caller wrote it. Any other window shows the session as a copy of its file: the refresh
+reloads it when the owner saves (reading its open tool calls as still going, since the owner
+is running them), the sidebar marks it, the input bar is replaced by `chat/ReadOnlyBar.tsx`,
+and renaming or deleting it is refused. A copy on screen whose owner lets go is claimed by
+the next refresh, so the window that is looking at a session takes it over; a copy that was
+read live is read again then, with its open tool calls ended as they are for any session
+read from disk, and is read-only until it is. `--print` claims the session it resumes and
+refuses one another window owns. Only sessions the window owns are handed to remote control
+and to `keepAwake`, so the phone never reaches a session through two windows.
+
+Not covered: a background shell task or the idle runtime is not occupancy, so a session
+left with one running is let go of and the task's later notice is saved through the claim
+described above; a session serving `/rc` whose window exits is not adopted by another
+window that is still running; and a worker that was running when its window ended shows as
+interrupted in another window's live view.
 
 ## Commands
 

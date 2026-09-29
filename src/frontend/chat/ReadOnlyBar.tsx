@@ -1,11 +1,7 @@
-import { useRef } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { theme } from '../styles/theme';
-import { isMouseInput } from '../interaction/mouse';
-import { isFocusInput } from '../terminal/window-focus';
 import { InputFeedback } from './InputRows';
-import { isKeyboardProtocolReport } from './editor';
-import { EXIT_CONFIRM_MS } from './InputBar';
+import { isTerminalReport, useExitConfirmation } from './exitConfirmation';
 import type { Feedback } from '../../commands/feedback';
 import type { ParticipantColors } from '../MentionText';
 
@@ -21,19 +17,18 @@ export function ReadOnlyBar({ feedback, participantColors, onSelectAgent, onExit
   onExit: () => void;
   onExitHint: () => void;
 }) {
-  const lastInterrupt = useRef(0);
+  const exitConfirmation = useExitConfirmation();
   useInput((input, key) => {
-    if (isKeyboardProtocolReport(input) || key.eventType === 'release' || isMouseInput(input) || isFocusInput(input)) return;
+    if (isTerminalReport(input, key)) return;
     if (key.ctrl && input === 'c') {
-      const now = Date.now();
-      if (now - lastInterrupt.current < EXIT_CONFIRM_MS) onExit();
+      if (exitConfirmation.confirms()) onExit();
       else {
-        lastInterrupt.current = now;
+        exitConfirmation.arm();
         onExitHint();
       }
       return;
     }
-    lastInterrupt.current = 0;
+    exitConfirmation.disarm();
     if (onSelectAgent && !key.ctrl && !key.meta && !key.shift && (key.leftArrow || key.rightArrow)) {
       onSelectAgent(key.leftArrow ? -1 : 1);
     }

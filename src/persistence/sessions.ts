@@ -22,7 +22,7 @@ import {
 } from '../agent_runtime/types';
 import type { Session, SessionSnapshot } from '../agent_runtime/session';
 import type { WorkerRecord } from '../agent_runtime/tools/subagents';
-import { createJson, fileRevision, readJson, writeJson, writeJsonRevision } from './atomicJson';
+import { createJson, fileRevision, readJson, removeAbandonedTemporaries, writeJson, writeJsonRevision } from './atomicJson';
 import { foreignOwner, forgetSession } from './sessionOwners';
 
 // Each session file holds one conversation graph, validated on the way in and
@@ -447,6 +447,16 @@ const metadataSchema = z.object({
 // when moving the damaged file aside failed (for example a read-only disk).
 const unreadablePaths = new Set<string>();
 
+// The id a session file's name stands for, or null for a name that is no session's.
+function sessionIdIn(filename: string): string | null {
+  const match = /^session-(.+)\.json$/.exec(filename);
+  try {
+    return match ? decodeURIComponent(match[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
 function sessionPath(id: string, directory: string): string {
   return path.join(directory, 'sessions', `session-${encodeURIComponent(id)}.json`);
 }
@@ -575,19 +585,25 @@ export function loadSessionSnapshot(
   return loadSessionSnapshotWithRevision(id, directory, fallbackSessionDirectory, notices)?.snapshot ?? null;
 }
 
+// `live` names the sessions another window is running, which are read as
+// `loadSessionSnapshotWithRevision` reads them with its own `live`.
 export function loadSessionSnapshots(
   directory: string = dataDirectory(),
   fallbackSessionDirectory: string = process.cwd(),
+  live: ReadonlySet<string> = new Set(),
 ): PersistedSessionSnapshots {
   const notices: string[] = [];
   migrateSessions(directory, fallbackSessionDirectory, notices);
+  // A window killed while saving leaves the staged copy of its write behind.
+  removeAbandonedTemporaries(path.join(directory, 'sessions'));
   const metadata = metadataSchema.safeParse(readJson(path.join(directory, 'sessions', 'index.json')));
   const snapshots: SessionSnapshot[] = [];
   const revisions = new Map<string, string>();
   try {
     for (const filename of readdirSync(path.join(directory, 'sessions'))) {
       if (!filename.endsWith('.json') || filename === 'index.json') continue;
-      const loaded = readSnapshotAt(path.join(directory, 'sessions', filename), directory, fallbackSessionDirectory, notices);
+      const loaded = readSnapshotAt(path.join(directory, 'sessions', filename), directory, fallbackSessionDirectory, notices,
+        live.has(sessionIdIn(filename) ?? ''));
       if (!loaded) continue;
       snapshots.push(loaded.snapshot);
       revisions.set(loaded.snapshot.id, loaded.revision);
@@ -619,14 +635,10 @@ export function loadSessionRevisions(directory: string = dataDirectory()): Map<s
   }
   const listed = new Set(names);
   for (const name of names) {
-    const match = /^session-(.+)\.json$/.exec(name);
-    if (!match || listed.has(`${name}.deleted`)) continue;
+    const id = sessionIdIn(name);
+    if (id === null || listed.has(`${name}.deleted`)) continue;
     const revision = fileRevision(path.join(directory, 'sessions', name));
-    try {
-      if (revision !== null) revisions.set(decodeURIComponent(match[1]), revision);
-    } catch {
-      // A name no session id encodes to is not a session file.
-    }
+    if (revision !== null) revisions.set(id, revision);
   }
   return revisions;
 }

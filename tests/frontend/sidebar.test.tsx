@@ -25,7 +25,7 @@ const noOp = () => {};
 // A sidebar row holding nothing but the arrow that says more sessions are above or below.
 const arrowRow = (frame: string, arrow = '↓') => frame.split('\n').some(line => new RegExp(`^\\s*${arrow}\\s*│`).test(line));
 
-function mountSidebar() {
+function mountSidebar(ownedElsewhere: ReadonlySet<string> = new Set()) {
   let sessions = Array.from({ length: 30 }, (_, index) => new Session({
     id: `scroll-${index}`, name: `Session ${String(index).padStart(2, '0')}`,
     timing: { conversationStartedAt: 30 - index, updatedAt: 30 - index },
@@ -36,6 +36,7 @@ function mountSidebar() {
   let collapsed = false;
   let added = 0;
   const deleted: Session[] = [];
+  const refused: string[] = [];
   let focused = false;
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
   const stdout = Object.assign(new PassThrough(), { columns: 40, rows: 30 });
@@ -46,7 +47,8 @@ function mountSidebar() {
       selected = session;
       app.rerender(view());
     }} focusDraftSession={() => { added++; }} deleteSession={session => { deleted.push(session); sessions = sessions.filter(item => item !== session); app.rerender(view()); }}
-      onFocusChange={value => { focused = value; }} collapsed={collapsed} />
+      onFocusChange={value => { focused = value; }} collapsed={collapsed}
+      ownedElsewhere={ownedElsewhere} onRefuse={(session, action) => { refused.push(`${session.getName()} ${action}`); }} />
   </Box>;
   const app = renderApp(view(), {
     stdin: stdin as unknown as NodeJS.ReadStream,
@@ -64,6 +66,7 @@ function mountSidebar() {
     selected: () => selected,
     added: () => added,
     deleted: () => deleted,
+    refused: () => refused,
     focused: () => focused,
     async manage() {
       const row = frame.split('\n').findIndex(line => line.includes('manage session'));
@@ -474,6 +477,30 @@ describe('sidebar management', () => {
       expect(app.deleted().map(session => session.getName())).toEqual(['Session 10']);
       await app.type('\x1b');
       expect(app.focused()).toBe(false);
+    } finally { await app.close(); }
+  });
+
+  test('refuses to rename or delete a session another window owns, and renames and deletes the others', async () => {
+    const app = mountSidebar(new Set(['scroll-12']));
+    try {
+      await app.flush();
+      await app.manage();
+      await app.type('Session 12');
+      await app.type('\x12');
+      // No editing begins on it: the search box is still what takes the keys.
+      expect(app.refused()).toEqual(['Session 12 renamed']);
+      expect(app.frame()).toContain('search: Session 12▌');
+      await app.type('\x04');
+      expect(app.refused()).toEqual(['Session 12 renamed', 'Session 12 deleted']);
+      expect(app.frame()).not.toContain('Delete session?');
+      expect(app.deleted()).toHaveLength(0);
+      // Another session is not refused.
+      await app.type('\x15');
+      await app.type('Session 13');
+      await app.type('\x12');
+      await app.type('Fresh name');
+      expect(app.frame()).toContain('Fresh name');
+      expect(app.refused()).toHaveLength(2);
     } finally { await app.close(); }
   });
 
