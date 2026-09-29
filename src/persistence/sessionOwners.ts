@@ -374,11 +374,17 @@ export function claimSession(id: string, directory: string = dataDirectory()): S
     removeAbandonedTemporaries(ownersDirectory(directory));
     const file = claimPath(id, generation, directory);
     const created = createJson(file, me);
-    // Losing again to a generation this window cannot see means the
-    // directory cannot be read, and looking again would not change that.
-    if (created === 'exists' && generation !== lost) {
-      lost = generation;
-      continue;
+    if (created === 'exists') {
+      if (generation !== lost) {
+        lost = generation;
+        continue;
+      }
+      // Losing again to a generation this window cannot see means the
+      // directory cannot be read as it is, and looking again would not change
+      // that: what it shows says nothing of who has the session. That is not
+      // the disk refusing claims (`failed`, below), which leaves nothing there
+      // for any window to see, so the session is held in memory.
+      return 'unreadable';
     }
     if (created === 'created') {
       // Made too late, after newer claims took the place of the one this

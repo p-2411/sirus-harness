@@ -517,7 +517,8 @@ a claim file that cannot be read counts as held by a window nobody can check on 
 is the very claim this window made, which it knows by its generation). An `owners/` that is
 there and cannot be listed says nothing either: `claimSession` and `foreignOwner` answer
 `'unreadable'` and `foreignOwners` null, so the session is neither taken nor treated as
-free. Opening, renaming and deleting it are refused with a notice, a save waits for the
+free. `claimSession` answers the same when its claim finds the generation it wanted taken
+twice though the listing shows no such claim, since what it lists is then not what is there. Opening, renaming and deleting it are refused with a notice, a save waits for the
 session's next change, and `saveSessionSnapshot` and `deleteSessionSnapshot` refuse; the
 refresh skips a look at which `owners/` or `sessions/` could not be listed, or a session
 file in it could not be looked at, with a notice, rather than taking it to mean that nobody

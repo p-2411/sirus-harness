@@ -951,6 +951,22 @@ describe('session ownership', () => {
     expect(claims().filter(name => name.startsWith('used.'))).toHaveLength(1);
   });
 
+  test('a claim that loses twice to a generation the window cannot see says it cannot tell, and holds nothing', () => {
+    // The directory shows no claim of the session, yet each one made finds its place taken.
+    const create = spyOn(atomicJson, 'createJson').mockReturnValue('exists');
+    const told: boolean[] = [];
+    const stop = sessionOwners.watchClaimsKept(kept => told.push(kept), directory);
+    try {
+      expect(claimSession('hidden', directory)).toBe('unreadable');
+      expect(holdsSession('hidden', directory)).toBe(false);
+      // That is not the disk refusing to keep claims.
+      expect(told).toEqual([]);
+    } finally {
+      stop();
+      create.mockRestore();
+    }
+  });
+
   test('counts a claim it cannot read as held, and knows its own claim as its own even so', () => {
     const owners = path.join(directory, 'owners');
     mkdirSync(owners, { recursive: true });
