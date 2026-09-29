@@ -7,7 +7,6 @@ import {
   loadSavedSession,
   loadSavedSessions,
   loadSessionSnapshotWithRevision,
-  loadSessionRevision,
   loadSessionRevisions,
   takeSession,
   saveSessionSnapshot,
