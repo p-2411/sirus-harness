@@ -21,7 +21,6 @@ import { DEFAULT_MODEL, isKnownModel } from '../agent_runtime/providers/catalog'
 import ResumePicker from './ResumePicker';
 import type { CliOptions } from '../cli';
 import type { SessionSnapshot } from '../agent_runtime/session';
-import { theme } from './styles/theme';
 import { checkSirusUpdate } from '../updater';
 import { onProviderChange } from '../agent_runtime/providers/sources';
 import { keepAwake } from '../keepAwake';
@@ -127,7 +126,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   const activeSession = selectedSession ?? draftSession;
   const { stdout } = useStdout();
   const [terminalHeight, setTerminalHeight] = useState(() => stdout.rows ?? 24);
-  const [updateVersion, setUpdateVersion] = useState<string | null>(null);
+  const [updateAvailable, setUpdateAvailable] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const sidebarWidth = sidebarCollapsed ? COLLAPSED_SIDEBAR_WIDTH : SIDEBAR_WIDTH;
   // tracked so width-only resizes also re-render (the header rule spans the width)
@@ -183,7 +182,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       activeController = new AbortController();
       void checkSirusUpdate(activeController.signal)
         .then(result => {
-          if (!disposed) setUpdateVersion(result.updateAvailable ? result.latestVersion : null);
+          if (!disposed) setUpdateAvailable(result.updateAvailable);
         })
         .catch(() => void 0);
     };
@@ -435,9 +434,8 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       <Sidebar isActive={resumeQuery === null} sessions={sessions.filter(session => !session.isArchived())} directory={launchDirectory} onArchive={archiveSession} onFocusChange={focused => {
         setSidebarFocused(focused);
         if (focused) setSidebarCollapsed(false);
-      }} currSession={selectedSession} selectSession={selectSession} focusDraftSession={focusDraftSession} deleteSession={deleteSession} collapsed={sidebarCollapsed} />
+      }} currSession={selectedSession} selectSession={selectSession} focusDraftSession={focusDraftSession} deleteSession={deleteSession} collapsed={sidebarCollapsed} updateAvailable={updateAvailable} />
       <Box flexDirection="column" flexGrow={1} flexBasis={0} minWidth={0}>
-      {updateVersion && <Text color={theme.success} wrap="truncate-end">Sirus {updateVersion} available · /update</Text>}
       {storageNotice && <Text color="yellow">{storageNotice}</Text>}
       {resumeQuery !== null && <ResumePicker sessions={sessions} directory={launchDirectory} initialQuery={resumeQuery} onSelect={selectSession} onClose={() => setResumeQuery(null)} />}
       {sidebarFocused && <Box padding={3}><Text>Manage sessions in the sidebar. Esc returns to the conversation.</Text></Box>}

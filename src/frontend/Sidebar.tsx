@@ -82,13 +82,16 @@ function useMinuteClock(): number {
   return now;
 }
 
-function SidebarHeader() {
+// A newer release takes the clock's place with the command that installs it.
+function SidebarHeader({ updateAvailable }: { updateAvailable: boolean }) {
   const now = useMinuteClock();
 
   return (
     <Box justifyContent="space-between">
       <Text color={theme.accent}>sirus</Text>
-      <Text color={theme.textSubtle} dimColor>{formatSidebarTime(now)}</Text>
+      {updateAvailable
+        ? <Text color={theme.success}>/update</Text>
+        : <Text color={theme.textSubtle} dimColor>{formatSidebarTime(now)}</Text>}
     </Box>
   );
 }
@@ -202,9 +205,9 @@ export function SessionItem({ session, isSelected, onSelect, onDelete, onRename,
   );
 }
 
-export default function SideBar({ sessions, currSession, selectSession, focusDraftSession, deleteSession, collapsed = false, directory = process.cwd(), onArchive, onFocusChange, isActive = true }: {
+export default function SideBar({ sessions, currSession, selectSession, focusDraftSession, deleteSession, collapsed = false, directory = process.cwd(), onArchive, onFocusChange, isActive = true, updateAvailable = false }: {
   sessions: Session[]; currSession: Session | null; selectSession: (session: Session) => void; focusDraftSession: () => void; deleteSession: (session: Session) => void; collapsed?: boolean;
-  directory?: string; onArchive?: (session: Session) => void; onFocusChange?: (focused: boolean) => void; isActive?: boolean;
+  directory?: string; onArchive?: (session: Session) => void; onFocusChange?: (focused: boolean) => void; isActive?: boolean; updateAvailable?: boolean;
 }) {
   const ref = useRef<DOMElement>(null);
   useSelectionRegion(ref);
@@ -360,7 +363,7 @@ export default function SideBar({ sessions, currSession, selectSession, focusDra
     >
       <Box flexDirection="column" flexShrink={0}>
         <Box height={1} flexShrink={0} flexDirection="column">
-          {!collapsed && <SidebarHeader />}
+          {!collapsed && <SidebarHeader updateAvailable={updateAvailable} />}
         </Box>
         {!collapsed && <SubscriptionLimits />}
         <Box height={2} flexShrink={0} flexDirection="column" justifyContent="flex-end">

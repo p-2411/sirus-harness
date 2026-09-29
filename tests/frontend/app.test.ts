@@ -160,7 +160,10 @@ describe('app workspace startup', () => {
     try {
       await flush();
       expectPanes(26);
-      expect(output).toContain('Sirus 1.2.9 available · /update');
+      // The sidebar header shows the update in the clock's place; nothing sits above the chat.
+      expect(output).toMatch(/^ sirus +\/update │/m);
+      expect(output).not.toMatch(/\d{1,2}:\d{2} (?:AM|PM)/);
+      expect(output).not.toContain('available');
       const originalDots = dots();
       expect(originalDots).toHaveLength(2);
       for (const command of ['/help', '/login', '/model']) {
@@ -175,7 +178,8 @@ describe('app workspace startup', () => {
       await type('\r');
       await type('\u0002'); // Ctrl+B, including while a menu is open.
       expectPanes(4);
-      expect(output).toContain('Sirus 1.2.9 available · /update');
+      // Collapsed, the sidebar has no header, so the notice is not shown.
+      expect(output).not.toContain('/update');
       expect(dots()).toEqual(originalDots);
       for (const { row } of originalDots) {
         expect(output.split('\n')[row]!.slice(0, 4)).toBe(' ○ │');
