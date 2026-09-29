@@ -131,13 +131,20 @@ export async function runPrint(
   write: (text: string) => void = text => { process.stdout.write(text); },
 ): Promise<void> {
   if (!prompt.trim()) throw new Error('--print requires a prompt argument or piped input.');
-  const [{ Session, startingModel }, persistence, { openSettings, loadSessionDefaults }, permissions, questions, { textOf }] = await Promise.all([
-    import('./agent_runtime/session'), import('./persistence/sessions'),
+  const [{ Session, startingModel }, persistence, owners, { openSettings, loadSessionDefaults }, permissions, questions, { textOf }] = await Promise.all([
+    import('./agent_runtime/session'), import('./persistence/sessions'), import('./persistence/sessionOwners'),
     import('./persistence/settings'), import('./agent_runtime/permissions/approvals'),
     import('./agent_runtime/permissions/questions'), import('./agent_runtime/types'),
   ]);
   const saved = persistence.loadSessionSnapshots(undefined, options.directory!);
-  const snapshot = resolveResumeSelection(saved.snapshots, options);
+  const chosen = resolveResumeSelection(saved.snapshots, options);
+  // A session another Sirus window owns is that window's to run, and this run
+  // would write over what it saves. The session is claimed before it is read
+  // again, so what this run resumes from is what its last owner left.
+  if (chosen && owners.claimSession(chosen.id)) {
+    throw new Error(`${chosen.name} is open in another Sirus window. Close it there, or resume another session.`);
+  }
+  const snapshot = chosen && (persistence.loadSessionSnapshot(chosen.id, undefined, options.directory!) ?? chosen);
   const defaults = loadSessionDefaults();
   const start: ReturnType<typeof startingModel> = options.model ? { model: options.model } : startingModel(openSettings().get('sirusModel'));
   // No screen to show the session's own notice on.
@@ -148,6 +155,7 @@ export async function runPrint(
     ...(defaults.permissionMode ? { permissionMode: defaults.permissionMode } : {}),
     ...(defaults.thinkingLevel ? { thinkingLevel: defaults.thinkingLevel } : {}),
   });
+  if (!snapshot) owners.claimSession(session.getId());
   if (options.model) session.changeParticipantModel(session.toSnapshot().defaultModel.name, options.model);
   if (options.permissionMode) session.setPermissionMode(options.permissionMode);
   const lastSeq = session.getMessages().at(-1)?.seq ?? -1;
@@ -180,6 +188,9 @@ export async function runPrint(
       persistence.saveSessionSnapshot(session.toSnapshot());
       persistence.saveSessionMetadata([...saved.snapshots.map(item => item.id), session.getId()], session.getId());
     }
+    // A run that saved nothing leaves no session for a claim to be about.
+    if (session.isEmpty()) owners.forgetSession(session.getId());
+    else owners.releaseSession(session.getId());
   }
 }
 

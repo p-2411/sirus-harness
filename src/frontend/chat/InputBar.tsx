@@ -113,6 +113,9 @@ interface InputBarProps {
   onSelectAgent?: (direction: -1 | 1) => void;
 }
 
+// A second Ctrl+C this soon after the first quits.
+export const EXIT_CONFIRM_MS = 1000;
+
 const TEXT_MODE: InputMode = { type: 'text' };
 const NO_WORKERS: readonly SubagentRun[] = [];
 const NO_ATTACHMENTS: readonly ImageBlock[] = [];
@@ -472,7 +475,7 @@ export function InputBar({
         return;
       }
       const now = Date.now();
-      if (!input && attachments.length === 0 && now - lastInterrupt.current < 1000) {
+      if (!input && attachments.length === 0 && now - lastInterrupt.current < EXIT_CONFIRM_MS) {
         onExit?.();
         return;
       }

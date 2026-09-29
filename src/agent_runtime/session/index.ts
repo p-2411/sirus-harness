@@ -1315,6 +1315,23 @@ export class Session {
     return this.roster.workers().some(run => run.status === 'working' && (owner === undefined || run.owner === owner));
   }
 
+  // Whether a turn or a worker is running.
+  isActive(): boolean {
+    return this.status === 'working' || this.hasWorkingWorkers();
+  }
+
+  // Whether something is going on in the session that only this process can
+  // carry on: it is running, compacting or rewinding, a worker has ended and
+  // its report is still on its way to the agent that asked for it, a message is
+  // waiting to be sent, or /rc serves it to a phone. The window that owns a
+  // session keeps it for as long as this is so; a turn that starts in a
+  // session nobody owns could be run by two windows at once.
+  isOccupied(): boolean {
+    return this.isActive() || this.compacting || this.rewinding || this.remote
+      || this.pendingReports.length > 0 || this.queue.length > 0
+      || this.roster.workers().some(run => run.worker !== null && run.runInBackground !== false && !run.reported);
+  }
+
   // Stops one working worker and waits for it to wind down.
   async cancelWorker(id: string): Promise<void> {
     await cancelSubagent(this.requireWorker(id));

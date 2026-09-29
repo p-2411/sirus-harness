@@ -7,7 +7,9 @@ import { join } from 'path';
 import { parseCliArguments, resolveResumeSelection, runCli, runPrint } from '../src/cli';
 import packageManifest from '../package.json';
 import { Session, type SessionSnapshot } from '../src/agent_runtime/session';
-import { loadSessionSnapshots, saveSessionSnapshot } from '../src/persistence/sessions';
+import { loadSessionRevision, loadSessionSnapshots, saveSessionSnapshot } from '../src/persistence/sessions';
+import { holdsSession } from '../src/persistence/sessionOwners';
+import { otherWindow } from './support/window';
 import { bindScriptedRuntime, unbindRuntime } from './support/runtime';
 import { toolCallBlockFrom } from '../src/agent_runtime/runtime/runtime';
 import { stopSirusMcpServer } from '../src/agent_runtime/tools/server';
@@ -121,6 +123,39 @@ describe('sirus CLI', () => {
       expect(saved.snapshots.find(item => item.id !== existing.getId())?.messages).toHaveLength(2);
     } finally {
       await existing.dispose();
+      unbindRuntime(model);
+      stopSirusMcpServer();
+      if (previous === undefined) delete process.env.SIRUS_DATA_DIR;
+      else process.env.SIRUS_DATA_DIR = previous;
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test('print refuses a session another window owns, and lets go of the one it runs when it is done', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sirus-cli-owned-'));
+    const previous = process.env.SIRUS_DATA_DIR;
+    process.env.SIRUS_DATA_DIR = directory;
+    const model = 'test-cli-owned';
+    const messages = [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'Earlier question' }] }];
+    const owned = new Session({ id: 'owned', directory, model, name: 'Owned elsewhere', messages });
+    const free = new Session({ id: 'free', directory, model, name: 'Free', messages });
+    saveSessionSnapshot(owned.toSnapshot());
+    saveSessionSnapshot(free.toSnapshot());
+    const revision = loadSessionRevision(owned.getId());
+    bindScriptedRuntime(model, (_input, emit) => { emit({ type: 'text', text: 'Done.' }); });
+    const window = await otherWindow(owned.getId(), directory);
+    try {
+      await expect(runPrint(parseCliArguments(['-p', '--resume', 'owned', 'next'], directory), 'next', () => {}))
+        .rejects.toThrow('Owned elsewhere is open in another Sirus window');
+      expect(loadSessionRevision(owned.getId())).toBe(revision);
+      // A session nobody owns is run, and let go of at the end.
+      await runPrint(parseCliArguments(['-p', '--resume', 'free', 'next'], directory), 'next', () => {});
+      expect(loadSessionSnapshots(undefined, directory).snapshots.find(item => item.id === 'free')?.messages).toHaveLength(3);
+      expect(holdsSession('free')).toBe(false);
+    } finally {
+      window.kill();
+      await owned.dispose();
+      await free.dispose();
       unbindRuntime(model);
       stopSirusMcpServer();
       if (previous === undefined) delete process.env.SIRUS_DATA_DIR;

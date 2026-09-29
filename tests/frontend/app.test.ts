@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream';
 import stripAnsi from 'strip-ansi';
 import stringWidth from 'string-width';
 import * as updater from '../../src/updater';
-import { mkdtempSync, rmSync } from 'fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { Session } from '../../src/agent_runtime/session';
@@ -19,6 +19,8 @@ import { changeModel } from '../../src/commands/agents/behavior';
 import { rememberListedModels } from '../../src/agent_runtime/providers/catalog';
 import * as sessionFile from '../../src/persistence/sessions';
 import { deleteSessionSnapshot, loadSessionRevision, loadSessionSnapshot, loadSessionSnapshots, saveSessionSnapshot, saveSessionSnapshots } from '../../src/persistence/sessions';
+import { holdsSession } from '../../src/persistence/sessionOwners';
+import { claimFromAnotherWindow, crash, otherWindow } from '../support/window';
 
 describe('app workspace startup', () => {
   let settingsDirectory: string;
@@ -305,6 +307,143 @@ describe('app workspace startup', () => {
     expect(loadSessionSnapshot(first.id)).toBeNull();
   }, 12_000);
 
+  test('shows a session another window owns read-only, follows its saves, and takes it over once that window is gone', async () => {
+    const owned = new Session({ id: 'owned-elsewhere', name: 'Owned', directory: settingsDirectory, model: DEFAULT_MODEL,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Owner history' }] }] }).toSnapshot();
+    saveSessionSnapshots([owned], null);
+    const revision = loadSessionRevision(owned.id);
+    const owner = await otherWindow(owned.id, settingsDirectory);
+    const update = spyOn(updater, 'checkSirusUpdate').mockResolvedValue({
+      updateAvailable: false, currentVersion: '1.0.0', latestVersion: '1.0.0',
+    });
+    const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
+    const stdout = Object.assign(new PassThrough(), { columns: 100, rows: 40 });
+    let output = '';
+    stdout.on('data', chunk => { const frame = stripAnsi(chunk.toString()); if (frame.trim()) output = frame; });
+    const startup = {
+      directory: settingsDirectory, help: false, version: false, continueSession: false, resume: owned.id,
+      prompt: null, print: false, model: null, permissionMode: null,
+    };
+    const app = render(createElement(App, { launchDirectory: settingsDirectory, startup }), {
+      stdin: stdin as unknown as NodeJS.ReadStream, stdout: stdout as unknown as NodeJS.WriteStream,
+      debug: true, patchConsole: false, exitOnCtrlC: false,
+    });
+    const flush = async () => { await new Promise(resolve => setImmediate(resolve)); await app.waitUntilRenderFlush(); };
+    const untilOutput = (check: () => boolean, description: string) => new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => { stdout.off('data', onData); reject(new Error(`Timed out waiting for ${description}`)); }, 6_000);
+      const onData = () => {
+        if (!check()) return;
+        clearTimeout(timeout);
+        stdout.off('data', onData);
+        resolve();
+      };
+      stdout.on('data', onData);
+      onData();
+    });
+    try {
+      await flush();
+      // On screen, marked in the sidebar, with a note where the input would be.
+      expect(output).toContain('Owner history');
+      expect(output).toContain('◐ Owned');
+      expect(output).toContain('Open in another Sirus window');
+      expect(output).not.toContain('message sirus');
+      expect(holdsSession(owned.id)).toBe(false);
+      // Nothing typed reaches it, and this window writes nothing.
+      for (const key of 'abc') { stdin.write(key); await flush(); }
+      await new Promise(resolve => setTimeout(resolve, 700));
+      expect(output).not.toContain('abc');
+      expect(loadSessionRevision(owned.id)).toBe(revision);
+      // Its owner saves, and this window follows it on the next look.
+      writeFileSync(join(settingsDirectory, 'sessions', 'session-owned-elsewhere.json'),
+        JSON.stringify({ ...owned, name: 'Renamed by owner' }));
+      await untilOutput(() => output.includes('Renamed by owner'), 'the owner\'s save to show');
+      expect(holdsSession(owned.id)).toBe(false);
+      // Its owner goes without letting go: the session is free and on screen,
+      // so this window takes it over, and it is this window's to write.
+      await crash(owner);
+      await untilOutput(() => output.includes('message sirus'), 'the input bar to come back');
+      expect(holdsSession(owned.id)).toBe(true);
+      expect(output).not.toContain('Open in another Sirus window');
+      stdin.write('x');
+      await flush();
+      await new Promise(resolve => setTimeout(resolve, 700));
+      expect(loadSessionSnapshot(owned.id)?.inputContent).toBe('x');
+    } finally {
+      owner.kill();
+      app.unmount(); stdin.destroy(); stdout.destroy(); update.mockRestore();
+    }
+  }, 15_000);
+
+  test('keeps a session that is running after leaving it, and lets go of it once it is idle', async () => {
+    const first = new Session({ id: 'running-first', name: 'Running', directory: settingsDirectory, model: DEFAULT_MODEL,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Running history' }] }] }).toSnapshot();
+    const second = new Session({ id: 'running-second', name: 'Other', directory: settingsDirectory, model: DEFAULT_MODEL,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Other history' }] }] }).toSnapshot();
+    saveSessionSnapshots([first, second], null);
+    const originalRestore = Session.fromSnapshot;
+    let restored!: Session;
+    const restore = spyOn(Session, 'fromSnapshot').mockImplementation(snapshot => {
+      const session = originalRestore(snapshot);
+      if (snapshot.id === first.id) restored = session;
+      return session;
+    });
+    const update = spyOn(updater, 'checkSirusUpdate').mockResolvedValue({
+      updateAvailable: false, currentVersion: '1.0.0', latestVersion: '1.0.0',
+    });
+    providerFor('gpt').sources.addApiKey('test-openai-key');
+    let started = false;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const binding = bindScriptedRuntime(DEFAULT_MODEL, async (_input, emit) => {
+      started = true;
+      emit({ type: 'text', text: 'Answer' });
+      await gate;
+    });
+    const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
+    const stdout = Object.assign(new PassThrough(), { columns: 100, rows: 40 });
+    let output = '';
+    stdout.on('data', chunk => { const frame = stripAnsi(chunk.toString()); if (frame.trim()) output = frame; });
+    const startup = {
+      directory: settingsDirectory, help: false, version: false, continueSession: false, resume: first.id,
+      prompt: null, print: false, model: null, permissionMode: null,
+    };
+    const app = render(createElement(App, { launchDirectory: settingsDirectory, startup }), {
+      stdin: stdin as unknown as NodeJS.ReadStream, stdout: stdout as unknown as NodeJS.WriteStream,
+      debug: true, patchConsole: false, exitOnCtrlC: false,
+    });
+    const flush = async () => { await new Promise(resolve => setImmediate(resolve)); await app.waitUntilRenderFlush(); };
+    let turn: Promise<unknown> | undefined;
+    try {
+      await flush();
+      expect(holdsSession(first.id)).toBe(true);
+      turn = restored.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Work on it' }] });
+      const deadline = Date.now() + 2000;
+      while (!started && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
+      expect(started).toBe(true);
+      // Leave it for the other session: it is still running, so it is still this window's.
+      stdin.write('\u001b[1;3B');
+      await flush();
+      expect(output).toContain('Other history');
+      expect(holdsSession(second.id)).toBe(true);
+      expect(holdsSession(first.id)).toBe(true);
+      expect(claimFromAnotherWindow(first.id, settingsDirectory)).toMatchObject({ pid: process.pid });
+      // Its turn ends: what it holds is saved, and only then is it let go.
+      release();
+      await turn;
+      expect(holdsSession(first.id)).toBe(false);
+      expect(loadSessionSnapshot(first.id)?.messages.at(-1)).toMatchObject({ role: 'assistant' });
+      expect(binding.runtimes.every(runtime => !runtime.disposed)).toBe(true);
+      expect(claimFromAnotherWindow(first.id, settingsDirectory)).toBeNull();
+      // The one it is showing stays its own.
+      expect(holdsSession(second.id)).toBe(true);
+    } finally {
+      release();
+      await turn?.catch(() => undefined);
+      app.unmount(); stdin.destroy(); stdout.destroy();
+      restore.mockRestore(); update.mockRestore(); unbindRuntime(DEFAULT_MODEL);
+    }
+  }, 12_000);
+
   test('keeps a session it saved and then left, with its warm runtime and context gauge', async () => {
     const first = new Session({ id: 'left-first', name: 'Left', directory: settingsDirectory, model: DEFAULT_MODEL,
       messages: [{ role: 'user', content: [{ type: 'text', text: 'Left history' }] }] }).toSnapshot();
@@ -391,7 +530,12 @@ describe('app workspace startup', () => {
     const stdout = Object.assign(new PassThrough(), { columns: 100, rows: 30 });
     stdout.resume();
     const previousExitListeners = new Set(process.listeners('exit'));
-    const app = render(createElement(App, { launchDirectory: settingsDirectory }), {
+    // The window owns, and so saves, the session it has open.
+    const startup = {
+      directory: settingsDirectory, help: false, version: false, continueSession: false, resume: first.id,
+      prompt: null, print: false, model: null, permissionMode: null,
+    };
+    const app = render(createElement(App, { launchDirectory: settingsDirectory, startup }), {
       stdin: stdin as unknown as NodeJS.ReadStream, stdout: stdout as unknown as NodeJS.WriteStream,
       debug: true, patchConsole: false, exitOnCtrlC: false,
     });

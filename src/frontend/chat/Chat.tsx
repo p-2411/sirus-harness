@@ -21,6 +21,7 @@ import { finished, runningToolLine } from './toolCalls';
 import { useClickable } from '../interaction/clickable';
 import { Spinner } from './Spinner';
 import { InputBar, createInputDraftState, type InputDraftState, type InputMode } from './InputBar';
+import { ReadOnlyBar } from './ReadOnlyBar';
 import { AgentTabs, type AgentActivity } from './AgentTabs';
 import { AgentHistory, type HistoryPosition } from './AgentHistory';
 import { historyParts } from './history';
@@ -101,6 +102,13 @@ interface AgentView {
 }
 const SUCCESS_FEEDBACK_MS = 2500;
 const agentViews = new WeakMap<Session, Map<string, AgentView>>();
+// A session rebuilt from its file, as a copy that follows another window's
+// saves is, keeps where each agent's history was scrolled to and the rest of
+// what the reader had open.
+export function keepView(from: Session, to: Session): void {
+  const views = agentViews.get(from);
+  if (views) agentViews.set(to, views);
+}
 function viewsFor(session: Session): Map<string, AgentView> {
   let views = agentViews.get(session);
   if (!views) { views = new Map(); agentViews.set(session, views); }
@@ -317,9 +325,12 @@ function CommandFeedbackPanel({ feedback, participantColors, sidebarWidth, pause
   );
 }
 
-export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEBAR_WIDTH, onNewSession, onOpenSession, onResumeSession, onDeleteSession, active = true }: {
+export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEBAR_WIDTH, onNewSession, onOpenSession, onResumeSession, onDeleteSession, active = true, readOnly = false }: {
   currSession: Session;
   active?: boolean;
+  // Another Sirus window owns the session: it is shown as that window saves
+  // it, and there is nothing to type into.
+  readOnly?: boolean;
   onNewSession?: () => void;
   onOpenSession?: (snapshot: SessionSnapshot) => void;
   onResumeSession?: (query?: string) => void;
@@ -894,7 +905,14 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
           ))}
         </Box>
       )}
-      {active && <InputBar
+      {active && readOnly && <ReadOnlyBar
+        feedback={feedback}
+        participantColors={participantColors}
+        onSelectAgent={participants.length > 1 ? moveAgent : undefined}
+        onExit={() => exit()}
+        onExitHint={() => setFeedback({ kind: 'info', text: 'ctrl+c again to exit' })}
+      />}
+      {active && !readOnly && <InputBar
         key={`input:${selected}`}
         recipient={selected}
         draftState={view.draft}

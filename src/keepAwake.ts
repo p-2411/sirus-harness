@@ -17,8 +17,7 @@ export function keepAwake(sessions: readonly Session[]): () => void {
     child = null;
   };
   const update = () => {
-    const needed = sessions.some(session => session.isRemote() || session.getStatus() === 'working'
-      || session.getWorkers().some(worker => worker.status === 'working'));
+    const needed = sessions.some(session => session.isRemote() || session.isActive());
     if (!needed) { release(); return; }
     if (child || unavailable) return;
     const started = spawn('caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore' });

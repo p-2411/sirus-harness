@@ -358,7 +358,17 @@ describe('sidebar session status', () => {
       working: { symbol: '⠋', color: theme.pending },
       attention: { symbol: '!', color: theme.pending },
       error: { symbol: '●', color: theme.danger },
+      elsewhere: { symbol: '◐', color: theme.textMuted },
     });
+  });
+
+  test('marks a session another window owns, unless it needs the user here', () => {
+    expect(sessionStatusAppearance('idle', true, false, true)).toBe(SESSION_STATUS_APPEARANCE.elsewhere);
+    expect(sessionStatusAppearance('idle', false, true, true)).toBe(SESSION_STATUS_APPEARANCE.attention);
+    const session = new Session({ name: 'Shared' });
+    const shown = stripAnsi(renderToString(<SessionItem session={session} isSelected={false} onSelect={noOp}
+      onDelete={noOp} ownedElsewhere />, { columns: 26 }));
+    expect(shown).toContain('◐ Shared');
   });
 
   test('uses filled grey only for unread idle sessions', () => {

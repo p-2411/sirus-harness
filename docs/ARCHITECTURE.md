@@ -14,10 +14,10 @@ implementation.
 | Providers | `src/agent_runtime/providers/index.ts` | Credentials only: which vendor, which key or subscription, in which order. |
 | Tools | `src/agent_runtime/tools/index.ts` | The tools only Sirus can offer, served to every runtime by one MCP server. |
 | Permissions | `src/agent_runtime/permissions/policy.ts` | The three modes, and the queue for whatever a vendor escalates. |
-| Persistence | `src/persistence/settings.ts`, `sessions.ts` | Settings and session snapshots on disk, each file imported directly. Knows nothing about the runtime. |
+| Persistence | `src/persistence/settings.ts`, `sessions.ts`, `sessionOwners.ts` | Settings and session snapshots on disk, and which window owns each session, each file imported directly. Knows nothing about the runtime. |
 | Memory | `src/memory/store.ts` | Long-term memories in SQLite with vector search. |
 | Commands | `src/commands/registry.ts` | Slash commands the user types. |
-| Remote control | `src/remote/index.ts` | Tailscale listener, protocol views, and APNs for sessions with `/rc` on. |
+| Remote control | `src/remote/index.ts` | Tailscale listener, protocol views, and APNs for the sessions with `/rc` on that this window owns. |
 | Frontend | `src/frontend/app.tsx` | The Ink UI, worker strip included. Consumes the facades above; owns no runtime logic. |
 
 ## Tracing one message
@@ -444,7 +444,7 @@ silence to the watchdog.
 `src/dataDirectory.ts` is a leaf, and `persistence/atomicJson.ts` reads and writes Sirus's
 JSON files: a write lands whole or not at all, and a failure is `false` rather than a throw.
 There is no index module; callers import `settings.ts`, `sessions.ts`,
-`subscriptionLimits.ts` and `promptHistory.ts` directly. `settings.ts` exposes
+`sessionOwners.ts`, `subscriptionLimits.ts` and `promptHistory.ts` directly. `settings.ts` exposes
 `openSettings()` with typed `get`/`set` over one `SettingsShape`. Each section of the file is
 validated on its own: one this build cannot read falls back to its default alone and is
 left as found by writes to the others, and unknown keys survive a write. A new setting is
@@ -465,17 +465,58 @@ the file it published, taken before the rename, and the loaders return the revis
 snapshot was read at, taken before the read. `persistence/sessionRevisions.ts` keeps the
 latest of either per session, recorded by every save, and the 1.5 s refresh and selecting a
 session ask whether the file is still at it. A session is rebuilt from disk only when it is
-not, that is, only when another window wrote it. Snapshots are never compared with each
-other: reading a file normalises it, so a snapshot and its own saved copy serialise
-differently. Deleting a session first writes a
+not, that is, only when another window wrote it. The refresh itself reads no session:
+`loadSessionRevisions` stats the session files, and only one whose revision differs is
+loaded. Snapshots are never compared with each other: reading a file normalises it, so a
+snapshot and its own saved copy serialise differently. Deleting a session first writes a
 durable tombstone; saves check it before and after publishing, and reads and legacy
-migration respect it, so stale windows cannot resurrect a deleted session. Concurrent
-edits to a session that still exists remain last-writer-wins. `promptHistory.ts` reads
-backward in chunks until it has the newest 1,000 valid prompt records.
+migration respect it, so stale windows cannot resurrect a deleted session.
+`promptHistory.ts` reads backward in chunks until it has the newest 1,000 valid prompt
+records.
 Nothing under `persistence/` imports runtime code: its value imports from outside the folder
 are the zero-dependency `agent_runtime/types.ts`, `src/dataDirectory.ts` and, in
 `sessions.ts`, `isCheckpointId` from `src/checkpoints.ts`; its imports of `Session` and
 `WorkerRecord` are type-only.
+
+### Session ownership
+
+Several windows (processes) share one data directory, and a session is changed by one of
+them at a time: the one that owns it. `persistence/sessionOwners.ts` keeps the claims. A
+claim is a file in `owners/` named `<session id>.<generation>`, holding the owner's pid and
+the start time `ps` reports for it; a pid alone would be mistaken for whatever process is
+handed the number after a crash. A window claims a session by creating the file for the
+generation after the newest it sees, with a hard link from a finished temporary file
+(`createJson`, the same create-if-absent step migration uses). Of any number of windows
+doing that at once exactly one gets the file, and the rest look again and find its claim;
+a session is claimed at most once at a time whether it was free, released or left by a dead
+owner, because taking a dead owner's claim is a new generation, never a removal that two
+windows could both do. Letting go renames the file to `<name>.released` and keeps the
+number, so generations never go back and a window that looked before the release cannot
+claim one a newer window already holds. A dead owner is one whose pid is gone, is a
+zombie, or started at another time than the claim says; a pid in use that `ps` cannot
+describe counts as running, because failing to look is not evidence of a crash. Deleting a
+session removes its claim files, and the older claims of a session are removed when a
+newer one is made.
+
+`app.tsx` decides which sessions the window wants. It owns the session on screen and any
+session where something is going on that only this process can carry on
+(`Session.isOccupied`: a turn, a worker or the report of one, compaction, a queued
+message, or `/rc`). It claims a session when it is selected, started from the draft or
+opened, and at startup for the session it resumes and the ones a previous run left serving
+`/rc`; it reads the session again once claimed, since the previous owner may have saved
+after the first read. It lets go, after saving the session's last state, as soon as the
+session is off screen and idle, and again for all of them on exit. A window that is killed
+leaves its claims, and every other window sees them as dead. Only the owner writes:
+`persist` skips a session the window does not hold, and `saveSessionSnapshot` and
+`deleteSessionSnapshot` refuse a session another running window owns, which keeps a stale
+copy from replacing the owner's file whichever caller wrote it. Any other window shows the
+session as a copy of its file: the refresh reloads it when the owner saves (reading its
+open tool calls as still going, since the owner is running them), the sidebar marks it, the
+input bar is replaced by `chat/ReadOnlyBar.tsx`, and renaming or deleting it is refused. A
+copy on screen whose owner lets go is claimed by the next refresh, so the window that is
+looking at a session takes it over. `--print` claims the session it resumes and refuses one
+another window owns. Only sessions the window owns are handed to remote control and to
+`keepAwake`, so the phone never reaches a session through two windows.
 
 ## Commands
 

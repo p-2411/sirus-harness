@@ -234,7 +234,7 @@ export function sessionEntry(session: Session) {
     directory: homeRelative(session.getDirectory()),
     status: session.getStatus(),
     // A running worker counts, as in the TUI's sidebar and header.
-    working: session.getStatus() === 'working' || session.hasWorkingWorkers(),
+    working: session.isActive(),
     needsYou: pendingApprovals(session.getId()).length + pendingQuestions(session.getId()).length > 0,
     lastActivity: session.getLastActivity(),
     assistantVersion: session.getAssistantVersion(),

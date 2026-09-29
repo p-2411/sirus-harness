@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs';
+import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import path from 'path';
 import { dataDirectory } from '../dataDirectory';
 
@@ -60,6 +60,29 @@ export function writeJsonRevision(filePath: string, value: unknown): string | nu
 
 export function writeJson(filePath: string, value: unknown): boolean {
   return writeJsonRevision(filePath, value) !== null;
+}
+
+// Creates the file only if there is none, and says which happened. Of any
+// number of processes creating the same path at once exactly one gets
+// 'created', the rest 'exists': the value is written whole to a temporary file
+// and hard-linked into place, and a link fails where the name is taken, so
+// there is no moment at which the path exists without its content.
+export function createJson(filePath: string, value: unknown): 'created' | 'exists' | 'failed' {
+  const temporaryPath = `${filePath}.${crypto.randomUUID()}.tmp`;
+  try {
+    mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+    writeFileSync(temporaryPath, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    linkSync(temporaryPath, filePath);
+    return 'created';
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EEXIST' ? 'exists' : 'failed';
+  } finally {
+    try {
+      unlinkSync(temporaryPath);
+    } catch {
+      // Nothing to clean up after a failed write.
+    }
+  }
 }
 
 // A file under the data directory that is read once and kept in memory after,

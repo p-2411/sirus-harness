@@ -8,6 +8,7 @@ import { appendPromptHistory, readPromptHistory } from '../../src/persistence/pr
 import {
   deleteSessionSnapshot,
   loadSessionRevision,
+  loadSessionRevisions,
   loadSessionSnapshot,
   loadSessionSnapshotWithRevision,
   loadSessionSnapshots,
@@ -15,6 +16,18 @@ import {
   saveSessionSnapshots,
 } from '../../src/persistence/sessions';
 import { openSettings } from '../../src/persistence/settings';
+import { createJson } from '../../src/persistence/atomicJson';
+import {
+  claimSession,
+  foreignOwner,
+  foreignOwners,
+  forgetSession,
+  heldSessions,
+  holdsSession,
+  releaseAllSessions,
+  releaseSession,
+} from '../../src/persistence/sessionOwners';
+import { crash, otherWindow } from '../support/window';
 
 let directory: string;
 
@@ -210,6 +223,10 @@ describe('session persistence', () => {
     const [restored] = loadSessionSnapshots(directory).snapshots;
     expect(restored!.messages[1]!.content[0]).toMatchObject({ status: 'failed', outcome: 'cancelled' });
     expect(restored!.messages[1]!.usage).toBeUndefined();
+    // A window that is running the session has not ended the call: reading
+    // its file to show it leaves the call going.
+    const live = loadSessionSnapshotWithRevision(snapshot.id, directory, undefined, [], true);
+    expect(live!.snapshot.messages[1]!.content[0]).toMatchObject({ status: 'in_progress' });
   });
 
   test('drops unknown block kinds without dropping messages or other sessions', () => {
@@ -779,5 +796,97 @@ describe('API key persistence', () => {
     expect(openSettings(directory).set({ apiKeys: { claude: 'sk-ant-test' } })).toBe(true);
     const mode = statSync(path.join(directory, 'settings.json')).mode & 0o777;
     expect(mode).toBe(0o600);
+  });
+});
+
+describe('session ownership', () => {
+  const session = (id: string) => new Session({ id, model: 'gpt-5.6-luna', messages: [
+    { role: 'user', content: [{ type: 'text', text: `Hello ${id}` }] },
+  ] }).toSnapshot();
+  const claims = () => existsSync(path.join(directory, 'owners')) ? readdirSync(path.join(directory, 'owners')).sort() : [];
+
+  afterEach(() => {
+    releaseAllSessions(directory);
+  });
+
+  test('creates a file only where there is none', () => {
+    const file = path.join(directory, 'once.json');
+    expect(createJson(file, { by: 'first' })).toBe('created');
+    expect(createJson(file, { by: 'second' })).toBe('exists');
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ by: 'first' });
+    expect(readdirSync(directory)).toEqual(['once.json']);
+  });
+
+  test('claims a session for one window, lets it go, and never reuses a generation', () => {
+    expect(claimSession('a.b', directory)).toBeNull();
+    // A window that has the session claims it again without a conflict.
+    expect(claimSession('a.b', directory)).toBeNull();
+    expect(claims()).toEqual(['a.b.1']);
+    expect(holdsSession('a.b', directory)).toBe(true);
+    expect(heldSessions(directory)).toEqual(['a.b']);
+    releaseSession('a.b', directory);
+    expect(holdsSession('a.b', directory)).toBe(false);
+    expect(claims()).toEqual(['a.b.1.released']);
+    expect(claimSession('a.b', directory)).toBeNull();
+    expect(claims()).toEqual(['a.b.2']);
+    forgetSession('a.b', directory);
+    expect(claims()).toEqual([]);
+    expect(holdsSession('a.b', directory)).toBe(false);
+  });
+
+  test('another window running a session is the only one that writes, deletes or shows it as free', async () => {
+    const shared = session('shared');
+    expect(saveSessionSnapshot(shared, directory)).not.toBeNull();
+    const revision = loadSessionRevision('shared', directory);
+    const other = await otherWindow('shared', directory);
+    try {
+      expect(claimSession('shared', directory)).toMatchObject({ pid: other.pid });
+      expect(foreignOwner('shared', directory)?.pid).toBe(other.pid);
+      expect(foreignOwners(directory).get('shared')?.pid).toBe(other.pid);
+      expect(holdsSession('shared', directory)).toBe(false);
+      // Nothing this window holds in memory reaches the file, or removes it.
+      expect(saveSessionSnapshot({ ...shared, name: 'Stale copy' }, directory)).toBeNull();
+      expect(deleteSessionSnapshot('shared', directory)).toBe(false);
+      expect(loadSessionRevision('shared', directory)).toBe(revision);
+      // A crash leaves its claim on disk, and the session is free all the same.
+      await crash(other);
+      expect(claims()).toEqual(['shared.1']);
+      expect(foreignOwner('shared', directory)).toBeNull();
+      expect(foreignOwners(directory).size).toBe(0);
+      expect(claimSession('shared', directory)).toBeNull();
+      expect(claims()).toEqual(['shared.2']);
+      expect(saveSessionSnapshot({ ...shared, name: 'Mine' }, directory)).not.toBeNull();
+      expect(deleteSessionSnapshot('shared', directory)).toBe(true);
+      expect(claims()).toEqual([]);
+    } finally {
+      other.kill();
+    }
+  });
+
+  test('a claim whose process number has been given to another process is not a live window', async () => {
+    const owners = path.join(directory, 'owners');
+    mkdirSync(owners, { recursive: true });
+    // This test's parent is running; it did not write this claim, and the
+    // start time the claim names is not the one it has.
+    writeFileSync(path.join(owners, 'reused.1'), JSON.stringify({ pid: process.ppid, startedAt: 'Mon Jan  1 00:00:00 2001' }));
+    const gone = Bun.spawn(['true']);
+    await gone.exited;
+    writeFileSync(path.join(owners, 'gone.1'), JSON.stringify({ pid: gone.pid, startedAt: 'Mon Jan  1 00:00:00 2001' }));
+    expect(foreignOwners(directory).size).toBe(0);
+    expect(claimSession('reused', directory)).toBeNull();
+    expect(claimSession('gone', directory)).toBeNull();
+    expect(claims()).toEqual(['gone.2', 'reused.2']);
+  });
+
+  test('lists the revision of every session file without reading any, and not a deleted one', () => {
+    const first = session('first');
+    const second = session('with space/and slash');
+    const third = session('third');
+    saveSessionSnapshots([first, second, third], null, directory);
+    expect(deleteSessionSnapshot('third', directory)).toBe(true);
+    const revisions = loadSessionRevisions(directory);
+    expect([...revisions.keys()].sort()).toEqual(['first', 'with space/and slash']);
+    expect(revisions.get('first')).toBe(loadSessionRevision('first', directory)!);
+    expect(revisions.get('with space/and slash')).toBe(loadSessionSnapshots(directory).revisions.get('with space/and slash')!);
   });
 });

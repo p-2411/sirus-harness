@@ -8,25 +8,27 @@ import { isFocusInput } from './terminal/window-focus';
 import { theme } from './styles/theme';
 import { terminalText } from './terminal/text';
 
-function ResumeRow({ session, selected, onSelect }: {
-  session: Session; selected: boolean; onSelect: (session: Session) => void;
+function ResumeRow({ session, selected, onSelect, ownedElsewhere }: {
+  session: Session; selected: boolean; onSelect: (session: Session) => void; ownedElsewhere: boolean;
 }) {
   const ref = useRef<DOMElement>(null);
   const hovered = useClickable(ref, () => onSelect(session));
   return <Box ref={ref} flexDirection="column" flexShrink={0}>
     <Text color={selected || hovered ? theme.highlight : theme.text} bold={selected} wrap="truncate-end">
-      {selected ? '› ' : '  '}{terminalText(session.getName())} · {formatRelativeTime(session.getLastActivity())}
+      {selected ? '› ' : '  '}{terminalText(session.getName())} · {formatRelativeTime(session.getLastActivity())}{ownedElsewhere ? ' · open in another window' : ''}
     </Text>
     <Text color={theme.textSubtle} wrap="truncate-middle">  {terminalText(session.getDirectory())}</Text>
   </Box>;
 }
 
-export default function ResumePicker({ sessions, directory, initialQuery = '', onSelect, onClose }: {
+export default function ResumePicker({ sessions, directory, initialQuery = '', onSelect, onClose, ownedElsewhere }: {
   sessions: readonly Session[];
   directory: string;
   initialQuery?: string;
   onSelect: (session: Session) => void;
   onClose: () => void;
+  // The sessions another Sirus window owns, which open read-only here.
+  ownedElsewhere?: ReadonlySet<string>;
 }) {
   const [query, setQuery] = useState(initialQuery);
   const [allProjects, setAllProjects] = useState(false);
@@ -74,7 +76,8 @@ export default function ResumePicker({ sessions, directory, initialQuery = '', o
     <Box marginBottom={1}><Text color={theme.text}>Search name, id or directory: {terminalText(query)}▌</Text></Box>
     {matches.length === 0 ? <Text color={theme.textMuted}>No matching sessions. Try another search or show all projects.</Text> :
       matches.slice(offset, offset + visibleRows).map((session, row) => <ResumeRow
-        key={session.getId()} session={session} selected={offset + row === index} onSelect={onSelect} />)}
+        key={session.getId()} session={session} selected={offset + row === index} onSelect={onSelect}
+        ownedElsewhere={ownedElsewhere?.has(session.getId()) ?? false} />)}
     <Box marginTop={1}><Text color={theme.textMuted}>↑↓ select · enter resume · esc cancel{matches.length ? ` · ${index + 1}/${matches.length}` : ''}</Text></Box>
   </Box>;
 }

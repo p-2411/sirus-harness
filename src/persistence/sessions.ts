@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { existsSync, linkSync, mkdirSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, unlinkSync } from 'fs';
 import path from 'path';
 import { z } from 'zod';
 import { isCheckpointId } from '../checkpoints';
@@ -22,7 +22,8 @@ import {
 } from '../agent_runtime/types';
 import type { Session, SessionSnapshot } from '../agent_runtime/session';
 import type { WorkerRecord } from '../agent_runtime/tools/subagents';
-import { fileRevision, readJson, writeJson, writeJsonRevision } from './atomicJson';
+import { createJson, fileRevision, readJson, writeJson, writeJsonRevision } from './atomicJson';
+import { foreignOwner, forgetSession } from './sessionOwners';
 
 // Each session file holds one conversation graph, validated on the way in and
 // normalised to one shape. Storage knows the snapshot record, never the
@@ -350,9 +351,6 @@ function toBlocks(content: readonly StoredBlock[]): MessageBlock[] {
     }
     blocks.push(block as MessageBlock);
   }
-  // Nothing is running after a restart: a call saved mid-turn ended with the
-  // process that ran it.
-  failOpenToolCalls(blocks, 'cancelled');
   return blocks;
 }
 
@@ -396,7 +394,20 @@ function toWorkerRecord(stored: z.infer<typeof workerSchema>): WorkerRecord {
 // single way back in. A file written before multi-agent support carries one
 // `model` and no clocks: it becomes a lone `sirus` participant whose history
 // is dated to the epoch, which sorts it below anything with a real timestamp.
-function toSnapshot(stored: StoredSession, fallbackSessionDirectory: string): SessionSnapshot {
+// Nothing is running behind a file that is read as saved, so a call it holds
+// mid-turn ended with the process that ran it. A window that is still running
+// it is the exception, and `live` leaves those calls open.
+function toSnapshot(stored: StoredSession, fallbackSessionDirectory: string, live = false): SessionSnapshot {
+  const snapshot = restoredSnapshot(stored, fallbackSessionDirectory);
+  if (!live) {
+    for (const message of [...snapshot.messages, ...(snapshot.workers ?? []).flatMap(worker => worker.transcript)]) {
+      failOpenToolCalls(message.content, 'cancelled');
+    }
+  }
+  return snapshot;
+}
+
+function restoredSnapshot(stored: StoredSession, fallbackSessionDirectory: string): SessionSnapshot {
   const participants = (stored.participants
     ?? [{ name: LEGACY_PARTICIPANT_NAME, model: stored.model as string }]).map(currentModel);
   const defaultModel = currentModel(stored.defaultModel
@@ -463,7 +474,7 @@ function quarantine(file: string, directory: string, notices: string[]): void {
   }
 }
 
-function readSnapshot(file: string, directory: string, fallback: string, notices: string[]): SessionSnapshot | null {
+function readSnapshot(file: string, directory: string, fallback: string, notices: string[], live = false): SessionSnapshot | null {
   if (!existsSync(file) || existsSync(`${file}.deleted`)) return null;
   const parsed = sessionSchema.safeParse(readJson(file));
   if (!parsed.success || sessionPath(parsed.data.id, directory) !== file) {
@@ -471,34 +482,21 @@ function readSnapshot(file: string, directory: string, fallback: string, notices
     return null;
   }
   if (isDeleted(parsed.data.id, directory)) return null;
-  return toSnapshot(parsed.data, fallback);
+  return toSnapshot(parsed.data, fallback, live);
 }
 
 // Migration publishes complete files without replacing any session another
-// window has already saved. A hard link is the atomic create-if-absent step.
+// window has already saved.
 function writeMigratedSnapshot(snapshot: SessionSnapshot, directory: string): boolean {
   if (isDeleted(snapshot.id, directory)) return true;
   const file = sessionPath(snapshot.id, directory);
-  const temporary = `${file}.${crypto.randomUUID()}.tmp`;
-  try {
-    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    writeFileSync(temporary, `${JSON.stringify(snapshot, null, 2)}\n`, { mode: 0o600 });
-    try {
-      linkSync(temporary, file);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  if (createJson(file, snapshot) === 'failed') return false;
+  if (isDeleted(snapshot.id, directory)) {
+    try { unlinkSync(file); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
     }
-    if (isDeleted(snapshot.id, directory)) {
-      try { unlinkSync(file); } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
-      }
-    }
-    return true;
-  } catch {
-    return false;
-  } finally {
-    try { unlinkSync(temporary); } catch { /* Nothing to clean up after a failed create. */ }
   }
+  return true;
 }
 
 function migrateSessions(directory: string, fallback: string, notices: string[]): void {
@@ -548,21 +546,24 @@ function migrateSessions(directory: string, fallback: string, notices: string[])
 // Every read of a session's file pairs the snapshot with its revision here.
 // The revision is taken first: a file replaced in between then shows as
 // changed at the next look, where the other order would hide that change.
-function readSnapshotAt(file: string, directory: string, fallback: string, notices: string[]): LoadedSnapshot | null {
+function readSnapshotAt(file: string, directory: string, fallback: string, notices: string[], live = false): LoadedSnapshot | null {
   const revision = fileRevision(file);
   if (revision === null) return null;
-  const snapshot = readSnapshot(file, directory, fallback, notices);
+  const snapshot = readSnapshot(file, directory, fallback, notices, live);
   return snapshot && snapshot.messages.length > 0 ? { snapshot, revision } : null;
 }
 
+// `live` is for a session another window is running: what it holds mid-turn is
+// still going, so its open tool calls are left open (see `toSnapshot`).
 export function loadSessionSnapshotWithRevision(
   id: string,
   directory: string = dataDirectory(),
   fallbackSessionDirectory: string = process.cwd(),
   notices: string[] = [],
+  live = false,
 ): LoadedSnapshot | null {
   migrateSessions(directory, fallbackSessionDirectory, notices);
-  return readSnapshotAt(sessionPath(id, directory), directory, fallbackSessionDirectory, notices);
+  return readSnapshotAt(sessionPath(id, directory), directory, fallbackSessionDirectory, notices, live);
 }
 
 export function loadSessionSnapshot(
@@ -605,6 +606,31 @@ export function loadSessionSnapshots(
   };
 }
 
+// The revision of every session file in the directory, by session id, from
+// the directory alone: no file is opened. This is what the refresh looks at
+// every 1.5 s, so that only the files that changed are read and parsed.
+export function loadSessionRevisions(directory: string = dataDirectory()): Map<string, string> {
+  const revisions = new Map<string, string>();
+  let names: string[];
+  try {
+    names = readdirSync(path.join(directory, 'sessions'));
+  } catch {
+    return revisions;
+  }
+  const listed = new Set(names);
+  for (const name of names) {
+    const match = /^session-(.+)\.json$/.exec(name);
+    if (!match || listed.has(`${name}.deleted`)) continue;
+    const revision = fileRevision(path.join(directory, 'sessions', name));
+    try {
+      if (revision !== null) revisions.set(decodeURIComponent(match[1]), revision);
+    } catch {
+      // A name no session id encodes to is not a session file.
+    }
+  }
+  return revisions;
+}
+
 // Which version of a session's file is on disk, or null when there is none or
 // it was deleted. What a window last saved or read is compared with this, never
 // with snapshots: reading a file normalises it, so a snapshot and its own saved
@@ -616,9 +642,14 @@ export function loadSessionRevision(id: string, directory: string = dataDirector
 }
 
 // The revision of the file written, or null when nothing was: the session is
-// empty, deleted or unreadable, or the disk refused it.
+// empty, deleted, unreadable or another window's, or the disk refused it.
+// Only the window that owns a session writes it (see `sessionOwners.ts`); the
+// windows that mean to write claim it first, so this is the backstop that
+// keeps a stale copy from replacing the owner's file, not the way ownership
+// is decided.
 export function saveSessionSnapshot(snapshot: SessionSnapshot, directory: string = dataDirectory()): string | null {
   const file = sessionPath(snapshot.id, directory);
+  if (foreignOwner(snapshot.id, directory)) return null;
   if (unreadablePaths.has(file) || isDeleted(snapshot.id, directory) || !sessionSchema.safeParse(snapshot).success) return null;
   if (existsSync(file) && !readSnapshot(file, directory, snapshot.directory, [])) return null;
   if (snapshot.messages.length === 0) return null;
@@ -629,17 +660,19 @@ export function saveSessionSnapshot(snapshot: SessionSnapshot, directory: string
   return null;
 }
 
+// False when nothing was deleted, which includes a session another window owns.
 export function deleteSessionSnapshot(id: string, directory: string = dataDirectory()): boolean {
   const file = sessionPath(id, directory);
-  if (unreadablePaths.has(file)) return false;
+  if (foreignOwner(id, directory) || unreadablePaths.has(file)) return false;
   if (!isDeleted(id, directory) && existsSync(file) && !readSnapshot(file, directory, process.cwd(), [])) return false;
   if (!isDeleted(id, directory) && !writeJson(deletedPath(id, directory), { deletedAt: Date.now() })) return false;
   try {
     unlinkSync(file);
-    return true;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT';
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
   }
+  forgetSession(id, directory);
+  return true;
 }
 
 export function saveSessionMetadata(

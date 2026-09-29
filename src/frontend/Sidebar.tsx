@@ -102,14 +102,17 @@ export const SESSION_STATUS_APPEARANCE = {
   working: { symbol: '⠋', color: theme.pending },
   attention: { symbol: '!', color: theme.pending },
   error: { symbol: '●', color: theme.danger },
+  // Half filled: open in another Sirus window, which is running it.
+  elsewhere: { symbol: '◐', color: theme.textMuted },
 } as const;
 
-export function sessionStatusAppearance(status: SessionStatus, hasUnread: boolean, needsYou = false) {
+export function sessionStatusAppearance(status: SessionStatus, hasUnread: boolean, needsYou = false, ownedElsewhere = false) {
   if (needsYou) return SESSION_STATUS_APPEARANCE.attention;
+  if (ownedElsewhere) return SESSION_STATUS_APPEARANCE.elsewhere;
   return SESSION_STATUS_APPEARANCE[status === 'idle' && hasUnread ? 'unread' : status];
 }
 
-export function SessionItem({ session, isSelected, onSelect, onDelete, onRename, onConfirmDelete, onCancelEdit, managing = false, rename, confirmingDelete = false, now = Date.now(), collapsed = false, visible = true, showDirectory = false }: {
+export function SessionItem({ session, isSelected, onSelect, onDelete, onRename, onConfirmDelete, onCancelEdit, managing = false, rename, confirmingDelete = false, now = Date.now(), collapsed = false, visible = true, showDirectory = false, ownedElsewhere = false }: {
   session: Session;
   isSelected: boolean;
   onSelect: (session: Session) => void;
@@ -124,6 +127,8 @@ export function SessionItem({ session, isSelected, onSelect, onDelete, onRename,
   collapsed?: boolean;
   visible?: boolean;
   showDirectory?: boolean;
+  // Another Sirus window that is still running owns the session.
+  ownedElsewhere?: boolean;
 }) {
   const ref = useRef<DOMElement>(null);
   const lastClick = useRef(0);
@@ -169,7 +174,7 @@ export function SessionItem({ session, isSelected, onSelect, onDelete, onRename,
   useSyncExternalStore(subscribeQuestions, getQuestionsVersion);
   useSyncExternalStore(subscribeSubagents, getSubagentsVersion);
   const needsYou = pendingApprovals(session.getId()).length > 0 || pendingQuestions(session.getId()).length > 0;
-  const status = sessionStatusAppearance(session.getStatus(), hasUnread && !isSelected, needsYou);
+  const status = sessionStatusAppearance(session.getStatus(), hasUnread && !isSelected, needsYou, ownedElsewhere);
   const activity = formatRelativeTime(session.getLastActivity(), now);
 
   // Keep unread state while offscreen, but remove the row's mouse target.
@@ -180,11 +185,11 @@ export function SessionItem({ session, isSelected, onSelect, onDelete, onRename,
       <Box justifyContent="space-between">
         <Box flexShrink={1}>
           <Box width={1} flexShrink={0}>
-            {(session.getStatus() === 'working' || session.hasWorkingWorkers()) && !needsYou ? <Spinner /> : <Text color={status.color}>{status.symbol}</Text>}
+            {session.isActive() && !needsYou ? <Spinner /> : <Text color={status.color}>{status.symbol}</Text>}
           </Box>
           {!collapsed && (confirmingDelete ? <Text color={theme.danger}> Delete session?</Text> : rename ? <Text wrap="truncate-start"> <Text inverse={rename.selected}>
             {terminalText(rename.text.slice(0, rename.cursor))}{!rename.selected && <Text inverse>{terminalText(rename.text[rename.cursor] ?? ' ')}</Text>}{terminalText(rename.text.slice(rename.cursor + (rename.selected ? 0 : 1)))}
-          </Text></Text> : <Text color={hovered ? theme.highlight : isSelected ? theme.text : theme.textMuted} bold={isSelected} wrap="truncate-end"> {showDirectory ? `${terminalText(path.basename(session.getDirectory()) || session.getDirectory())} · ` : ''}{terminalText(session.getName())}</Text>)}
+          </Text></Text> : <Text color={hovered ? theme.highlight : isSelected ? theme.text : ownedElsewhere ? theme.textSubtle : theme.textMuted} bold={isSelected} wrap="truncate-end"> {showDirectory ? `${terminalText(path.basename(session.getDirectory()) || session.getDirectory())} · ` : ''}{terminalText(session.getName())}</Text>)}
         </Box>
         {!collapsed && !needsYou && !(managing && hovered) && !rename && !confirmingDelete && activity && (
           <Box marginLeft={1} flexShrink={0}>
@@ -205,9 +210,14 @@ export function SessionItem({ session, isSelected, onSelect, onDelete, onRename,
   );
 }
 
-export default function SideBar({ sessions, currSession, selectSession, focusDraftSession, deleteSession, collapsed = false, directory = process.cwd(), onFocusChange, isActive = true, updateAvailable = false }: {
+const NO_SESSIONS: ReadonlySet<string> = new Set();
+
+export default function SideBar({ sessions, currSession, selectSession, focusDraftSession, deleteSession, collapsed = false, directory = process.cwd(), onFocusChange, isActive = true, updateAvailable = false, ownedElsewhere = NO_SESSIONS, onRefuse }: {
   sessions: Session[]; currSession: Session | null; selectSession: (session: Session) => void; focusDraftSession: () => void; deleteSession: (session: Session) => void; collapsed?: boolean;
   directory?: string; onFocusChange?: (focused: boolean) => void; isActive?: boolean; updateAvailable?: boolean;
+  // The sessions another Sirus window owns, which this one can show and select
+  // but not rename or delete; `onRefuse` says so.
+  ownedElsewhere?: ReadonlySet<string>; onRefuse?: (session: Session, action: string) => void;
 }) {
   const ref = useRef<DOMElement>(null);
   useSelectionRegion(ref);
@@ -241,12 +251,14 @@ export default function SideBar({ sessions, currSession, selectSession, focusDra
   const manageHovered = useClickable(manageRef, () => { if (isActive) focus(true); });
   const requestDelete = (session: Session) => {
     if (!isActive) return;
+    if (ownedElsewhere.has(session.getId())) { onRefuse?.(session, 'deleted'); return; }
     focus(true);
     setHighlightedId(session.getId());
     setEditing({ session, kind: 'delete' });
   };
   const renameSession = (session: Session) => {
     if (!isActive) return;
+    if (ownedElsewhere.has(session.getId())) { onRefuse?.(session, 'renamed'); return; }
     focus(true);
     setHighlightedId(session.getId());
     editHistory.current = createInputHistory();
@@ -393,6 +405,7 @@ export default function SideBar({ sessions, currSession, selectSession, focusDra
               onConfirmDelete={() => { if (isActive) { deleteSession(session); setEditing(null); } }}
               onCancelEdit={() => setEditing(null)}
               showDirectory={session.getDirectory() !== directory}
+              ownedElsewhere={ownedElsewhere.has(session.getId())}
               now={now}
               collapsed={collapsed}
               visible={index >= offset && index < offset + rowsAt(offset)}
