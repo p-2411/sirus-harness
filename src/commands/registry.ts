@@ -10,7 +10,7 @@ import { configCommandSpec } from './config/commands';
 import { helpCommand } from './help/commands';
 import { memoryCommandSpec } from './memory/commands';
 import { initCommand, reviewCommand } from './project/commands';
-import { newCommand, resumeCommand, archiveCommand, deleteCommand, forkCommand, exportCommand, copyCommand, clearCommand, compactCommandSpec, exitCommand, quitCommand, mcpCommandSpec, permissionsCommandSpec, renameCommand, statusCommandSpec } from './session/commands';
+import { newCommand, resumeCommand, deleteCommand, forkCommand, exportCommand, copyCommand, clearCommand, compactCommandSpec, exitCommand, quitCommand, mcpCommandSpec, permissionsCommandSpec, renameCommand, statusCommandSpec } from './session/commands';
 import { updateCommandSpec, versionCommandSpec } from './update/commands';
 import { rewindCommandSpec, undoCommandSpec } from './checkpoints/commands';
 import { imageCommandSpec } from './images/commands';
@@ -71,7 +71,6 @@ export const commandRegistry: readonly CommandSpec[] = [
   renameCommand,
   newCommand,
   resumeCommand,
-  archiveCommand,
   deleteCommand,
   forkCommand,
   exportCommand,

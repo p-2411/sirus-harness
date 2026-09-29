@@ -109,7 +109,7 @@ export function resolveResumeSelection(
   options: Pick<CliOptions, 'directory' | 'continueSession' | 'resume'>,
 ): SessionSnapshot | null {
   if (options.continueSession) {
-    const latest = snapshots.filter(snapshot => snapshot.directory === options.directory && !snapshot.archived)
+    const latest = snapshots.filter(snapshot => snapshot.directory === options.directory)
       .sort((a, b) => (b.updatedAt ?? b.conversationStartedAt ?? 0) - (a.updatedAt ?? a.conversationStartedAt ?? 0))[0];
     return latest ?? null;
   }
@@ -148,7 +148,6 @@ export async function runPrint(
     ...(defaults.permissionMode ? { permissionMode: defaults.permissionMode } : {}),
     ...(defaults.thinkingLevel ? { thinkingLevel: defaults.thinkingLevel } : {}),
   });
-  session.setArchived(false);
   if (options.model) session.changeParticipantModel(session.toSnapshot().defaultModel.name, options.model);
   if (options.permissionMode) session.setPermissionMode(options.permissionMode);
   const lastSeq = session.getMessages().at(-1)?.seq ?? -1;

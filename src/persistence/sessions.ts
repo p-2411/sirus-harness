@@ -261,7 +261,6 @@ const sessionSchema = z.object({
   conversationStartedAt: z.number().optional(),
   lastResponseFinishedAt: z.number().nullable().optional(),
   autoNamePending: z.boolean().optional(),
-  archived: z.boolean().optional(),
   remote: z.boolean().optional(),
 }).refine(
   session => Boolean(session.model || (session.participants && session.defaultModel)),
@@ -417,7 +416,6 @@ function toSnapshot(stored: StoredSession, fallbackSessionDirectory: string): Se
       seq: seq ?? messageIndex ?? 0,
     })),
     autoNamePending: stored.autoNamePending ?? false,
-    ...(stored.archived !== undefined ? { archived: stored.archived } : {}),
     ...(stored.remote !== undefined ? { remote: stored.remote } : {}),
     updatedAt: stored.updatedAt ?? 0,
     ...(stored.workers ? { workers: stored.workers.map(toWorkerRecord) } : {}),

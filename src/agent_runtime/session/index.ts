@@ -66,7 +66,6 @@ export interface SessionTiming {
 export interface SessionOptions {
   id?: string;
   name?: string;
-  archived?: boolean;
   remote?: boolean;
   directory?: string;
   // The default participant's model. Ignored when the participant list
@@ -98,7 +97,6 @@ export interface SessionOptions {
 }
 
 export interface SessionSnapshot {
-  archived?: boolean;
   remote?: boolean;
   id: string;
   name: string;
@@ -210,7 +208,6 @@ export class Session {
   private readonly id: string;
   private readonly directory: string;
   private name: string;
-  private archived: boolean;
   private remote: boolean;
   private permissionMode: PermissionMode;
   // The subagent model as it was given, read through `subagentModel` like a
@@ -244,7 +241,6 @@ export class Session {
     const resolved = resolveSessionOptions(options);
     this.id = resolved.id;
     this.name = resolved.name;
-    this.archived = options.archived ?? false;
     this.remote = options.remote ?? false;
     this.directory = resolved.directory;
     this.permissionMode = resolved.permissionMode;
@@ -289,7 +285,6 @@ export class Session {
   static fromSnapshot(snapshot: SessionSnapshot): Session {
     return new Session({
       id: snapshot.id,
-      archived: snapshot.archived,
       remote: snapshot.remote,
       name: snapshot.name,
       directory: snapshot.directory,
@@ -826,16 +821,6 @@ export class Session {
     return this.checkpoints.list();
   }
 
-  isArchived(): boolean {
-    return this.archived;
-  }
-
-  setArchived(archived: boolean): void {
-    if (this.archived === archived) return;
-    this.archived = archived;
-    this.changes.notify();
-  }
-
   // Whether /rc put the session on the phone. `src/remote` reads it; the
   // snapshot keeps it, so the listener comes back after a restart.
   isRemote(): boolean {
@@ -874,7 +859,7 @@ export class Session {
     delete snapshot.remote;
     return {
       ...snapshot, ...this.carriedSettings(), id: crypto.randomUUID(), name: `${this.name} (fork)`,
-      archived: false, updatedAt: Date.now(), autoNamePending: false,
+      updatedAt: Date.now(), autoNamePending: false,
     };
   }
 
@@ -1419,7 +1404,6 @@ export class Session {
     return {
       id: this.id,
       name: this.name,
-      archived: this.archived,
       ...(this.remote ? { remote: true } : {}),
       directory: this.directory,
       participants: this.getParticipants(),

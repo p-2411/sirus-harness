@@ -15,7 +15,7 @@ function ResumeRow({ session, selected, onSelect }: {
   const hovered = useClickable(ref, () => onSelect(session));
   return <Box ref={ref} flexDirection="column" flexShrink={0}>
     <Text color={selected || hovered ? theme.highlight : theme.text} bold={selected} wrap="truncate-end">
-      {selected ? '› ' : '  '}{terminalText(session.getName())}{session.isArchived() ? ' [archived]' : ''} · {formatRelativeTime(session.getLastActivity())}
+      {selected ? '› ' : '  '}{terminalText(session.getName())} · {formatRelativeTime(session.getLastActivity())}
     </Text>
     <Text color={theme.textSubtle} wrap="truncate-middle">  {terminalText(session.getDirectory())}</Text>
   </Box>;

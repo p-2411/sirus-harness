@@ -36,7 +36,6 @@ function mountSidebar() {
   let collapsed = false;
   let added = 0;
   const deleted: Session[] = [];
-  const archived: Session[] = [];
   let focused = false;
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
   const stdout = Object.assign(new PassThrough(), { columns: 40, rows: 30 });
@@ -47,7 +46,6 @@ function mountSidebar() {
       selected = session;
       app.rerender(view());
     }} focusDraftSession={() => { added++; }} deleteSession={session => { deleted.push(session); sessions = sessions.filter(item => item !== session); app.rerender(view()); }}
-      onArchive={session => { archived.push(session); sessions = sessions.filter(item => item !== session); app.rerender(view()); }}
       onFocusChange={value => { focused = value; }} collapsed={collapsed} />
   </Box>;
   const app = renderApp(view(), {
@@ -66,7 +64,6 @@ function mountSidebar() {
     selected: () => selected,
     added: () => added,
     deleted: () => deleted,
-    archived: () => archived,
     focused: () => focused,
     async manage() {
       const row = frame.split('\n').findIndex(line => line.includes('manage session'));
@@ -123,7 +120,7 @@ describe('sidebar scrolling', () => {
       expect(app.frame()).not.toContain('manage session');
       await app.hover('Session 00');
       expect(app.frame()).toContain('×');
-      expect(app.frame()).toContain('^a archive · esc back');
+      expect(app.frame()).toContain('esc back');
       expect(app.frame()).not.toMatch(/\^d delete|\^r rename/);
       await app.click('×');
       expect(app.frame()).not.toContain('Session 00');
@@ -438,7 +435,7 @@ describe('sidebar management', () => {
     } finally { await app.close(); }
   });
 
-  test('filters by typing, renames, archives, and requires confirmation to delete', async () => {
+  test('filters by typing, renames, and requires confirmation to delete', async () => {
     const app = mountSidebar();
     try {
       await app.flush();
@@ -460,8 +457,6 @@ describe('sidebar management', () => {
       await app.type('\x15');
       await app.type('Changed name');
       expect(app.frame()).toContain('Changed name');
-      await app.type('\x01');
-      expect(app.archived().map(session => session.getName())).toEqual(['Changed name']);
       await app.type('\x15');
       await app.type('Session 10');
       await app.type('\x04');
@@ -507,7 +502,7 @@ describe('sidebar management', () => {
 describe('resume picker', () => {
   test('defaults to this project and searches by name or id, with an all-project toggle', async () => {
     const local = new Session({ id: 'local-id', name: 'Local \x07history', directory: '/project' });
-    const other = new Session({ id: 'remote-id', name: 'Other history', directory: '/other', archived: true });
+    const other = new Session({ id: 'remote-id', name: 'Other history', directory: '/other' });
     let selected: Session | undefined;
     let closed = false;
     const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
@@ -527,7 +522,7 @@ describe('resume picker', () => {
       expect(frame).not.toContain('\x07');
       expect(frame).not.toContain('Other history');
       await type('\t');
-      expect(frame).toContain('Other history [archived]');
+      expect(frame).toContain('Other history');
       await type('remote-id');
       expect(frame).not.toContain('Local history');
       await type('\r');

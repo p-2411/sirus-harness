@@ -128,7 +128,6 @@ export type CommandCapabilities = Partial<AttachesImages & QuitsApp & {
   newSession(): void;
   openSession(snapshot: SessionSnapshot): void;
   resumeSession(query?: string): void;
-  archiveSession(): void;
   deleteSession(): void;
   confirm(text: string): Promise<boolean>;
   copy(text: string): void;

@@ -76,7 +76,7 @@ describe('sirus CLI', () => {
       defaultModel: { name: 'sirus', model: 'gpt-6-sol' }, messages: [],
     });
     const snapshots = [snapshot('abc-1', 'Fix build', '/one', 10), snapshot('def-2', 'Fix tests', '/two', 30),
-      snapshot('ghi-3', 'New feature', '/one', 20), { ...snapshot('archived', 'Archive', '/one', 40), archived: true }];
+      snapshot('ghi-3', 'New feature', '/one', 20)];
     const options = { directory: '/one', continueSession: true, resume: null };
     expect(resolveResumeSelection(snapshots, options)?.id).toBe('ghi-3');
     expect(resolveResumeSelection(snapshots, { ...options, directory: '/empty' })).toBeNull();

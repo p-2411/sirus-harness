@@ -14,7 +14,7 @@ export const KEY_BINDINGS: ReadonlyArray<readonly [keys: string, action: string]
   ['← / →', 'switch agent when a task has multiple agents'],
   ['ctrl+n', 'focus the empty draft'],
   ['ctrl+f', 'manage sessions'],
-  ['sidebar: search · ctrl+a', 'find sessions · archive selected session'],
+  ['sidebar: search', 'find sessions'],
   ['resume: tab', 'toggle this project / all projects'],
   ['ctrl+b', 'collapse the sidebar'],
   ['ctrl+t', 'show / hide the pinned task list'],

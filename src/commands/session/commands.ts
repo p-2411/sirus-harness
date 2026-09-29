@@ -103,14 +103,6 @@ export const resumeCommand: CommandSpec = {
   },
 };
 
-export const archiveCommand: CommandSpec = {
-  name: 'archive', description: 'hide this session from the sidebar; recover with /resume', standalone: true,
-  run: (_args, context) => {
-    if (!context.archiveSession) throw new Error('/archive is not available here.');
-    context.archiveSession();
-  },
-};
-
 export const deleteCommand: CommandSpec = {
   name: 'delete', description: 'delete this session after confirmation', standalone: true,
   run: async (_args, context) => {

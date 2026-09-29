@@ -317,13 +317,12 @@ function CommandFeedbackPanel({ feedback, participantColors, sidebarWidth, pause
   );
 }
 
-export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEBAR_WIDTH, onNewSession, onOpenSession, onResumeSession, onArchiveSession, onDeleteSession, active = true }: {
+export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEBAR_WIDTH, onNewSession, onOpenSession, onResumeSession, onDeleteSession, active = true }: {
   currSession: Session;
   active?: boolean;
   onNewSession?: () => void;
   onOpenSession?: (snapshot: SessionSnapshot) => void;
   onResumeSession?: (query?: string) => void;
-  onArchiveSession?: () => void;
   onDeleteSession?: () => void;
   sidebarWidth?: number;
   onStartSession?: (session: Session) => void;
@@ -598,7 +597,6 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
         newSession: onNewSession,
         openSession: onOpenSession,
         resumeSession: onResumeSession,
-        archiveSession: onArchiveSession,
         deleteSession: onDeleteSession,
         copy: copyToClipboard,
         confirm: text => new Promise<boolean>(resolve => {

@@ -408,6 +408,25 @@ describe('session persistence', () => {
       .toEqual([{ name: 'sirus', model: 'gpt-5.6-luna' }]);
   });
 
+  test('opens a session an older build archived as an ordinary one', () => {
+    writeFileSync(path.join(directory, 'sessions.json'), JSON.stringify({
+      version: 1,
+      selectedSessionId: null,
+      sessions: [{
+        id: 'was-archived',
+        name: 'Was archived',
+        model: 'gpt-5.6-luna',
+        archived: true,
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'Old history' }] }],
+      }],
+    }));
+
+    const [restored] = loadSessionSnapshots(directory, '/projects/current-launch').snapshots;
+    expect(restored!.name).toBe('Was archived');
+    expect(restored).not.toHaveProperty('archived');
+    expect(Session.fromSnapshot(restored!).toSnapshot()).not.toHaveProperty('archived');
+  });
+
   test('normalises the single-model legacy file into a complete modern snapshot', () => {
     writeFileSync(path.join(directory, 'sessions.json'), JSON.stringify({
       version: 1,
@@ -431,7 +450,6 @@ describe('session persistence', () => {
     expect(Session.fromSnapshot(restored.snapshots[0]!).toSnapshot()).toEqual({
       id: 'legacy-id',
       name: 'Legacy',
-      archived: false,
       directory: '/projects/current-launch',
       participants: [{ name: 'sirus', model: 'gpt-5.6-luna' }],
       defaultModel: { name: 'sirus', model: 'gpt-5.6-luna' },

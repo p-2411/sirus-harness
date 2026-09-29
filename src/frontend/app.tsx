@@ -102,7 +102,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       savedVersions.current.set(session, session.getVersion());
       savedSnapshots.current.set(session, JSON.stringify(session.toSnapshot()));
     }
-    const eligible = initial.sessions.filter(session => session.getDirectory() === launchDirectory && !session.isArchived());
+    const eligible = initial.sessions.filter(session => session.getDirectory() === launchDirectory);
     if (startup?.continueSession) initial.selectedSession = eligible.sort((a, b) => b.getLastActivity() - a.getLastActivity())[0] ?? null;
     if (startup?.resume) {
       const query = startup.resume.toLocaleLowerCase();
@@ -112,7 +112,6 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       initial.selectedSession = exact ?? (names.length === 1 ? names[0] : matches.length === 1 ? matches[0] : null);
     }
     const active = initial.selectedSession ?? initial.draftSession;
-    if (active.isArchived()) active.setArchived(false);
     if (startup?.model) active.changeParticipantModel(active.toSnapshot().defaultModel.name, startup.model);
     if (startup?.permissionMode) active.setPermissionMode(startup.permissionMode);
     return initial;
@@ -284,7 +283,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     return replacement;
   }
 
-  // Another window may add, archive, or change an inactive conversation.
+  // Another window may add or change an inactive conversation.
   // The visible session and sessions still running here retain their own state.
   useEffect(() => {
     let refreshing = false;
@@ -379,7 +378,6 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
         selected = await replaceSession(session, loaded.snapshot, loaded.revision);
       }
     }
-    selected.setArchived(false);
     setResumeQuery(null);
     setWorkspace(current => ({ ...current, sessions: current.sessions.map(item => item === session ? selected : item), selectedSession: selected }));
   }
@@ -402,13 +400,6 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     setWorkspace(current => ({ ...current, sessions: [...current.sessions, session], selectedSession: session }));
   }
 
-  function archiveSession(session: Session) {
-    session.setArchived(true);
-    const revision = session.isEmpty() ? null : saveSessionSnapshot(session.toSnapshot());
-    if (revision) diskRevisions.current.record(session.getId(), revision);
-    setWorkspace(current => ({ ...current, selectedSession: current.selectedSession === session ? null : current.selectedSession }));
-  }
-
   function deleteSession(session: Session) {
     if (session.getStatus() === 'working' || session.getWorkers().some(worker => worker.status === 'working')) {
       setStorageNotice('Stop this session and its workers before deleting it.');
@@ -429,7 +420,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     // render inside the chat column (bottom-anchored, clipped at the top), so
     // nothing ever lands in scrollback outside the viewport.
     <Box flexDirection="row" width={terminalWidth} height={Math.max(terminalHeight, 14)}>
-      <Sidebar isActive={resumeQuery === null} sessions={sessions.filter(session => !session.isArchived())} directory={launchDirectory} onArchive={archiveSession} onFocusChange={focused => {
+      <Sidebar isActive={resumeQuery === null} sessions={sessions} directory={launchDirectory} onFocusChange={focused => {
         setSidebarFocused(focused);
         if (focused) setSidebarCollapsed(false);
       }} currSession={selectedSession} selectSession={selectSession} focusDraftSession={focusDraftSession} deleteSession={deleteSession} collapsed={sidebarCollapsed} updateAvailable={updateAvailable} />
@@ -445,7 +436,6 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
         onNewSession={newSession}
         onOpenSession={openSession}
         onResumeSession={query => setResumeQuery(query ?? '')}
-        onArchiveSession={() => archiveSession(activeSession)}
         onDeleteSession={() => deleteSession(activeSession)}
         sidebarWidth={sidebarWidth}
         onStartSession={selectedSession === null ? activateSession : undefined}

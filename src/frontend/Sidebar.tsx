@@ -205,9 +205,9 @@ export function SessionItem({ session, isSelected, onSelect, onDelete, onRename,
   );
 }
 
-export default function SideBar({ sessions, currSession, selectSession, focusDraftSession, deleteSession, collapsed = false, directory = process.cwd(), onArchive, onFocusChange, isActive = true, updateAvailable = false }: {
+export default function SideBar({ sessions, currSession, selectSession, focusDraftSession, deleteSession, collapsed = false, directory = process.cwd(), onFocusChange, isActive = true, updateAvailable = false }: {
   sessions: Session[]; currSession: Session | null; selectSession: (session: Session) => void; focusDraftSession: () => void; deleteSession: (session: Session) => void; collapsed?: boolean;
-  directory?: string; onArchive?: (session: Session) => void; onFocusChange?: (focused: boolean) => void; isActive?: boolean; updateAvailable?: boolean;
+  directory?: string; onFocusChange?: (focused: boolean) => void; isActive?: boolean; updateAvailable?: boolean;
 }) {
   const ref = useRef<DOMElement>(null);
   useSelectionRegion(ref);
@@ -323,7 +323,6 @@ export default function SideBar({ sessions, currSession, selectSession, focusDra
         return;
       }
       if (key.ctrl && input === 'd' && highlighted) requestDelete(highlighted);
-      else if (key.ctrl && input === 'a' && highlighted) onArchive?.(highlighted);
       else if (key.ctrl && input === 'r' && highlighted) renameSession(highlighted);
       else if (key.upArrow || key.downArrow) {
         if (ordered.length) setHighlightedId(ordered[(ordered.indexOf(highlighted!) + (key.upArrow ? -1 : 1) + ordered.length) % ordered.length]!.getId());
@@ -405,7 +404,7 @@ export default function SideBar({ sessions, currSession, selectSession, focusDra
         </Box>
       </Box>
       {!collapsed && <Box flexDirection="column" flexShrink={0} marginTop={1}>
-        {focused && <Text color={theme.textMuted}>^a archive · esc back</Text>}
+        {focused && <Text color={theme.textMuted}>esc back</Text>}
         {!focused && <Box ref={manageRef} justifyContent="space-between">
           <Text color={manageHovered ? theme.highlight : theme.textMuted}>manage session</Text>
           <Text color={theme.textSubtle}>ctrl+f</Text>
