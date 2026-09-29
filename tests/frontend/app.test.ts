@@ -1080,6 +1080,45 @@ describe('session ownership in a window', () => {
     }
   });
 
+  scenario('says once that a session it holds was removed outside it, not again at each change', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    saveSessionSnapshots([mine], null);
+    const refresh = holdRefresh();
+    const window = mountApp(directory, mine.id);
+    // Each save looks at the file first: counting the looks tells when one was made.
+    const looks = spyOn(sessionFile, 'loadSessionRevision');
+    const saved = async (input: string) => {
+      const before = looks.mock.calls.length;
+      await window.press(input);
+      await until(() => looks.mock.calls.length > before, `the change "${input}" to be saved`);
+      await window.flush();
+    };
+    try {
+      await window.flush();
+      rmSync(join(directory, 'sessions', 'session-mine.json'));
+      await saved('x');
+      expect(window.screen()).toContain('Mine was removed by another window');
+      // Something else is said after it, and the session changes again.
+      const sessions = join(directory, 'sessions');
+      chmodSync(sessions, 0o300);
+      try {
+        await refresh.look();
+        await window.flush();
+      } finally {
+        chmodSync(sessions, 0o700);
+      }
+      expect(window.screen()).toContain('Could not refresh sessions');
+      await saved('y');
+      expect(window.screen()).toContain('Could not refresh sessions');
+      expect(window.screen()).not.toContain('Mine was removed by another window');
+      expect(loadSessionRevision(mine.id)).toBeNull();
+    } finally {
+      looks.mockRestore();
+      window.close();
+      refresh.restore();
+    }
+  });
+
   scenario('neither renames, deletes nor saves a session when it cannot read which window has it', async () => {
     const mine = snapshotOf('mine', 'Mine');
     const free = snapshotOf('free', 'Free');

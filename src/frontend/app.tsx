@@ -190,6 +190,8 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   // it was deleted, found to be another's, or the window is closing.
   const retired = useRef(new WeakSet<Session>());
   const retiring = useRef(new Map<string, Promise<void>>());
+  // Sessions the person has been told were removed outside the window.
+  const toldRemoved = useRef(new WeakSet<Session>());
   // Sessions being claimed and read, not yet in the workspace, and the open
   // under way for each.
   const opening = useRef(new Map<string, Promise<Session | null>>());
@@ -449,12 +451,16 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   };
 
   // Saves a session this window holds if it changed (see `SessionSaves`), and
-  // says what came of it where there is something to say.
+  // says what came of it where there is something to say. That its file was
+  // removed is said once, as losing it is: the session stays here, and each
+  // change to it would say it again over whatever was said since.
   const persist = (session: Session, final = false) => {
     if (retired.current.has(session)) return;
     const outcome = saves.current.save(session, final);
-    if (outcome === 'removed') setStorageNotice(removedElsewhere(session));
-    else if (outcome === 'taken') lose(session, TAKEN_OVER);
+    if (outcome === 'removed') {
+      if (!toldRemoved.current.has(session)) setStorageNotice(removedElsewhere(session));
+      toldRemoved.current.add(session);
+    } else if (outcome === 'taken') lose(session, TAKEN_OVER);
     else if (outcome === 'changed') lose(session, 'was changed outside this window');
     else if (typeof outcome === 'object') setStorageNotice(couldNotSave(session, outcome.refused));
   };
