@@ -943,9 +943,8 @@ describe('session ownership in a window', () => {
   });
 
   scenario('a message that goes after a moment does not take the place of one that stays', async () => {
-    // A file this build cannot read is said so at startup, and stays said.
-    mkdirSync(join(directory, 'sessions'), { recursive: true });
-    writeFileSync(join(directory, 'sessions', 'session-broken.json'), '{ not json');
+    // An older build's sessions this build cannot migrate are said so at startup, and it stays said.
+    writeFileSync(join(directory, 'sessions.json'), '{ not json');
     const mine = snapshotOf('mine', 'Mine');
     const theirs = snapshotOf('theirs', 'Theirs');
     saveSessionSnapshots([mine, theirs], null);
@@ -953,12 +952,12 @@ describe('session ownership in a window', () => {
     const window = mountApp(directory, mine.id);
     try {
       await window.flush();
-      expect(window.screen()).toContain('Could not load session-broken.json');
+      expect(window.screen()).toContain('Could not migrate');
       await window.press('\u0006');
       await window.press('Theirs');
       await window.press('\u0012'); // rename, which another window's session refuses
       expect(window.screen()).toContain('Theirs is open in another Sirus window, so it cannot be renamed here.');
-      expect(window.screen()).toContain('Could not load session-broken.json');
+      expect(window.screen()).toContain('Could not migrate');
     } finally {
       owner.kill();
       window.close();
@@ -1119,7 +1118,75 @@ describe('session ownership in a window', () => {
     }
   });
 
-  scenario('says where it set aside a file it could not read when opening or renaming it, beside that it is gone', async () => {
+  // What the chat column shows, as one line: the sidebar left out and wrapped
+  // lines joined, so that a long path can be found whole.
+  const chatText = (screen: string) =>
+    screen.split('\n').map(line => line.split('│').slice(1).join('│').trim()).join('');
+
+  scenario('lists a session file it cannot read with a mark, shows why in place of the conversation, and opens it once it can', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    const broken = snapshotOf('broken', 'Broken');
+    saveSessionSnapshots([mine, broken], null);
+    const file = join(directory, 'sessions', 'session-broken.json');
+    writeFileSync(file, '{ not json');
+    const refresh = holdRefresh();
+    const window = mountApp(directory, mine.id);
+    try {
+      await window.flush();
+      expect(window.screen()).toContain('✕ session-broken');
+      expect(window.screen()).not.toContain('Could not');
+      await window.press('\u0006');
+      await window.press('broken');
+      await window.press('\r');
+      await until(() => window.screen().includes('can\'t be opened'), 'why it cannot be opened to show');
+      const shown = chatText(window.screen());
+      expect(shown).toContain(file);
+      expect(shown).toContain('not a session this Sirus can read');
+      expect(shown).toContain('delete it');
+      // There is nothing to type into.
+      expect(window.screen()).not.toContain('message sirus');
+      expect(holdsSession(broken.id)).toBe(false);
+      expect(readFileSync(file, 'utf8')).toBe('{ not json');
+      expect(existsSync(join(directory, 'invalid'))).toBe(false);
+      // Mended by hand, it opens at the next look.
+      writeFileSync(file, JSON.stringify(broken));
+      await refresh.look();
+      await window.flush();
+      await until(() => holdsSession(broken.id) && window.screen().includes('Broken history'), 'the mended session to open');
+      expect(window.screen()).not.toContain('can\'t be opened');
+      expect(window.screen()).not.toContain('✕');
+    } finally {
+      window.close();
+      refresh.restore();
+    }
+  });
+
+  scenario('deletes a session whose file it cannot read from the sidebar', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    saveSessionSnapshots([mine], null);
+    const file = join(directory, 'sessions', 'session-broken.json');
+    writeFileSync(file, JSON.stringify({ id: 'broken', name: 'Newer build', version: 99 }));
+    const refresh = holdRefresh();
+    const window = mountApp(directory, mine.id);
+    try {
+      await window.flush();
+      expect(window.screen()).toContain('✕ Newer build');
+      await window.press('\u0006');
+      await window.press('newer');
+      await window.press('\u0004'); // Ctrl+D: delete the highlighted one
+      await window.press('y');
+      await until(() => !existsSync(file), 'the file to be deleted');
+      await window.flush();
+      expect(window.screen()).not.toContain('Newer build');
+      expect(loadSessionSnapshots().damaged).toEqual([]);
+      expect(claimFromAnotherWindow('broken', directory)).toBeNull();
+    } finally {
+      window.close();
+      refresh.restore();
+    }
+  });
+
+  scenario('shows why a listed session whose file went bad cannot be opened, and does not rename it', async () => {
     const mine = snapshotOf('mine', 'Mine');
     const opened = snapshotOf('opened', 'Opened');
     const renamed = snapshotOf('renamed', 'Renamed');
@@ -1134,11 +1201,16 @@ describe('session ownership in a window', () => {
       await window.press('\u0006');
       await window.press('Opened');
       await window.press('\r');
-      await until(() => window.screen().includes('Opened is no longer available on disk'), 'the open to find Opened gone');
-      expect(window.screen()).toContain('Could not load session-opened.json. The original was preserved at');
+      await until(() => window.screen().includes('can\'t be opened'), 'why Opened cannot be opened to show');
+      expect(chatText(window.screen())).toContain(join(directory, 'sessions', 'session-opened.json'));
+      expect(window.screen()).toContain('✕ session-opened');
       await renameInSidebar(window, 'Renamed', 'Named again');
-      await until(() => window.screen().includes('Renamed is no longer available on disk'), 'the rename to find Renamed gone');
-      expect(window.screen()).toContain('Could not load session-renamed.json. The original was preserved at');
+      await until(() => window.screen().includes('Could not rename Renamed'), 'the rename to be refused');
+      expect(window.screen()).toContain('✕ session-renamed');
+      expect(readFileSync(join(directory, 'sessions', 'session-renamed.json'), 'utf8')).toBe('{ not json');
+      expect(holdsSession(opened.id)).toBe(false);
+      expect(holdsSession(renamed.id)).toBe(false);
+      expect(existsSync(join(directory, 'invalid'))).toBe(false);
     } finally {
       window.close();
       refresh.restore();
@@ -1548,8 +1620,8 @@ describe('session ownership in a window', () => {
       // Its file is damaged where this window cannot tell what is in it.
       writeFileSync(fileOf(theirs.id), '{ not json');
       await window.press('\u001b[1;3B');
-      await until(() => window.screen().includes('no longer available'), 'the session to be said to be gone');
-      // It is no more gone for that than the window running it is.
+      await until(() => window.screen().includes('can\'t be opened'), 'why the session cannot be opened to show');
+      // It is no more free for that than the window running it is.
       expect(foreignOwner(theirs.id)).toMatchObject({ pid: owner.pid });
     } finally {
       owner.kill();
@@ -1808,7 +1880,7 @@ describe('session ownership in a window', () => {
     }
   });
 
-  scenario('reads a file it could not list again only once it has changed', async () => {
+  scenario('reads a file it cannot open again only once it has changed', async () => {
     const mine = snapshotOf('mine', 'Mine');
     saveSessionSnapshots([mine], null);
     const broken = join(directory, 'sessions', 'session-broken.json');
@@ -1820,13 +1892,14 @@ describe('session ownership in a window', () => {
     try {
       await window.flush();
       for (let look = 0; look < 3; look++) await refresh.look();
-      expect(readsOfBroken()).toBe(1);
+      expect(readsOfBroken()).toBe(0);
       // Mended, it is read again and listed.
       writeFileSync(broken, JSON.stringify(snapshotOf('broken', 'Mended')));
       await refresh.look();
       await window.flush();
-      expect(readsOfBroken()).toBe(2);
+      expect(readsOfBroken()).toBe(1);
       expect(window.screen()).toContain('Mended');
+      expect(window.screen()).not.toContain('✕');
     } finally {
       reads.mockRestore();
       window.close();
@@ -1835,8 +1908,7 @@ describe('session ownership in a window', () => {
   });
 
   scenario('keeps saying claims are not kept beside other notices, and stops once one is kept again', async () => {
-    mkdirSync(join(directory, 'sessions'), { recursive: true });
-    writeFileSync(join(directory, 'sessions', 'session-broken.json'), '{ not json');
+    writeFileSync(join(directory, 'sessions.json'), '{ not json');
     const mine = snapshotOf('mine', 'Mine');
     const other = snapshotOf('other', 'Other');
     saveSessionSnapshots([mine, other], null);
@@ -1848,7 +1920,7 @@ describe('session ownership in a window', () => {
       await window.flush();
       await window.flush();
       expect(window.screen()).toContain('Sirus cannot keep track');
-      expect(window.screen()).toContain('Could not load session-broken.json');
+      expect(window.screen()).toContain('Could not migrate');
       chmodSync(owners, 0o700);
       await window.press('\u0006');
       await window.press('Other');

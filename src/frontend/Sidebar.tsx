@@ -14,6 +14,7 @@ import { getSubagentsVersion, subscribeSubagents } from '../agent_runtime/tools/
 import { parseMouseWheel } from './interaction/mouse';
 import { rowToLine } from './terminal/screen';
 import SubscriptionLimits from './SubscriptionLimits';
+import type { SessionFileProblem } from '../persistence/sessions';
 import { applyInputEdit, createInputHistory, inputEditForKey, isTerminalReport, type InputState } from './chat/editor';
 
 export const SIDEBAR_WIDTH = 26;
@@ -53,8 +54,16 @@ export function formatRelativeTime(then: number, now: number = Date.now()): stri
 // A session as a list shows it: its name, where it runs and when it was last
 // active. A session this window holds is listed as itself and shows what goes
 // on in it; any other is listed from its file (`SavedSession`), which says
-// nothing of what another window is doing with it.
-export type SessionListing = Pick<Session, 'getId' | 'getName' | 'getDirectory' | 'getLastActivity'>;
+// nothing of what another window is doing with it, and says why it cannot be
+// opened where this build could not make a session of the file.
+export type SessionListing = Pick<Session, 'getId' | 'getName' | 'getDirectory' | 'getLastActivity'> & {
+  getProblem?: () => SessionFileProblem | null;
+};
+
+// Whether the session's file is one this build could not make a session of.
+export function cannotOpen(session: SessionListing): boolean {
+  return (session.getProblem?.() ?? null) !== null;
+}
 
 // Keep the current project first; each group follows its latest activity.
 export function sessionsByRecency<T extends SessionListing>(sessions: readonly T[], directory?: string): T[] {
@@ -123,9 +132,12 @@ export const SESSION_STATUS_APPEARANCE = {
   error: { symbol: '●', color: theme.danger },
   // Half filled: open in another Sirus window, which is running it.
   elsewhere: { symbol: '◐', color: theme.textMuted },
+  // Its file is not one this build can make a session of: it cannot be opened.
+  unreadable: { symbol: '✕', color: theme.danger },
 } as const;
 
-export function sessionStatusAppearance(status: SessionStatus, hasUnread: boolean, needsYou = false, ownedElsewhere = false) {
+export function sessionStatusAppearance(status: SessionStatus, hasUnread: boolean, needsYou = false, ownedElsewhere = false, unreadable = false) {
+  if (unreadable) return SESSION_STATUS_APPEARANCE.unreadable;
   if (needsYou) return SESSION_STATUS_APPEARANCE.attention;
   if (ownedElsewhere) return SESSION_STATUS_APPEARANCE.elsewhere;
   return SESSION_STATUS_APPEARANCE[status === 'idle' && hasUnread ? 'unread' : status];
@@ -195,7 +207,7 @@ export function SessionItem<T extends SessionListing>({ session, isSelected, onS
   useSyncExternalStore(subscribeQuestions, getQuestionsVersion);
   useSyncExternalStore(subscribeSubagents, getSubagentsVersion);
   const needsYou = pendingApprovals(session.getId()).length > 0 || pendingQuestions(session.getId()).length > 0;
-  const status = sessionStatusAppearance(held?.getStatus() ?? 'idle', hasUnread && !isSelected, needsYou, ownedElsewhere);
+  const status = sessionStatusAppearance(held?.getStatus() ?? 'idle', hasUnread && !isSelected, needsYou, ownedElsewhere, cannotOpen(session));
   const activity = formatRelativeTime(session.getLastActivity(), now);
 
   // Keep unread state while offscreen, but remove the row's mouse target.

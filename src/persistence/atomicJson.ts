@@ -15,24 +15,33 @@ export function readJson(filePath: string): unknown | null {
   return read.ok ? read.value : null;
 }
 
-// What a file holds, or why nothing was taken from it. Only `malformed` says
-// anything of the file itself: one that is not there, or that could not be
-// read just now, may be fine at the next look, and must not be treated as
-// damaged.
-export type JsonRead = { ok: true; value: unknown } | { ok: false; why: 'missing' | 'unreadable' | 'malformed' };
+// What a file holds, or why nothing was taken from it, and what the system or
+// the parser said, for a person to read. Only `malformed` says anything of the
+// file itself: one that is not there, or that could not be read just now, may
+// be fine at the next look, and must not be treated as damaged.
+export type JsonRead = { ok: true; value: unknown } | { ok: false; why: 'missing' | 'unreadable' | 'malformed'; error: string };
 
 export function readJsonFile(filePath: string): JsonRead {
   let text: string;
   try {
     text = readFileSync(filePath, 'utf8');
   } catch (error) {
-    return { ok: false, why: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unreadable' };
+    const why = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unreadable';
+    return { ok: false, why, error: describeFileError(error) };
   }
   try {
     return { ok: true, value: JSON.parse(text) as unknown };
-  } catch {
-    return { ok: false, why: 'malformed' };
+  } catch (error) {
+    return { ok: false, why: 'malformed', error: (error as Error).message };
   }
+}
+
+// What the system said of a file it would not read, without the path it
+// repeats: "permission denied (EACCES)".
+export function describeFileError(error: unknown): string {
+  const message = (error as Error).message ?? String(error);
+  const parts = /^(\w+): ([^,]+)/.exec(message);
+  return parts ? `${parts[2]} (${parts[1]})` : message;
 }
 
 // Where a write is staged before it is published: `<file>.<pid>.<random>.tmp`.

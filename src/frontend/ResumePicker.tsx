@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Box, Text, useInput, useStdout, type DOMElement } from 'ink';
-import { formatRelativeTime, matchesSession, sessionsByRecency, useListedSessions, type SessionListing } from './Sidebar';
+import { cannotOpen, formatRelativeTime, matchesSession, sessionsByRecency, useListedSessions, type SessionListing } from './Sidebar';
 import { useClickable } from './interaction/clickable';
 import { isTerminalReport } from './chat/editor';
 import { theme } from './styles/theme';
@@ -13,7 +13,7 @@ function ResumeRow<T extends SessionListing>({ session, selected, onSelect, owne
   const hovered = useClickable(ref, () => onSelect(session));
   return <Box ref={ref} flexDirection="column" flexShrink={0}>
     <Text color={selected || hovered ? theme.highlight : theme.text} bold={selected} wrap="truncate-end">
-      {selected ? '› ' : '  '}{terminalText(session.getName())} · {formatRelativeTime(session.getLastActivity())}{ownedElsewhere ? ' · open in another window' : ''}
+      {selected ? '› ' : '  '}{terminalText(session.getName())} · {formatRelativeTime(session.getLastActivity())}{cannotOpen(session) ? ' · can\'t be opened' : ownedElsewhere ? ' · open in another window' : ''}
     </Text>
     <Text color={theme.textSubtle} wrap="truncate-middle">  {terminalText(session.getDirectory())}</Text>
   </Box>;

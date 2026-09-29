@@ -197,6 +197,31 @@ describe('sirus CLI', () => {
     }
   });
 
+  test('print says why a session whose file it cannot read cannot be resumed, and leaves the file as it is', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sirus-cli-damaged-'));
+    const previous = process.env.SIRUS_DATA_DIR;
+    process.env.SIRUS_DATA_DIR = directory;
+    const model = 'test-cli-damaged';
+    let turns = 0;
+    bindScriptedRuntime(model, (_input, emit) => { turns++; emit({ type: 'text', text: 'Done.' }); });
+    const file = join(directory, 'sessions', 'session-damaged.json');
+    mkdirSync(join(directory, 'sessions'), { recursive: true });
+    writeFileSync(file, '{ not json');
+    try {
+      await expect(runPrint(parseCliArguments(['-p', '--model', model, '--resume', 'damaged', 'next'], directory), 'next', () => {}))
+        .rejects.toThrow(`session-damaged.json can't be opened. Its contents are not a session this Sirus can read`);
+      expect(turns).toBe(0);
+      expect(holdsSession('damaged')).toBe(false);
+      expect(readFileSync(file, 'utf8')).toBe('{ not json');
+    } finally {
+      unbindRuntime(model);
+      stopSirusMcpServer();
+      if (previous === undefined) delete process.env.SIRUS_DATA_DIR;
+      else process.env.SIRUS_DATA_DIR = previous;
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   test('print says why the session it ran could not be saved', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'sirus-cli-unsaved-'));
     const previous = process.env.SIRUS_DATA_DIR;

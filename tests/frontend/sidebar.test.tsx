@@ -363,7 +363,12 @@ describe('sidebar session status', () => {
       attention: { symbol: '!', color: theme.pending },
       error: { symbol: '●', color: theme.danger },
       elsewhere: { symbol: '◐', color: theme.textMuted },
+      unreadable: { symbol: '✕', color: theme.danger },
     });
+  });
+
+  test('marks a session whose file cannot be opened above anything else', () => {
+    expect(sessionStatusAppearance('idle', true, true, true, true)).toBe(SESSION_STATUS_APPEARANCE.unreadable);
   });
 
   test('marks a session another window owns, unless it needs the user here', () => {

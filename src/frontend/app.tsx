@@ -6,8 +6,9 @@ import { Session, renamedSnapshot, startingModel } from "../agent_runtime/sessio
 import {
   loadSavedSession,
   loadSavedSessions,
-  loadSessionSnapshotWithRevision,
   loadSessionRevisions,
+  readSessionFile,
+  savedSessionOf,
   takeSession,
   saveSessionSnapshot,
   describeRefusal,
@@ -15,7 +16,9 @@ import {
   saveSessionMetadata,
   deleteSessionSnapshot,
   SavedSession,
+  type DamagedSessionFile,
   type LoadedSnapshot,
+  type SessionFileRead,
 } from "../persistence/sessions";
 import { SessionSaves } from "../persistence/sessionSaves";
 import {
@@ -30,6 +33,7 @@ import { useTextSelection } from "./interaction/useTextSelection";
 import { useTerminalFocus } from "./interaction/useTerminalFocus";
 import { useNotifications } from "./useNotifications";
 import ResumePicker from './ResumePicker';
+import UnreadableSession from './UnreadableSession';
 import type { CliOptions } from '../cli';
 import type { SessionSnapshot } from '../agent_runtime/session';
 import { checkSirusUpdate } from '../updater';
@@ -63,11 +67,41 @@ export function createWorkspace(
     // The session on screen: one of `sessions`, or a read-only view of a
     // session another window owns. Null shows the draft.
     selectedSession: null as Session | null,
+    // A listed session whose file this build could not make a session of,
+    // on screen in place of all of those: why it cannot be opened shows where
+    // a conversation would. Whatever puts a session on screen puts this away
+    // (`showing`).
+    damaged: null as SavedSession | null,
     draftSession: createDraft(saved, launchDirectory, preferredSirusModel),
   };
 }
 
 export type Workspace = ReturnType<typeof createWorkspace>;
+
+// What is on screen: a session file that cannot be opened, a session, or,
+// where both are null, the draft.
+function onScreen(workspace: Workspace): SessionListing | null {
+  return workspace.damaged ?? workspace.selectedSession;
+}
+
+// The workspace with `session` on screen, or the draft where it is null.
+function showing(workspace: Workspace, session: Session | null): Workspace {
+  return { ...workspace, selectedSession: session, damaged: null };
+}
+
+// The workspace with a session whose file cannot be opened listed as such, in
+// place of what was listed of it, and on screen if `show` says so or it is
+// there already.
+function showingDamaged(workspace: Workspace, listing: SavedSession, show: boolean): Workspace {
+  const id = listing.getId();
+  const shown = show || workspace.damaged?.getId() === id;
+  return {
+    ...workspace,
+    saved: workspace.saved.some(item => item.getId() === id)
+      ? workspace.saved.map(item => item.getId() === id ? listing : item) : [...workspace.saved, listing],
+    ...shown ? { selectedSession: null, damaged: listing } : {},
+  };
+}
 
 // The workspace with nothing of the session left in it: not held, not listed,
 // not on screen. A list it was not in stays the same list.
@@ -78,6 +112,7 @@ function without(workspace: Workspace, id: string): Workspace {
     sessions: drop(workspace.sessions),
     saved: drop(workspace.saved),
     selectedSession: workspace.selectedSession?.getId() === id ? null : workspace.selectedSession,
+    damaged: workspace.damaged?.getId() === id ? null : workspace.damaged,
   };
 }
 
@@ -101,12 +136,13 @@ function createDraft(
 // its listing and of any view of it on screen, and on screen if `show` says so.
 function holding(workspace: Workspace, session: Session, show: boolean): Workspace {
   const id = session.getId();
-  return {
+  const held = {
     ...workspace,
     sessions: [...workspace.sessions.filter(item => item.getId() !== id), session],
     saved: workspace.saved.filter(item => item.getId() !== id),
-    selectedSession: show || workspace.selectedSession?.getId() === id ? session : workspace.selectedSession,
   };
+  return show ? showing(held, session)
+    : { ...held, selectedSession: workspace.selectedSession?.getId() === id ? session : workspace.selectedSession };
 }
 
 export function startSession(
@@ -115,7 +151,7 @@ export function startSession(
   launchDirectory: string,
 ): Workspace {
   if (workspace.sessions.includes(session)) {
-    return { ...workspace, selectedSession: session };
+    return showing(workspace, session);
   }
   const next = holding(workspace, session, true);
   return { ...next, draftSession: createDraft(listed(next), launchDirectory) };
@@ -195,9 +231,6 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   // Sessions being claimed and read, not yet in the workspace, and the open
   // under way for each.
   const opening = useRef(new Map<string, Promise<Session | null>>());
-  // The revision of each file the refresh read and could not list, which it
-  // reads again only once that moves: it has said why once already.
-  const unlisted = useRef(new Map<string, string>());
   const initialNotices = useRef<string[]>([]);
 
   // A session to hold, built from its file as read after it was claimed.
@@ -219,8 +252,11 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
 
   // The file of a session another window owns, read live: what that window
   // has going mid-turn is shown as still going.
-  const readView = (id: string, notices: string[]) =>
-    loadSessionSnapshotWithRevision(id, undefined, launchDirectory, notices, 'view');
+  const readView = (id: string, notices: string[]): SessionFileRead =>
+    readSessionFile(id, undefined, launchDirectory, notices, 'view');
+
+  // A session whose file cannot be opened, as the list shows it.
+  const listingOf = (file: DamagedSessionFile) => SavedSession.damaged(file, launchDirectory);
 
   const take = (id: string, notices: string[]) => takeSession(id, undefined, launchDirectory, notices);
 
@@ -248,11 +284,13 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       if (saved !== resumed && !saved.isRemote()) continue;
       const taken = take(saved.getId(), notices);
       if ('loaded' in taken) initial = holding(initial, holdLoaded(taken.loaded), saved === resumed);
-      else if (!('owner' in taken)) continue;
-      else if (taken.owner === 'unreadable') notices.push(ownersUnreadable(saved, 'opened'));
+      else if ('failed' in taken) {
+        if (taken.failed === 'unreadable') initial = showingDamaged(initial, listingOf(taken.damaged), saved === resumed);
+      } else if (taken.owner === 'unreadable') notices.push(ownersUnreadable(saved, 'opened'));
       else if (saved === resumed) {
-        const loaded = readView(saved.getId(), notices);
-        if (loaded) initial = { ...initial, selectedSession: viewLoaded(loaded) };
+        const read = readView(saved.getId(), notices);
+        if (read && 'loaded' in read) initial = showing(initial, viewLoaded(read.loaded));
+        else if (read) initial = showingDamaged(initial, listingOf(read.damaged), true);
       }
     }
     initialNotices.current = notices;
@@ -301,11 +339,13 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     const timer = setTimeout(() => setFlash(current => current === text ? '' : current), NOTICE_MS);
     timer.unref?.();
   };
-  const [resumeQuery, setResumeQuery] = useState<string | null>(() => startup?.resume != null && !workspace.selectedSession ? startup.resume : null);
+  const [resumeQuery, setResumeQuery] = useState<string | null>(() => startup?.resume != null && !onScreen(workspace) ? startup.resume : null);
   const [sidebarFocused, setSidebarFocused] = useState(false);
   const promptStarted = useRef(false);
-  const { sessions, saved, selectedSession, draftSession } = workspace;
+  const { sessions, saved, selectedSession, draftSession, damaged } = workspace;
   const activeSession = selectedSession ?? draftSession;
+  // Why the session file on screen cannot be opened, where one is.
+  const unreadable = damaged?.getProblem() ?? null;
   // A session on screen that this window does not hold is a view of another
   // window's, and can only be read.
   const readOnly = selectedSession !== null && !sessions.includes(selectedSession);
@@ -530,8 +570,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   };
 
   // A session no longer on disk leaves the list, and the screen. What reading
-  // it said is kept before that: a file this window set aside has left the
-  // list too, and its notice says where it went.
+  // it said, as a migration that could not be done does, is kept before that.
   const dropMissing = (listing: SessionListing, notices: readonly string[]) => {
     const id = listing.getId();
     setStorageNotice([...notices, `${listing.getName()} is no longer available on disk.`].join('\n'));
@@ -542,8 +581,10 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   // claimed and then read, and is this window's from then on. Where another
   // window has it, it is not claimed, and is read live as a read-only view. A
   // view of it on screen gives way to what is read now, keeping the reader's
-  // place. Null where the session could not be read. A session asked for while
-  // it is being opened is opened once: the second asking gets the first open.
+  // place. Null where the session could not be read: where its file is there
+  // and this build could not make a session of it, why shows in its place. A
+  // session asked for while it is being opened is opened once: the second
+  // asking gets the first open.
   function open(listing: SessionListing): Promise<Session | null> {
     const id = listing.getId();
     const underWay = opening.current.get(id);
@@ -562,29 +603,34 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       flashNotice(ownersUnreadable(listing, 'opened'));
       return null;
     }
-    const loaded = owner ? readView(id, notices) : 'loaded' in taken ? taken.loaded : null;
-    if (notices.length) setStorageNotice(notices.join('\n'));
-    if (!loaded) {
-      // A file that is there and could not be read stays listed, as its
-      // notice says.
-      if (!('failed' in taken && taken.failed === 'unreadable')) dropMissing(listing, notices);
+    const read: SessionFileRead = 'owner' in taken ? readView(id, notices)
+      : 'loaded' in taken ? { loaded: taken.loaded }
+      : taken.failed === 'unreadable' ? { damaged: taken.damaged } : null;
+    if (!read) {
+      dropMissing(listing, notices);
       return null;
     }
-    const before = currentWorkspace.current.selectedSession;
-    const replaced = before?.getId() === id ? before : null;
+    if (notices.length) setStorageNotice(notices.join('\n'));
+    markOwnedElsewhere(id, owner !== null);
+    if ('damaged' in read) {
+      change(current => showingDamaged(current, listingOf(read.damaged), true));
+      return null;
+    }
+    const before = onScreen(currentWorkspace.current);
+    const selected = currentWorkspace.current.selectedSession;
+    const replaced = before === selected && selected?.getId() === id ? selected : null;
     if (replaced) retire(replaced);
     await settled(id);
-    const session = owner ? viewLoaded(loaded, replaced) : holdLoaded(loaded);
+    const session = owner ? viewLoaded(read.loaded, replaced) : holdLoaded(read.loaded);
     if (replaced) keepPlace(replaced, session);
-    markOwnedElsewhere(id, owner !== null);
     // Another session chosen in the meantime stays on screen.
-    const wanted = currentWorkspace.current.selectedSession === before;
+    const wanted = onScreen(currentWorkspace.current) === before;
     if (owner) {
       if (!wanted) {
         retire(session);
         return null;
       }
-      change(current => ({ ...current, selectedSession: session }));
+      change(current => showing(current, session));
     } else change(current => holding(current, session, wanted));
     return session;
   }
@@ -605,15 +651,16 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     change(current => ({ ...current, selectedSession: next }));
   }
 
-  // Puts a session on screen, and says whether it is there.
+  // Puts a session on screen, or why it cannot be opened, and says whether
+  // either is there.
   async function show(listing: SessionListing): Promise<boolean> {
     const held = heldSession(listing.getId());
     if (held) {
-      change(current => ({ ...current, selectedSession: held }));
+      change(current => showing(current, held));
       return true;
     }
-    const opened = await open(listing);
-    return opened !== null && currentWorkspace.current.selectedSession === opened;
+    await open(listing);
+    return onScreen(currentWorkspace.current)?.getId() === listing.getId();
   }
 
   // Another window may add, change, rename or delete a session, or take one,
@@ -645,7 +692,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
         const view = previous.selectedSession;
         const viewed = view && !held.has(view.getId()) && !retired.current.has(view) && owners.has(view.getId())
           && views.current.get(view)?.revision !== revisions.get(view.getId()) ? view.getId() : null;
-        let viewRead: LoadedSnapshot | null = null;
+        let viewRead: SessionFileRead = null;
         // One this window holds that another window has since claimed, which
         // it did because it judged this one gone. The look only says where to
         // ask: its claims were read before `ps` ran, and this window may have
@@ -657,24 +704,17 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
           if (owner && owner !== 'unreadable') lose(session, TAKEN_OVER);
         }
         // The list keeps its order: a file that changed is read again in its
-        // place, and a new one goes at the end.
+        // place, and a new one goes at the end. One that cannot be opened is
+        // listed as such, and read again, like any other, once it changes.
         const listing: SavedSession[] = [];
         const reread = (id: string, old?: SavedSession) => {
           if (held.has(id) || opening.current.has(id)) return;
-          const revision = revisions.get(id)!;
           if (id === viewed) viewRead = readView(id, notices);
-          if (old?.revision === revision && id !== viewed) {
-            listing.push(old);
-            return;
-          }
-          if (unlisted.current.get(id) === revision && id !== viewed) return;
-          const item = id === viewed ? viewRead && new SavedSession(viewRead.snapshot, viewRead.revision)
+          const item = id === viewed ? savedSessionOf(viewRead, launchDirectory)
+            : old?.revision === revisions.get(id) ? old
             : loadSavedSession(id, undefined, launchDirectory, notices);
           if (item) listing.push(item);
-          if (item) unlisted.current.delete(id);
-          else unlisted.current.set(id, revision);
         };
-        for (const id of unlisted.current.keys()) if (!revisions.has(id)) unlisted.current.delete(id);
         for (const old of previous.saved) if (revisions.has(old.getId())) reread(old.getId(), old);
         const known = new Set(previous.saved.map(item => item.getId()));
         for (const id of revisions.keys()) if (!known.has(id)) reread(id);
@@ -713,7 +753,23 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
             change(current => current.selectedSession === shown ? { ...current, selectedSession: null } : current);
             flashNotice(`${shown.getName()} was deleted in another Sirus window.`);
           } else if (!owners.has(id)) await show(shown);
-          else if (shown === view && viewRead) await follow(shown, viewRead);
+          else if (shown === view) {
+            // Set by `reread`, which the compiler does not follow into.
+            const read = viewRead as SessionFileRead;
+            if (read && 'loaded' in read) await follow(shown, read.loaded);
+            else if (read) change(current => current.selectedSession === shown ? showingDamaged(current, listingOf(read.damaged), true) : current);
+          }
+        }
+        // A session on screen whose file could not be opened is opened once it
+        // can be, and why it cannot says what the file says now.
+        const broken = currentWorkspace.current.damaged;
+        const now = broken && currentWorkspace.current.saved.find(item => item.getId() === broken.getId());
+        if (broken && !now) {
+          change(current => current.damaged === broken ? showing(current, null) : current);
+          flashNotice(`${broken.getName()} is no longer available on disk.`);
+        } else if (broken && now && now !== broken) {
+          if (now.getProblem()) change(current => current.damaged === broken ? { ...current, damaged: now } : current);
+          else await show(now);
         }
       } catch (error) {
         if (!disposed) setStorageNotice(`Could not refresh sessions: ${errorMessage(error)}`);
@@ -741,12 +797,12 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   }
 
   function focusDraftSession() {
-    change(current => ({ ...current, selectedSession: null }));
+    change(current => showing(current, null));
   }
 
   function newSession() {
     const fresh = activeSession.successor(nextSessionName(listings));
-    change(current => ({ ...current, selectedSession: null, draftSession: fresh }));
+    change(current => ({ ...showing(current, null), draftSession: fresh }));
   }
 
   // A session begun here, from the draft or as a fork, has no file that
@@ -801,7 +857,14 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       return;
     }
     if ('failed' in taken) {
-      if (taken.failed === 'gone') dropMissing(listing, notices);
+      if (taken.failed === 'gone') {
+        dropMissing(listing, notices);
+        return;
+      }
+      // A file this build cannot read is listed as such, and left as it is.
+      const listed = listingOf(taken.damaged);
+      change(current => showingDamaged(current, listed, false));
+      flashNotice(`Could not rename ${listing.getName()}. ${taken.damaged.reason}`);
       return;
     }
     const renamed = renamedSnapshot(taken.loaded.snapshot, name);
@@ -855,7 +918,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       <Sidebar isActive={resumeQuery === null} sessions={listings} directory={launchDirectory} onFocusChange={focused => {
         setSidebarFocused(focused);
         if (focused) setSidebarCollapsed(false);
-      }} currSession={selectedSession} selectSession={selectSession} focusDraftSession={focusDraftSession} deleteSession={deleteSession} renameSession={renameSession} collapsed={sidebarCollapsed} updateAvailable={updateAvailable} ownedElsewhere={ownedElsewhere} onRefuse={refuseElsewhere} />
+      }} currSession={onScreen(workspace)} selectSession={selectSession} focusDraftSession={focusDraftSession} deleteSession={deleteSession} renameSession={renameSession} collapsed={sidebarCollapsed} updateAvailable={updateAvailable} ownedElsewhere={ownedElsewhere} onRefuse={refuseElsewhere} />
       <Box flexDirection="column" flexGrow={1} flexBasis={0} minWidth={0}>
       {claimsNotice && <Text color="yellow">{claimsNotice}</Text>}
       {storageNotice && <Text color="yellow">{storageNotice}</Text>}
@@ -863,7 +926,11 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       {resumeQuery !== null && <ResumePicker sessions={listings} directory={launchDirectory} initialQuery={resumeQuery} onSelect={selectSession} onClose={() => setResumeQuery(null)} ownedElsewhere={ownedElsewhere} />}
       {sidebarFocused && <Box padding={3}><Text>Manage sessions in the sidebar. Esc returns to the conversation.</Text></Box>}
       <Box display={resumeQuery !== null || sidebarFocused ? 'none' : 'flex'} flexGrow={1} minHeight={0}>
-      <Chat
+      {damaged && unreadable ? <UnreadableSession
+        active={resumeQuery === null && !sidebarFocused}
+        name={damaged.getName()}
+        problem={unreadable}
+      /> : <Chat
         active={resumeQuery === null && !sidebarFocused}
         key={activeSession.getId()}
         currSession={activeSession}
@@ -874,7 +941,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
         sidebarWidth={sidebarWidth}
         onStartSession={selectedSession === null ? activateSession : undefined}
         readOnly={readOnly}
-      />
+      />}
       </Box>
       </Box>
     </Box>

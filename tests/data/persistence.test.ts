@@ -12,6 +12,8 @@ import {
   loadSessionSnapshot,
   loadSessionSnapshotWithRevision,
   loadSessionSnapshots,
+  loadSavedSessions,
+  readSessionFile,
   saveSessionMetadata,
   saveSessionSnapshot,
   saveSessionSnapshots,
@@ -406,12 +408,19 @@ describe('session persistence', () => {
     expect(second.getInputContent()).toBe('');
   });
 
-  test('falls back safely when the session file is corrupt or from an unknown version', () => {
-    writeFileSync(path.join(directory, 'sessions.json'), '{broken');
-    expect(loadSessionSnapshots(directory)).toMatchObject({ snapshots: [], selectedSessionId: null, notices: [expect.stringContaining('preserved')] });
+  test('leaves an older build\'s session file it cannot read where it is, and says so once until it changes', () => {
+    const legacy = path.join(directory, 'sessions.json');
+    writeFileSync(legacy, '{broken');
+    expect(loadSessionSnapshots(directory)).toMatchObject({
+      snapshots: [], selectedSessionId: null, notices: [expect.stringContaining(`Could not migrate the sessions an older Sirus saved in ${legacy}`)],
+    });
+    expect(loadSessionSnapshots(directory).notices).toBeUndefined();
+    expect(readFileSync(legacy, 'utf8')).toBe('{broken');
 
-    writeFileSync(path.join(directory, 'sessions.json'), JSON.stringify({ version: 999, sessions: [] }));
-    expect(loadSessionSnapshots(directory)).toMatchObject({ snapshots: [], selectedSessionId: null, notices: [expect.stringContaining('preserved')] });
+    writeFileSync(legacy, JSON.stringify({ version: 999, sessions: [] }));
+    expect(loadSessionSnapshots(directory)).toMatchObject({ snapshots: [], selectedSessionId: null, notices: [expect.stringContaining("Could not migrate")] });
+    expect(existsSync(legacy)).toBe(true);
+    expect(existsSync(path.join(directory, 'invalid'))).toBe(false);
   });
 
   test('assigns legacy sessions without a directory to the launch directory', () => {
@@ -550,27 +559,36 @@ describe('session persistence', () => {
     const result = loadSessionSnapshots(directory, '/projects/legacy');
     expect(result.snapshots.map(snapshot => snapshot.id)).toEqual(['good']);
     expect(result.selectedSessionId).toBe('good');
-    expect(result.notices).toEqual([expect.stringContaining('session bad')]);
+    expect(result.notices).toBeUndefined();
     expect(readFileSync(path.join(directory, 'sessions.json.migrated'), 'utf8')).toBe(original);
     expect(existsSync(path.join(directory, 'sessions.json'))).toBe(false);
-    const invalid = readdirSync(path.join(directory, 'invalid'));
-    expect(invalid).toHaveLength(1);
-    expect(JSON.parse(readFileSync(path.join(directory, 'invalid', invalid[0]), 'utf8')).permissionMode).toBe('plan');
+    // The record this build cannot read is a session file of its own, listed as one that cannot be opened.
+    const bad = path.join(directory, 'sessions', 'session-bad.json');
+    expect(JSON.parse(readFileSync(bad, 'utf8')).permissionMode).toBe('plan');
+    expect(result.damaged).toEqual([expect.objectContaining({ id: 'bad', file: bad, name: 'Unexpected mode' })]);
+    expect(existsSync(path.join(directory, 'invalid'))).toBe(false);
     expect(loadSessionSnapshots(directory).notices).toBeUndefined();
   });
 
-  test('quarantines one damaged session and refuses stale writes to it', () => {
-    const first = new Session({ id: 'first', model: 'gpt-5.6-luna', messages: [{ role: 'user', content: [{ type: 'text', text: 'First' }] }] }).toSnapshot();
-    const second = { ...first, id: 'second' };
+  test('lists a session file it cannot make a session of, with where it is and why, and never moves or writes over it', () => {
+    const first = new Session({ id: 'first', name: 'First', model: 'gpt-5.6-luna', messages: [{ role: 'user', content: [{ type: 'text', text: 'First' }] }] }).toSnapshot();
+    const second = { ...first, id: 'second', name: 'Second' };
     saveSessionSnapshots([first, second], 'first', directory);
     const damagedFile = path.join(directory, 'sessions', 'session-first.json');
     writeFileSync(damagedFile, '{broken original');
-    const result = loadSessionSnapshots(directory);
-    expect(result.snapshots.map(snapshot => snapshot.id)).toEqual(['second']);
-    expect(result.notices).toEqual([expect.stringContaining('session-first.json')]);
-    expect(saveSessionSnapshot(first, directory)).toHaveProperty('refused');
-    expect(existsSync(damagedFile)).toBe(false);
-    expect(readFileSync(path.join(directory, 'invalid', readdirSync(path.join(directory, 'invalid'))[0]), 'utf8')).toBe('{broken original');
+    const result = loadSavedSessions(directory);
+    expect(result.notices).toBeUndefined();
+    expect(new Map(result.sessions.map(session => [session.getId(), session.getProblem() !== null]))).toEqual(new Map([['first', true], ['second', false]]));
+    const damaged = result.sessions.find(session => session.getId() === 'first');
+    expect(damaged!.getName()).toBe('session-first.json');
+    expect(damaged!.getProblem()).toEqual({ file: damagedFile, reason: expect.stringContaining('not a session this Sirus can read') });
+    expect(saveSessionSnapshot(first, directory)).toEqual({ refused: 'file damaged' });
+    expect(readFileSync(damagedFile, 'utf8')).toBe('{broken original');
+    expect(existsSync(path.join(directory, 'invalid'))).toBe(false);
+    // Once it can be read again, it is a session like any other.
+    writeFileSync(damagedFile, JSON.stringify(first));
+    expect(loadSavedSessions(directory).sessions.map(session => session.getProblem())).toEqual([null, null]);
+    expect(saveSessionSnapshot({ ...first, name: 'Saved again' }, directory)).toHaveProperty('revision');
   });
 
   test('independent windows change only their session and last writer wins for the same session', () => {
@@ -1343,7 +1361,7 @@ describe('session ownership', () => {
     try {
       expect(loadSessionRevisions(directory)).toBeNull();
       expect(loadSessionRevision('kept', directory)).toBe(UNREADABLE);
-      expect(takeSession('kept', directory)).toEqual({ failed: 'unreadable' });
+      expect(takeSession('kept', directory)).toEqual({ failed: 'unreadable', damaged: expect.objectContaining({ id: 'kept', revision: null }) });
       expect(saves.save(held)).toEqual({ refused: 'file unreadable' });
     } finally {
       chmodSync(sessions, 0o700);
@@ -1380,12 +1398,12 @@ describe('session ownership', () => {
     expect(claims()).toEqual(['shared.1']);
   });
 
-  test('only the window that owns a session sets aside a file it cannot read; one that lists or views it leaves it where it is', () => {
+  test('no reader moves a session file it cannot read; each says where it is and why, and taking it holds nothing', () => {
     const sessions = path.join(directory, 'sessions');
     mkdirSync(sessions, { recursive: true });
     // What a newer build may write: a value this one does not know.
     const newer = path.join(sessions, 'session-newer.json');
-    writeFileSync(newer, JSON.stringify({ ...session('newer'), permissionMode: 'from-a-newer-build' }));
+    writeFileSync(newer, JSON.stringify({ ...session('newer'), name: 'Newer', permissionMode: 'from-a-newer-build' }));
     // A file that is fine, and cannot be read just now.
     const locked = path.join(sessions, 'session-locked.json');
     writeFileSync(locked, JSON.stringify(session('locked')));
@@ -1393,24 +1411,27 @@ describe('session ownership', () => {
     try {
       const listed = loadSessionSnapshots(directory);
       expect(listed.snapshots).toEqual([]);
-      expect(listed.notices).toEqual(expect.arrayContaining([
-        expect.stringContaining('session-newer.json'), expect.stringContaining('session-locked.json'),
+      expect(listed.notices).toBeUndefined();
+      expect(listed.damaged).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'newer', file: newer, name: 'Newer', reason: expect.stringContaining('permissionMode') }),
+        expect.objectContaining({ id: 'locked', file: locked, name: null, reason: expect.stringContaining('could not be read: permission denied') }),
       ]));
-      expect(loadSessionSnapshotWithRevision('newer', directory, directory, [], 'view')).toBeNull();
+      for (const reader of ['owner', 'view', 'list'] as const) {
+        expect(readSessionFile('newer', directory, directory, [], reader)).toEqual({ damaged: expect.objectContaining({ file: newer }) });
+        expect(readSessionFile('locked', directory, directory, [], reader)).toEqual({ damaged: expect.objectContaining({ file: locked }) });
+      }
+      expect(takeSession('newer', directory)).toEqual({ failed: 'unreadable', damaged: expect.objectContaining({ file: newer }) });
+      expect(holdsSession('newer', directory)).toBe(false);
       expect(existsSync(newer)).toBe(true);
-      expect(existsSync(locked)).toBe(true);
-      // A read that failed says nothing of the file, whoever read it.
-      expect(loadSessionSnapshotWithRevision('locked', directory, directory, [], 'owner')).toBeNull();
       expect(existsSync(locked)).toBe(true);
     } finally {
       chmodSync(locked, 0o600);
     }
     expect(loadSessionSnapshot('locked', directory)?.id).toBe('locked');
-    // The window that would write over it moves it out of the way first.
-    const notices: string[] = [];
-    expect(loadSessionSnapshotWithRevision('newer', directory, directory, notices, 'owner')).toBeNull();
+    expect(existsSync(path.join(directory, 'invalid'))).toBe(false);
+    // Deleting it needs nothing read from it.
+    expect(deleteSessionSnapshot('newer', directory)).toBe(true);
     expect(existsSync(newer)).toBe(false);
-    expect(notices).toEqual([expect.stringContaining('preserved')]);
-    expect(readdirSync(path.join(directory, 'invalid'))).toHaveLength(1);
+    expect(loadSessionSnapshots(directory).damaged).toEqual([]);
   });
 });

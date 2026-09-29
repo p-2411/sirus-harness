@@ -456,14 +456,23 @@ the selected one, and reads and writes plain `SessionSnapshot` values, normalisi
 written by older builds, tool calls and compaction records included; `Session.fromSnapshot`
 is the only way a `Session` is rebuilt. The single `sessions.json` older builds kept is
 migrated once, each session validated on its own and its file created with a hard link
-only where none exists yet. A session file this build cannot make sense of is moved into
-`invalid/` with a notice by the window that owns the session, the one that would write over
-it, or left where it is when it cannot be moved, and is never written over; a window that
-only lists or views it says so and leaves it, since its owner may be a newer build that
-reads it. A file that could not be read at all just now is left alone by every window: a
-read that failed (`readJsonFile` tells it from a file that is missing or malformed) says
-nothing of what the file holds, and the same goes for `index.json` and `settings.json`,
-which are not written over after a failed read.
+only where none exists yet; a record this build cannot read is published as it was, as its
+session's file, and one `sessions.json` that cannot be read or parsed at all is left where
+it is, with a notice said again only once the file changes. A session file is never moved
+or hidden because this build cannot make a session of it, whether it could not be read
+(`readJsonFile` tells that from a file that is missing or malformed, with what the system
+said) or holds what is not a session this build knows, a hand edit gone wrong or a newer
+build's: it is listed in the sidebar and the resume picker under what can be told of it (its
+name where the file still says it, else the file's name) with a `✕`, as a `SavedSession`
+whose `getProblem` gives the file and what went wrong in plain words, and no notice is said
+for it. Selecting it shows `frontend/UnreadableSession.tsx` in place of the conversation:
+the file's full path, what went wrong, and what can be done (mend or delete the file, or
+delete the session from the sidebar), with no input bar. It is never written over, since
+nothing is held for it and a save reads the file on disk first each time and refuses one it
+cannot make a session of; deleting it needs nothing read from it; and once it can be read,
+the refresh lists it as any other session and opens it if it is on screen. `--print` says
+why it cannot resume one. The same goes for `index.json` and `settings.json`, which are not
+written over after a failed read.
 `app.tsx` schedules a save 500 ms after the first change, coalesces changes while that
 timer is pending, and saves synchronously on exit (quitting, and SIGHUP or SIGTERM, which
 Ink's exit hook turns into the same unmount). Every write and every read of a session
@@ -478,8 +487,8 @@ for a reason that may pass), which `app.tsx` turns into what the person is told.
 `index.json`, the order of the sessions, is written only when which sessions the window
 holds changes. The 1.5 s refresh reads no
 session to find out what changed: `loadSessionRevisions` stats the session files, and only a
-listed file whose revision moved is read again, as is one it could not list, only once its
-revision moves (see Session ownership below). Snapshots are
+listed file whose revision moved is read again, one listed as unable to be opened included
+(see Session ownership below). Snapshots are
 never compared with each other: reading a file normalises it, so a
 snapshot and its own saved copy serialise differently. Deleting a session first writes a
 durable tombstone; saves check it before and after publishing, and reads and legacy

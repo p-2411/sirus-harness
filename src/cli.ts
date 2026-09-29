@@ -6,6 +6,7 @@ import packageManifest from '../package.json';
 import { errorMessage } from './abort';
 import { parsePermissionMode } from './agent_runtime/permissions/policy';
 import type { SessionSnapshot } from './agent_runtime/session';
+import type { DamagedSessionFile } from './persistence/sessions';
 import type { PermissionMode } from './agent_runtime/types';
 
 export const USAGE = `Usage: sirus [directory] [prompt] [options]
@@ -137,6 +138,12 @@ export async function runPrint(
     import('./agent_runtime/permissions/questions'), import('./agent_runtime/types'),
   ]);
   const saved = persistence.loadSessionSnapshots(undefined, options.directory!);
+  // Why a session whose file this build cannot read cannot be resumed, which
+  // is said where it is asked for by its id, as the sidebar lists it.
+  const cannotOpen = (file: DamagedSessionFile) =>
+    `${persistence.SavedSession.damaged(file, options.directory!).getName()} can't be opened. ${file.reason} (${file.file})`;
+  const damaged = options.resume && saved.damaged.find(file => file.id.toLowerCase() === options.resume!.toLowerCase());
+  if (damaged) throw new Error(cannotOpen(damaged));
   const chosen = resolveResumeSelection(saved.snapshots, options);
   // A session another Sirus window owns is that window's to run, and this run
   // would write over what it saves. The session is claimed before it is read
@@ -153,7 +160,7 @@ export async function runPrint(
   const taken = chosen && persistence.takeSession(chosen.id, undefined, options.directory!);
   if (chosen && taken && !('loaded' in taken)) {
     stopWatchingClaims();
-    if ('failed' in taken) throw new Error(taken.failed === 'gone' ? `${chosen.name} is no longer on disk.` : `${chosen.name} could not be read.`);
+    if ('failed' in taken) throw new Error(taken.failed === 'gone' ? `${chosen.name} is no longer on disk.` : cannotOpen(taken.damaged));
     throw new Error(taken.owner === 'unreadable'
       ? `${owners.ownerUnknown(chosen.name)}. Try again, or resume another session.`
       : `${owners.openElsewhere(chosen.name)}. Close it there, or resume another session.`);

@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { existsSync, mkdirSync, readdirSync, renameSync, unlinkSync } from 'fs';
+import { existsSync, readdirSync, renameSync, statSync, unlinkSync } from 'fs';
 import path from 'path';
 import { z } from 'zod';
 import { isCheckpointId } from '../checkpoints';
@@ -295,17 +295,28 @@ export interface LoadedSnapshot {
 
 export interface PersistedSessionSnapshots {
   snapshots: SessionSnapshot[];
+  // The session files this build could not make a session of.
+  damaged: DamagedSessionFile[];
   // The revision each snapshot's file had when it was read, by session id.
   revisions: ReadonlyMap<string, string>;
   selectedSessionId: string | null;
   notices?: string[];
 }
 
+// Why a session cannot be opened: its file, in full, and what went wrong with
+// it, in plain words.
+export interface SessionFileProblem {
+  file: string;
+  reason: string;
+}
+
 // A saved session as a list of sessions shows it: what its file says of it,
 // and the revision it was read at. A window builds a whole `Session` only for
 // the sessions it owns and for the one it shows read-only, so every other
 // session in the sidebar and the resume picker is only this. The reads are
-// named as `Session` names them, so a list holds either.
+// named as `Session` names them, so a list holds either. One whose file this
+// build could not make a session of is listed under what could be told of it,
+// with why it cannot be opened (`getProblem`).
 export class SavedSession {
   private readonly id: string;
   private readonly name: string;
@@ -313,12 +324,26 @@ export class SavedSession {
   private readonly updatedAt: number;
   private readonly remote: boolean;
 
-  constructor(snapshot: SessionSnapshot, readonly revision: string) {
+  constructor(
+    snapshot: Pick<SessionSnapshot, 'id' | 'name' | 'directory' | 'updatedAt' | 'remote'>,
+    readonly revision: string | null,
+    private readonly problem: SessionFileProblem | null = null,
+  ) {
     this.id = snapshot.id;
     this.name = snapshot.name;
     this.directory = snapshot.directory;
     this.updatedAt = snapshot.updatedAt;
     this.remote = snapshot.remote ?? false;
+  }
+
+  // Listed by its name where the file still says it, else by the file's.
+  static damaged(file: DamagedSessionFile, fallbackSessionDirectory: string): SavedSession {
+    return new SavedSession({
+      id: file.id,
+      name: file.name ?? path.basename(file.file),
+      directory: file.directory ?? fallbackSessionDirectory,
+      updatedAt: file.updatedAt,
+    }, file.revision, { file: file.file, reason: file.reason });
   }
 
   getId(): string { return this.id; }
@@ -327,6 +352,8 @@ export class SavedSession {
   getLastActivity(): number { return this.updatedAt; }
   // /rc was on when the session was saved.
   isRemote(): boolean { return this.remote; }
+  // Why it cannot be opened, or null for a session that can.
+  getProblem(): SessionFileProblem | null { return this.problem; }
 }
 
 export interface SavedSessions {
@@ -471,10 +498,6 @@ const metadataSchema = z.object({
   selectedSessionId: z.string().nullable(),
 });
 
-// Refuse later writes through this process after a failed read, including
-// when moving the damaged file aside failed (for example a read-only disk).
-const unreadablePaths = new Set<string>();
-
 // The id a session file's name stands for, or null for a name that is no session's.
 function sessionIdIn(filename: string): string | null {
   const match = /^session-(.+)\.json$/.exec(filename);
@@ -506,59 +529,65 @@ function isDeleted(id: string, directory: string): boolean {
   return existsSync(deletedPath(id, directory));
 }
 
-function quarantine(file: string, directory: string, notices: string[]): void {
-  unreadablePaths.add(file);
-  const destination = path.join(directory, 'invalid', `${path.basename(file)}.${crypto.randomUUID()}`);
-  try {
-    mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
-    renameSync(file, destination);
-    notices.push(`Could not load ${path.basename(file)}. The original was preserved at ${destination}.`);
-  } catch {
-    notices.push(`Could not load ${file}. It was left untouched and will not be overwritten.`);
-  }
-}
-
-// Who reads a session's file, which decides what becomes of a file this build
-// cannot make sense of, and of the tool calls it holds open. The window that
-// owns the session is the one that would write over the file, and sets it
-// aside first (`quarantine`). A window that only lists it or views it says so
-// and leaves it where it is: its owner may be a newer build that reads it
-// fine. A view is of a session another window is running, so what it holds
-// mid-turn is still going and its open tool calls are left open (see
-// `toSnapshot`).
+// Who reads a session's file, which decides what becomes of the tool calls it
+// holds open: a view is of a session another window is running, so what it
+// holds mid-turn is still going and its open tool calls are left open (see
+// `toSnapshot`). Whoever reads it, a file this build cannot make a session of
+// is left where it is and never written over (see `saveSessionSnapshot`); it
+// is listed as a session that cannot be opened, with why
+// (`DamagedSessionFile`), until it can be read or is deleted.
 export type SessionReader = 'owner' | 'view' | 'list';
 
-function couldNotRead(file: string): string {
-  return `Could not read ${file}. It was left untouched.`;
+// What reading a session's file came to: the session; or what went wrong with
+// a file that is there, in plain words, whether it was the reading itself that
+// failed, and the value it held where it was JSON; or null where there is no
+// file, or the session was deleted.
+type SnapshotRead =
+  | { snapshot: SessionSnapshot }
+  | { problem: string; unreadable: boolean; stored: unknown }
+  | null;
+
+function couldNotRead(error: string): string {
+  return `It could not be read: ${error}.`;
 }
 
-// A file that could not be read just now is left alone whoever reads it: the
-// read failing says nothing of what the file holds.
-function readSnapshot(file: string, directory: string, fallback: string, notices: string[], reader: SessionReader): SessionSnapshot | null {
+function notASession(error: string): string {
+  return `Its contents are not a session this Sirus can read: ${error}.`;
+}
+
+// The first thing the schema found wrong, and where.
+function firstIssue(error: z.ZodError): string {
+  const issue = error.issues[0];
+  if (!issue) return error.message;
+  return issue.path.length ? `${issue.path.join('.')}: ${issue.message}` : issue.message;
+}
+
+function readSnapshot(file: string, directory: string, fallback: string, reader: SessionReader): SnapshotRead {
   if (existsSync(tombstoneOf(file))) return null;
   const read = readJsonFile(file);
   if (!read.ok && read.why === 'missing') return null;
-  if (!read.ok && read.why === 'unreadable') {
-    notices.push(couldNotRead(file));
-    return null;
+  if (!read.ok) {
+    const unreadable = read.why === 'unreadable';
+    return { problem: unreadable ? couldNotRead(read.error) : notASession(read.error), unreadable, stored: null };
   }
-  const parsed = read.ok ? sessionSchema.safeParse(read.value) : null;
-  if (!parsed?.success || sessionPath(parsed.data.id, directory) !== file) {
-    if (reader === 'owner') quarantine(file, directory, notices);
-    else notices.push(`Could not load ${path.basename(file)}. It was left where it is.`);
-    return null;
+  const parsed = sessionSchema.safeParse(read.value);
+  if (!parsed.success) return { problem: notASession(firstIssue(parsed.error)), unreadable: false, stored: read.value };
+  if (sessionPath(parsed.data.id, directory) !== file) {
+    return { problem: notASession(`it holds session "${parsed.data.id}", not the one its name says`), unreadable: false, stored: read.value };
   }
   if (isDeleted(parsed.data.id, directory)) return null;
-  return toSnapshot(parsed.data, fallback, reader === 'view');
+  return { snapshot: toSnapshot(parsed.data, fallback, reader === 'view') };
 }
 
 // Migration publishes complete files without replacing any session another
-// window has already saved.
-function writeMigratedSnapshot(snapshot: SessionSnapshot, directory: string): boolean {
-  if (isDeleted(snapshot.id, directory)) return true;
-  const file = sessionPath(snapshot.id, directory);
-  if (createJson(file, snapshot) === 'failed') return false;
-  if (isDeleted(snapshot.id, directory)) {
+// window has already saved. A record this build cannot read is published as
+// it was, as its session's file, which is then listed as one that cannot be
+// opened, as any session file this build cannot read is.
+function writeMigratedRecord(id: string, record: unknown, directory: string): boolean {
+  if (isDeleted(id, directory)) return true;
+  const file = sessionPath(id, directory);
+  if (createJson(file, record) === 'failed') return false;
+  if (isDeleted(id, directory)) {
     try { unlinkSync(file); } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
     }
@@ -566,30 +595,38 @@ function writeMigratedSnapshot(snapshot: SessionSnapshot, directory: string): bo
   return true;
 }
 
+// An older build's file that could not be migrated, by path, with its revision
+// when that was said: it is left where it is, and said again only once it
+// changes, rather than at every read of a session.
+const unmigrated = new Map<string, string | null>();
+
 function migrateSessions(directory: string, fallback: string, notices: string[]): void {
   const legacy = path.join(directory, 'sessions.json');
   if (!existsSync(legacy)) return;
-  const parsed = sessionFileSchema.safeParse(readJson(legacy));
-  if (!parsed.success) {
-    quarantine(legacy, directory, notices);
+  const revision = fileRevision(legacy);
+  const seen = revision === UNREADABLE ? null : revision;
+  if (unmigrated.has(legacy) && unmigrated.get(legacy) === seen) return;
+  const read = readJsonFile(legacy);
+  if (!read.ok && read.why === 'missing') return;
+  const parsed = read.ok ? sessionFileSchema.safeParse(read.value) : null;
+  if (!parsed?.success) {
+    unmigrated.set(legacy, seen);
+    const why = read.ok ? firstIssue(parsed!.error) : read.why === 'unreadable' ? `it could not be read: ${read.error}` : read.error;
+    notices.push(`Could not migrate the sessions an older Sirus saved in ${legacy}: ${why}. It was left where it is.`);
     return;
   }
+  unmigrated.delete(legacy);
   const ids: string[] = [];
   let complete = true;
   for (const [index, value] of parsed.data.sessions.entries()) {
     const session = sessionSchema.safeParse(value);
     if (!session.success) {
       const id = value && typeof value === 'object' && 'id' in value ? String(value.id) : String(index);
-      const file = path.join(directory, 'invalid', `session-${encodeURIComponent(id)}.${crypto.randomUUID()}.json`);
-      if (writeJson(file, value)) notices.push(`Could not load session ${id}. Its original record was preserved at ${file}.`);
-      else {
-        complete = false;
-        notices.push(`Could not set aside session ${id}; ${legacy} was left untouched.`);
-      }
+      if (!writeMigratedRecord(id, value, directory)) complete = false;
       continue;
     }
     const snapshot = toSnapshot(session.data, fallback);
-    if (!writeMigratedSnapshot(snapshot, directory)) complete = false;
+    if (!writeMigratedRecord(snapshot.id, snapshot, directory)) complete = false;
     if (snapshot.messages.length > 0) ids.push(snapshot.id);
   }
   if (!existsSync(path.join(directory, 'sessions', 'index.json'))) {
@@ -610,15 +647,63 @@ function migrateSessions(directory: string, fallback: string, notices: string[])
   }
 }
 
-// Every read of a session's file pairs the snapshot with its revision here.
-// The revision is taken first: a file replaced in between then shows as
+// A session file that is there and that this build could not make a session
+// of, as much as can be told of it: the session its name stands for, where it
+// is, what went wrong in plain words, the revision it was read at (null where
+// it could not be looked at), and what could be recovered of the session's
+// name, directory and last activity for a list to show it under. It is never
+// moved, and never written over; deleting the session removes it, and once it
+// can be read it is listed and opened like any other.
+export interface DamagedSessionFile extends SessionFileProblem {
+  id: string;
+  revision: string | null;
+  name: string | null;
+  directory: string | null;
+  updatedAt: number;
+}
+
+// What reading one session's file came to; null where there is no file, the
+// session was deleted, or it holds no messages.
+export type SessionFileRead = { loaded: LoadedSnapshot } | { damaged: DamagedSessionFile } | null;
+
+function damagedFile(id: string, file: string, reason: string, revision: string | null, stored: unknown): DamagedSessionFile {
+  const record = typeof stored === 'object' && stored !== null ? stored as Record<string, unknown> : {};
+  const text = (value: unknown) => typeof value === 'string' && value ? value : null;
+  let updatedAt = typeof record.updatedAt === 'number' ? record.updatedAt : 0;
+  if (!updatedAt) {
+    try {
+      updatedAt = statSync(file).mtimeMs;
+    } catch {
+      // Nothing is known of when it was last active.
+    }
+  }
+  return { id, file, reason, revision, name: text(record.name), directory: text(record.directory), updatedAt };
+}
+
+// Every read of a session's file pairs what it found with the file's revision
+// here. The revision is taken first: a file replaced in between then shows as
 // changed at the next look, where the other order would hide that change.
-function readSnapshotAt(file: string, directory: string, fallback: string, notices: string[], reader: SessionReader): LoadedSnapshot | null {
+function readSnapshotAt(id: string, file: string, directory: string, fallback: string, reader: SessionReader): SessionFileRead {
   const revision = fileRevision(file);
-  if (revision === UNREADABLE) notices.push(couldNotRead(file));
-  if (revision === null || revision === UNREADABLE) return null;
-  const snapshot = readSnapshot(file, directory, fallback, notices, reader);
-  return snapshot && snapshot.messages.length > 0 ? { snapshot, revision } : null;
+  if (revision === null) return null;
+  const read = readSnapshot(file, directory, fallback, reader);
+  if (read === null) return null;
+  const known = revision === UNREADABLE ? null : revision;
+  if ('problem' in read) return { damaged: damagedFile(id, file, read.problem, known, read.stored) };
+  if (known === null) return { damaged: damagedFile(id, file, couldNotRead('it could not be looked at'), null, read.snapshot) };
+  return read.snapshot.messages.length > 0 ? { loaded: { snapshot: read.snapshot, revision: known } } : null;
+}
+
+// One session's file, read as `reader` reads it.
+export function readSessionFile(
+  id: string,
+  directory: string = dataDirectory(),
+  fallbackSessionDirectory: string = process.cwd(),
+  notices: string[] = [],
+  reader: SessionReader = 'list',
+): SessionFileRead {
+  migrateSessions(directory, fallbackSessionDirectory, notices);
+  return readSnapshotAt(id, sessionPath(id, directory), directory, fallbackSessionDirectory, reader);
 }
 
 export function loadSessionSnapshotWithRevision(
@@ -628,19 +713,21 @@ export function loadSessionSnapshotWithRevision(
   notices: string[] = [],
   reader: SessionReader = 'list',
 ): LoadedSnapshot | null {
-  migrateSessions(directory, fallbackSessionDirectory, notices);
-  return readSnapshotAt(sessionPath(id, directory), directory, fallbackSessionDirectory, notices, reader);
+  const read = readSessionFile(id, directory, fallbackSessionDirectory, notices, reader);
+  return read && 'loaded' in read ? read.loaded : null;
 }
 
 // What claiming a session to work on came to: the session read after it was
 // claimed; the window that has it instead, or 'unreadable' where the claims
-// could not be read; or, where the file is gone or could not be read, a
-// failure, and the claim is not kept. Its claims go with a session that is
-// gone, and a file that cannot be read is not gone.
+// could not be read; or, where the file is gone or this build could not make
+// a session of it, a failure, and the claim is not kept. Its claims go with a
+// session that is gone, and a file that cannot be read is not gone: what can
+// be told of it and why it cannot be opened come with the failure.
 export type TakenSession =
   | { loaded: LoadedSnapshot }
   | { owner: SessionOwner | UnknownOwner }
-  | { failed: 'gone' | 'unreadable' };
+  | { failed: 'gone' }
+  | { failed: 'unreadable'; damaged: DamagedSessionFile };
 
 // Claims the session and then reads its file, so that what the caller goes on
 // from is what the file holds once no other window can write it: nothing read
@@ -654,14 +741,20 @@ export function takeSession(
 ): TakenSession {
   const owner = claimSession(id, directory);
   if (owner) return { owner };
-  const loaded = loadSessionSnapshotWithRevision(id, directory, fallbackSessionDirectory, notices, 'owner');
-  if (loaded) return { loaded };
-  if (loadSessionRevision(id, directory) === null) {
+  const read = readSessionFile(id, directory, fallbackSessionDirectory, notices, 'owner');
+  if (read && 'loaded' in read) return { loaded: read.loaded };
+  const revision = read ? read.damaged.revision : loadSessionRevision(id, directory);
+  if (!read && revision === null) {
     forgetSession(id, directory);
     return { failed: 'gone' };
   }
   releaseSession(id, directory);
-  return { failed: 'unreadable' };
+  const file = sessionPath(id, directory);
+  return {
+    failed: 'unreadable',
+    damaged: read?.damaged ?? damagedFile(id, file, revision === UNREADABLE
+      ? couldNotRead('it could not be looked at') : 'It holds no messages, so there is nothing to open.', null, null),
+  };
 }
 
 export function loadSessionSnapshot(
@@ -683,14 +776,20 @@ export function loadSessionSnapshots(
   removeAbandonedTemporaries(path.join(directory, 'sessions'));
   const metadata = metadataSchema.safeParse(readJson(path.join(directory, 'sessions', 'index.json')));
   const snapshots: SessionSnapshot[] = [];
+  const damaged: DamagedSessionFile[] = [];
   const revisions = new Map<string, string>();
   try {
     for (const filename of readdirSync(path.join(directory, 'sessions'))) {
-      if (!filename.endsWith('.json') || filename === 'index.json') continue;
-      const loaded = readSnapshotAt(path.join(directory, 'sessions', filename), directory, fallbackSessionDirectory, notices, 'list');
-      if (!loaded) continue;
-      snapshots.push(loaded.snapshot);
-      revisions.set(loaded.snapshot.id, loaded.revision);
+      const id = sessionIdIn(filename);
+      if (id === null) continue;
+      const read = readSnapshotAt(id, path.join(directory, 'sessions', filename), directory, fallbackSessionDirectory, 'list');
+      if (!read) continue;
+      if ('damaged' in read) {
+        damaged.push(read.damaged);
+        continue;
+      }
+      snapshots.push(read.loaded.snapshot);
+      revisions.set(read.loaded.snapshot.id, read.loaded.revision);
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') notices.push(`Could not read sessions in ${directory}. Existing files were left untouched.`);
@@ -700,21 +799,26 @@ export function loadSessionSnapshots(
   const selected = metadata.success ? metadata.data.selectedSessionId : null;
   return {
     snapshots,
+    damaged,
     revisions,
     selectedSessionId: snapshots.some(snapshot => snapshot.id === selected) ? selected : null,
     ...(notices.length ? { notices } : {}),
   };
 }
 
-// Every saved session as the sidebar lists it. Each file is read whole, as it
-// has to be to be checked, and only what the list shows is kept of it.
+// Every saved session as the sidebar lists it, those that cannot be opened
+// among them. Each file is read whole, as it has to be to be checked, and only
+// what the list shows is kept of it.
 export function loadSavedSessions(
   directory: string = dataDirectory(),
   fallbackSessionDirectory: string = process.cwd(),
 ): SavedSessions {
-  const { snapshots, revisions, selectedSessionId, notices } = loadSessionSnapshots(directory, fallbackSessionDirectory);
+  const { snapshots, damaged, revisions, selectedSessionId, notices } = loadSessionSnapshots(directory, fallbackSessionDirectory);
   return {
-    sessions: snapshots.map(snapshot => new SavedSession(snapshot, revisions.get(snapshot.id)!)),
+    sessions: [
+      ...snapshots.map(snapshot => new SavedSession(snapshot, revisions.get(snapshot.id)!)),
+      ...damaged.map(file => SavedSession.damaged(file, fallbackSessionDirectory)),
+    ],
     selectedSessionId,
     ...(notices ? { notices } : {}),
   };
@@ -727,8 +831,15 @@ export function loadSavedSession(
   fallbackSessionDirectory: string = process.cwd(),
   notices: string[] = [],
 ): SavedSession | null {
-  const loaded = loadSessionSnapshotWithRevision(id, directory, fallbackSessionDirectory, notices);
-  return loaded && new SavedSession(loaded.snapshot, loaded.revision);
+  return savedSessionOf(readSessionFile(id, directory, fallbackSessionDirectory, notices), fallbackSessionDirectory);
+}
+
+// The listing of what a read of one session's file found.
+export function savedSessionOf(read: SessionFileRead, fallbackSessionDirectory: string): SavedSession | null {
+  if (!read) return null;
+  return 'loaded' in read
+    ? new SavedSession(read.loaded.snapshot, read.loaded.revision)
+    : SavedSession.damaged(read.damaged, fallbackSessionDirectory);
 }
 
 // The revision of every session file in the directory, by session id, from
@@ -769,8 +880,8 @@ export function loadSessionRevision(id: string, directory: string = dataDirector
 
 // Why a save wrote nothing. `owned elsewhere` and `deleted` last: the session
 // is another window's, or gone. So do `file damaged`, a file there that this
-// build cannot make sense of (set aside, or not movable, and never written
-// over), and `invalid`, a snapshot that would not read back. The others may
+// build cannot make a session of (left where it is, and never written over),
+// and `invalid`, a snapshot that would not read back. The others may
 // pass: the claims or the file could not be read just now, or the disk
 // refused the write.
 export type SaveRefusal =
@@ -785,7 +896,7 @@ const REFUSALS: Record<SaveRefusal, string> = {
   'owners unreadable': ownerUnknown('it'),
   deleted: 'it was deleted',
   'file unreadable': 'its file could not be read just now',
-  'file damaged': 'its file could not be read, and is not written over',
+  'file damaged': 'its file is not a session this Sirus can read, and is not written over',
   invalid: 'it would not read back as saved',
   empty: 'it has no messages',
   'write failed': 'the disk refused the write',
@@ -803,13 +914,14 @@ export function saveSessionSnapshot(snapshot: SessionSnapshot, directory: string
   const file = sessionPath(snapshot.id, directory);
   const owner = foreignOwner(snapshot.id, directory);
   if (owner) return { refused: owner === 'unreadable' ? 'owners unreadable' : 'owned elsewhere' };
-  if (unreadablePaths.has(file)) return { refused: 'file damaged' };
   if (isDeleted(snapshot.id, directory)) return { refused: 'deleted' };
   if (!sessionSchema.safeParse(snapshot).success) return { refused: 'invalid' };
-  // A file that is there is read first: one this build cannot make sense of
-  // is set aside rather than written over (see `readSnapshot`).
-  if (existsSync(file) && !readSnapshot(file, directory, snapshot.directory, [], 'owner')) {
-    return { refused: unreadablePaths.has(file) ? 'file damaged' : isDeleted(snapshot.id, directory) ? 'deleted' : 'file unreadable' };
+  // A file that is there is read first, every time: one this build cannot
+  // make a session of is never written over, and one mended since is.
+  if (existsSync(file)) {
+    const onDisk = readSnapshot(file, directory, snapshot.directory, 'owner');
+    if (!onDisk) return { refused: isDeleted(snapshot.id, directory) ? 'deleted' : 'file unreadable' };
+    if ('problem' in onDisk) return { refused: onDisk.unreadable ? 'file unreadable' : 'file damaged' };
   }
   if (snapshot.messages.length === 0) return { refused: 'empty' };
   const revision = writeJsonRevision(file, snapshot);
@@ -820,10 +932,11 @@ export function saveSessionSnapshot(snapshot: SessionSnapshot, directory: string
 }
 
 // False when nothing was deleted, which includes a session another window owns.
+// Nothing is read from the file: one this build cannot read is deleted as
+// any other.
 export function deleteSessionSnapshot(id: string, directory: string = dataDirectory()): boolean {
   const file = sessionPath(id, directory);
-  if (foreignOwner(id, directory) || unreadablePaths.has(file)) return false;
-  if (!isDeleted(id, directory) && existsSync(file) && !readSnapshot(file, directory, process.cwd(), [], 'owner')) return false;
+  if (foreignOwner(id, directory)) return false;
   if (!isDeleted(id, directory) && !writeJson(deletedPath(id, directory), { deletedAt: Date.now() })) return false;
   try {
     unlinkSync(file);
