@@ -23,7 +23,7 @@ import {
 import type { SessionSnapshot } from '../agent_runtime/session';
 import type { WorkerRecord } from '../agent_runtime/tools/subagents';
 import { createJson, fileRevision, readJson, readJsonFile, removeAbandonedTemporaries, writeJson, writeJsonRevision } from './atomicJson';
-import { foreignOwner, forgetSession } from './sessionOwners';
+import { claimSession, foreignOwner, forgetSession, releaseSession, type SessionOwner, type UnknownOwner } from './sessionOwners';
 
 // Each session file holds one conversation graph, validated on the way in and
 // normalised to one shape. Storage knows the snapshot record, never the
@@ -617,6 +617,38 @@ export function loadSessionSnapshotWithRevision(
 ): LoadedSnapshot | null {
   migrateSessions(directory, fallbackSessionDirectory, notices);
   return readSnapshotAt(sessionPath(id, directory), directory, fallbackSessionDirectory, notices, reader);
+}
+
+// What claiming a session to work on came to: the session read after it was
+// claimed; the window that has it instead, or 'unreadable' where the claims
+// could not be read; or, where the file is gone or could not be read, a
+// failure, and the claim is not kept. Its claims go with a session that is
+// gone, and a file that cannot be read is not gone.
+export type TakenSession =
+  | { loaded: LoadedSnapshot }
+  | { owner: SessionOwner | UnknownOwner }
+  | { failed: 'gone' | 'unreadable' };
+
+// Claims the session and then reads its file, so that what the caller goes on
+// from is what the file holds once no other window can write it: nothing read
+// before the claim is ever worked on. Every window and `--print` take a
+// session this way.
+export function takeSession(
+  id: string,
+  directory: string = dataDirectory(),
+  fallbackSessionDirectory: string = process.cwd(),
+  notices: string[] = [],
+): TakenSession {
+  const owner = claimSession(id, directory);
+  if (owner) return { owner };
+  const loaded = loadSessionSnapshotWithRevision(id, directory, fallbackSessionDirectory, notices, 'owner');
+  if (loaded) return { loaded };
+  if (loadSessionRevision(id, directory) === null) {
+    forgetSession(id, directory);
+    return { failed: 'gone' };
+  }
+  releaseSession(id, directory);
+  return { failed: 'unreadable' };
 }
 
 export function loadSessionSnapshot(

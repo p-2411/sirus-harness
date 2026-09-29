@@ -7,8 +7,9 @@ import { join } from 'path';
 import { parseCliArguments, resolveResumeSelection, runCli, runPrint } from '../src/cli';
 import packageManifest from '../package.json';
 import { Session, type SessionSnapshot } from '../src/agent_runtime/session';
-import { loadSessionRevision, loadSessionSnapshots, saveSessionSnapshot } from '../src/persistence/sessions';
+import { deleteSessionSnapshot, loadSessionRevision, loadSessionSnapshots, saveSessionSnapshot } from '../src/persistence/sessions';
 import { holdsSession } from '../src/persistence/sessionOwners';
+import * as owners from '../src/persistence/sessionOwners';
 import { otherWindow } from './support/window';
 import { bindScriptedRuntime, unbindRuntime } from './support/runtime';
 import { toolCallBlockFrom } from '../src/agent_runtime/runtime/runtime';
@@ -156,6 +157,38 @@ describe('sirus CLI', () => {
       window.kill();
       await owned.dispose();
       await free.dispose();
+      unbindRuntime(model);
+      stopSirusMcpServer();
+      if (previous === undefined) delete process.env.SIRUS_DATA_DIR;
+      else process.env.SIRUS_DATA_DIR = previous;
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test('print says a session deleted before it could be claimed is gone, and runs nothing from the copy it listed', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sirus-cli-gone-'));
+    const previous = process.env.SIRUS_DATA_DIR;
+    process.env.SIRUS_DATA_DIR = directory;
+    const model = 'test-cli-gone';
+    const gone = new Session({ id: 'gone', directory, model, name: 'Deleted meanwhile',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Earlier question' }] }] });
+    saveSessionSnapshot(gone.toSnapshot());
+    let turns = 0;
+    bindScriptedRuntime(model, (_input, emit) => { turns++; emit({ type: 'text', text: 'Done.' }); });
+    // Another window deletes it after this run listed it and before its claim.
+    const claim = owners.claimSession;
+    const claims = spyOn(owners, 'claimSession').mockImplementation((id, dataDirectory) => {
+      deleteSessionSnapshot(id, dataDirectory);
+      return claim(id, dataDirectory);
+    });
+    try {
+      await expect(runPrint(parseCliArguments(['-p', '--resume', 'gone', 'next'], directory), 'next', () => {}))
+        .rejects.toThrow('Deleted meanwhile is no longer on disk');
+      expect(turns).toBe(0);
+      expect(holdsSession('gone')).toBe(false);
+    } finally {
+      claims.mockRestore();
+      await gone.dispose();
       unbindRuntime(model);
       stopSirusMcpServer();
       if (previous === undefined) delete process.env.SIRUS_DATA_DIR;

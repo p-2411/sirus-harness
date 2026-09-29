@@ -9,6 +9,7 @@ import {
   loadSessionSnapshotWithRevision,
   loadSessionRevision,
   loadSessionRevisions,
+  takeSession,
   saveSessionSnapshot,
   saveSessionMetadata,
   deleteSessionSnapshot,
@@ -177,22 +178,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   const readView = (id: string, notices: string[]) =>
     loadSessionSnapshotWithRevision(id, undefined, launchDirectory, notices, 'view');
 
-  // Claims the session and then reads its file, so that what the window goes
-  // on from is what the file holds once no other window can write it. `owner`
-  // is the window that has it instead, or 'unreadable' where the claims could
-  // not be read, which leaves the session as it was. `loaded` is null where the
-  // file is gone or cannot be read, and then the claim is not kept: its claims
-  // go with a session that is gone, and a file that cannot be read is not gone.
-  const takeSession = (id: string, notices: string[]): { owner: SessionOwner | UnknownOwner } | { loaded: LoadedSnapshot | null } => {
-    const owner = claimSession(id);
-    if (owner) return { owner };
-    const loaded = loadSessionSnapshotWithRevision(id, undefined, launchDirectory, notices, 'owner');
-    if (!loaded) {
-      if (loadSessionRevision(id) === null) forgetSession(id);
-      else releaseSession(id);
-    }
-    return { loaded };
-  };
+  const take = (id: string, notices: string[]) => takeSession(id, undefined, launchDirectory, notices);
 
   // The sessions another window that is still running owns, for the sidebar's
   // mark; the refresh reads them from the disk.
@@ -216,12 +202,11 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     // resumed one another window has is shown read-only instead.
     for (const saved of listing.sessions) {
       if (saved !== resumed && !saved.isRemote()) continue;
-      const taken = takeSession(saved.getId(), notices);
-      if ('loaded' in taken) {
-        if (taken.loaded) initial = holding(initial, holdLoaded(taken.loaded), saved === resumed);
-      } else if (taken.owner === 'unreadable') {
-        notices.push(ownersUnreadable(saved, 'opened'));
-      } else if (saved === resumed) {
+      const taken = take(saved.getId(), notices);
+      if ('loaded' in taken) initial = holding(initial, holdLoaded(taken.loaded), saved === resumed);
+      else if (!('owner' in taken)) continue;
+      else if (taken.owner === 'unreadable') notices.push(ownersUnreadable(saved, 'opened'));
+      else if (saved === resumed) {
         const loaded = readView(saved.getId(), notices);
         if (loaded) initial = { ...initial, selectedSession: viewLoaded(loaded) };
       }
@@ -551,26 +536,29 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   async function openNow(listing: SessionListing): Promise<Session | null> {
     const id = listing.getId();
     const notices: string[] = [];
-    const taken = takeSession(id, notices);
-    if ('owner' in taken && taken.owner === 'unreadable') {
+    const taken = take(id, notices);
+    const owner = 'owner' in taken ? taken.owner : null;
+    if (owner === 'unreadable') {
       flashNotice(ownersUnreadable(listing, 'opened'));
       return null;
     }
-    const loaded = 'owner' in taken ? readView(id, notices) : taken.loaded;
+    const loaded = owner ? readView(id, notices) : 'loaded' in taken ? taken.loaded : null;
     if (notices.length) setStorageNotice(notices.join('\n'));
     if (!loaded) {
-      dropMissing(listing);
+      // A file that is there and could not be read stays listed, as its
+      // notice says.
+      if (!('failed' in taken && taken.failed === 'unreadable')) dropMissing(listing);
       return null;
     }
     const before = currentWorkspace.current.selectedSession;
     const replaced = before?.getId() === id ? before : null;
     if (replaced) retire(replaced);
     await settled(id);
-    const session = 'owner' in taken ? viewLoaded(loaded) : holdLoaded(loaded);
+    const session = owner ? viewLoaded(loaded) : holdLoaded(loaded);
     if (replaced) keepPlace(replaced, session);
     // Another session chosen in the meantime stays on screen.
     const wanted = currentWorkspace.current.selectedSession === before;
-    if ('owner' in taken) {
+    if (owner) {
       if (!wanted) {
         retire(session);
         return null;
@@ -731,14 +719,14 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       return;
     }
     const notices: string[] = [];
-    const taken = takeSession(id, notices);
+    const taken = take(id, notices);
     if (notices.length) setStorageNotice(notices.join('\n'));
     if ('owner' in taken) {
       refuseTaken(listing, taken.owner, 'renamed');
       return;
     }
-    if (!taken.loaded) {
-      dropMissing(listing);
+    if ('failed' in taken) {
+      if (taken.failed === 'gone') dropMissing(listing);
       return;
     }
     const renamed = renamedSnapshot(taken.loaded.snapshot, name);

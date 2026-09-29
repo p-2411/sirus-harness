@@ -140,11 +140,16 @@ export async function runPrint(
   const chosen = resolveResumeSelection(saved.snapshots, options);
   // A session another Sirus window owns is that window's to run, and this run
   // would write over what it saves. The session is claimed before it is read
-  // again, so what this run resumes from is what its last owner left.
-  if (chosen && owners.claimSession(chosen.id)) {
-    throw new Error(`${chosen.name} is open in another Sirus window. Close it there, or resume another session.`);
+  // again, so what this run resumes from is what its last owner left, never
+  // the copy listed before the claim.
+  const taken = chosen && persistence.takeSession(chosen.id, undefined, options.directory!);
+  if (chosen && taken && !('loaded' in taken)) {
+    if ('failed' in taken) throw new Error(taken.failed === 'gone' ? `${chosen.name} is no longer on disk.` : `${chosen.name} could not be read.`);
+    throw new Error(taken.owner === 'unreadable'
+      ? `Sirus could not read which window has ${chosen.name} open. Try again, or resume another session.`
+      : `${chosen.name} is open in another Sirus window. Close it there, or resume another session.`);
   }
-  const snapshot = chosen && (persistence.loadSessionSnapshot(chosen.id, undefined, options.directory!) ?? chosen);
+  const snapshot = taken && 'loaded' in taken ? taken.loaded.snapshot : null;
   const defaults = loadSessionDefaults();
   const start: ReturnType<typeof startingModel> = options.model ? { model: options.model } : startingModel(openSettings().get('sirusModel'));
   // No screen to show the session's own notice on.
