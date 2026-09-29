@@ -20,7 +20,7 @@ import {
   type MessageBlock,
   type ToolCallBlock,
 } from '../agent_runtime/types';
-import type { Session, SessionSnapshot } from '../agent_runtime/session';
+import type { SessionSnapshot } from '../agent_runtime/session';
 import type { WorkerRecord } from '../agent_runtime/tools/subagents';
 import { createJson, fileRevision, readJson, removeAbandonedTemporaries, writeJson, writeJsonRevision } from './atomicJson';
 import { foreignOwner, forgetSession } from './sessionOwners';
@@ -299,12 +299,38 @@ export interface PersistedSessionSnapshots {
   notices?: string[];
 }
 
-// The same workspace once `app.tsx` has rebuilt each snapshot into a
-// `Session`. Type-only, like the import it rests on: storage never
-// constructs one.
-export interface PersistedSessions {
-  sessions: Session[];
+// A saved session as a list of sessions shows it: what its file says of it,
+// and the revision it was read at. A window builds a whole `Session` only for
+// the sessions it owns and for the one it shows read-only, so every other
+// session in the sidebar and the resume picker is only this. The reads are
+// named as `Session` names them, so a list holds either.
+export class SavedSession {
+  private readonly id: string;
+  private readonly name: string;
+  private readonly directory: string;
+  private readonly updatedAt: number;
+  private readonly remote: boolean;
+
+  constructor(snapshot: SessionSnapshot, readonly revision: string) {
+    this.id = snapshot.id;
+    this.name = snapshot.name;
+    this.directory = snapshot.directory;
+    this.updatedAt = snapshot.updatedAt;
+    this.remote = snapshot.remote ?? false;
+  }
+
+  getId(): string { return this.id; }
+  getName(): string { return this.name; }
+  getDirectory(): string { return this.directory; }
+  getLastActivity(): number { return this.updatedAt; }
+  // /rc was on when the session was saved.
+  isRemote(): boolean { return this.remote; }
+}
+
+export interface SavedSessions {
+  sessions: SavedSession[];
   selectedSessionId: string | null;
+  notices?: string[];
 }
 
 // Catalog ids that were renamed; a session saved under the old id must still
@@ -585,12 +611,9 @@ export function loadSessionSnapshot(
   return loadSessionSnapshotWithRevision(id, directory, fallbackSessionDirectory, notices)?.snapshot ?? null;
 }
 
-// `live` names the sessions another window is running, which are read as
-// `loadSessionSnapshotWithRevision` reads them with its own `live`.
 export function loadSessionSnapshots(
   directory: string = dataDirectory(),
   fallbackSessionDirectory: string = process.cwd(),
-  live: ReadonlySet<string> = new Set(),
 ): PersistedSessionSnapshots {
   const notices: string[] = [];
   migrateSessions(directory, fallbackSessionDirectory, notices);
@@ -602,8 +625,7 @@ export function loadSessionSnapshots(
   try {
     for (const filename of readdirSync(path.join(directory, 'sessions'))) {
       if (!filename.endsWith('.json') || filename === 'index.json') continue;
-      const loaded = readSnapshotAt(path.join(directory, 'sessions', filename), directory, fallbackSessionDirectory, notices,
-        live.has(sessionIdIn(filename) ?? ''));
+      const loaded = readSnapshotAt(path.join(directory, 'sessions', filename), directory, fallbackSessionDirectory, notices);
       if (!loaded) continue;
       snapshots.push(loaded.snapshot);
       revisions.set(loaded.snapshot.id, loaded.revision);
@@ -620,6 +642,31 @@ export function loadSessionSnapshots(
     selectedSessionId: snapshots.some(snapshot => snapshot.id === selected) ? selected : null,
     ...(notices.length ? { notices } : {}),
   };
+}
+
+// Every saved session as the sidebar lists it. Each file is read whole, as it
+// has to be to be checked, and only what the list shows is kept of it.
+export function loadSavedSessions(
+  directory: string = dataDirectory(),
+  fallbackSessionDirectory: string = process.cwd(),
+): SavedSessions {
+  const { snapshots, revisions, selectedSessionId, notices } = loadSessionSnapshots(directory, fallbackSessionDirectory);
+  return {
+    sessions: snapshots.map(snapshot => new SavedSession(snapshot, revisions.get(snapshot.id)!)),
+    selectedSessionId,
+    ...(notices ? { notices } : {}),
+  };
+}
+
+// One saved session as the sidebar lists it, read again when its file changed.
+export function loadSavedSession(
+  id: string,
+  directory: string = dataDirectory(),
+  fallbackSessionDirectory: string = process.cwd(),
+  notices: string[] = [],
+): SavedSession | null {
+  const loaded = loadSessionSnapshotWithRevision(id, directory, fallbackSessionDirectory, notices);
+  return loaded && new SavedSession(loaded.snapshot, loaded.revision);
 }
 
 // The revision of every session file in the directory, by session id, from

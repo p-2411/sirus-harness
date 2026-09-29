@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Box, Text, useInput, useStdout } from "ink";
 import Chat, { keepView } from "./chat/Chat";
-import Sidebar, { COLLAPSED_SIDEBAR_WIDTH, SIDEBAR_WIDTH } from "./Sidebar";
-import { Session, splitSnapshot, startingModel } from "../agent_runtime/session";
+import Sidebar, { COLLAPSED_SIDEBAR_WIDTH, SIDEBAR_WIDTH, type SessionListing } from "./Sidebar";
+import { Session, startingModel } from "../agent_runtime/session";
 import {
-  loadSessionSnapshots,
+  loadSavedSession,
+  loadSavedSessions,
   loadSessionSnapshotWithRevision,
   loadSessionRevision,
   loadSessionRevisions,
@@ -12,12 +13,11 @@ import {
   saveSessionMetadata,
   deleteSessionSnapshot,
   type LoadedSnapshot,
-  type PersistedSessions,
+  type SavedSession,
 } from "../persistence/sessions";
 import { SessionRevisions } from "../persistence/sessionRevisions";
 import {
-  claimSession, foreignOwners, forgetSession, heldSessions, holdsSession, ownershipChanges, releaseAllSessions, releaseSession,
-  subscribeOwnership, type SessionOwner,
+  claimSession, foreignOwners, forgetSession, releaseAllSessions, releaseSession, type SessionOwner,
 } from "../persistence/sessionOwners";
 import { loadSessionDefaults, openSettings } from "../persistence/settings";
 import { errorMessage } from "../abort";
@@ -32,28 +32,42 @@ import { onProviderChange } from '../agent_runtime/providers/sources';
 import { keepAwake, type KeepAwake } from '../keepAwake';
 import { setRemoteFocus, syncRemoteSessions } from '../remote';
 
-export function nextSessionName(sessions: readonly Session[]): string {
+export function nextSessionName(sessions: readonly SessionListing[]): string {
   let sessionCount = sessions.length + 1;
   while (sessions.some(session => session.getName() === `Session ${sessionCount}`)) sessionCount++;
   return `Session ${sessionCount}`;
 }
 
+// A window works on the sessions it owns and lists the rest (see "Session
+// ownership" in docs/ARCHITECTURE.md). It holds a whole `Session` only for a
+// session it has claimed, and keeps it until it exits; every other saved
+// session is only what its file says of it, and the one on screen among those
+// is a read-only view built from its file, which is never saved.
 export function createWorkspace(
-  saved: PersistedSessions,
+  saved: readonly SavedSession[],
   launchDirectory: string,
   preferredSirusModel: string | null = openSettings().get('sirusModel'),
 ) {
   return {
-    sessions: [...saved.sessions],
+    // The sessions this window owns: it runs, saves and deletes these.
+    sessions: [] as Session[],
+    // Every other saved session, as its file lists it.
+    saved: [...saved],
+    // The session on screen: one of `sessions`, or a read-only view of a
+    // session another window owns. Null shows the draft.
     selectedSession: null as Session | null,
-    draftSession: createDraft(saved.sessions, launchDirectory, preferredSirusModel),
+    draftSession: createDraft(saved, launchDirectory, preferredSirusModel),
   };
 }
 
 export type Workspace = ReturnType<typeof createWorkspace>;
 
+function listed(workspace: Workspace): SessionListing[] {
+  return [...workspace.sessions, ...workspace.saved];
+}
+
 function createDraft(
-  sessions: readonly Session[],
+  sessions: readonly SessionListing[],
   directory: string,
   preference: string | null = openSettings().get('sirusModel'),
 ): Session {
@@ -64,6 +78,18 @@ function createDraft(
   });
 }
 
+// The workspace with `session` among the ones this window holds, in place of
+// its listing and of any view of it on screen, and on screen if `show` says so.
+function holding(workspace: Workspace, session: Session, show: boolean): Workspace {
+  const id = session.getId();
+  return {
+    ...workspace,
+    sessions: [...workspace.sessions.filter(item => item.getId() !== id), session],
+    saved: workspace.saved.filter(item => item.getId() !== id),
+    selectedSession: show || workspace.selectedSession?.getId() === id ? session : workspace.selectedSession,
+  };
+}
+
 export function startSession(
   workspace: Workspace,
   session: Session,
@@ -72,12 +98,8 @@ export function startSession(
   if (workspace.sessions.includes(session)) {
     return { ...workspace, selectedSession: session };
   }
-  const sessions = [...workspace.sessions, session];
-  return {
-    sessions,
-    selectedSession: session,
-    draftSession: createDraft(sessions, launchDirectory),
-  };
+  const next = holding(workspace, session, true);
+  return { ...next, draftSession: createDraft(listed(next), launchDirectory) };
 }
 
 // A streaming session notifies up to twenty times a second, and a save writes
@@ -86,8 +108,8 @@ export function startSession(
 // first.
 const PERSIST_DELAY_MS = 500;
 
-// How often the window looks at the data directory for what another window
-// changed, and for a session on screen whose owner has let go.
+// How often the window looks at the data directory for what other windows
+// changed, and for a session on screen whose owner has gone.
 export const REFRESH_MS = 1500;
 
 // How long a message about something the window refused stays up.
@@ -100,108 +122,121 @@ function sameOwners(left: ReadonlyMap<string, SessionOwner>, right: ReadonlyMap<
   return left.size === right.size && [...left].every(([id, owner]) => right.get(id)?.pid === owner.pid);
 }
 
-// What a session's file holds as far as this window knows, in the two parts a
-// change is judged by (see `splitSnapshot`).
-interface SavedState {
-  content: string;
-  position: string;
-}
-
-function describeSnapshot(snapshot: SessionSnapshot): SavedState {
-  const { content, position } = splitSnapshot(snapshot);
-  return { content: JSON.stringify(content), position };
-}
-
-// The same sessions in the same order, so that a list rebuilt from a look at
-// who owns what is not taken for a change when nothing in it is.
-function sameSessions(left: readonly Session[], right: readonly Session[]): boolean {
-  return left.length === right.length && left.every((session, index) => session === right[index]);
+function sameItems<T>(left: readonly T[], right: readonly T[]): boolean {
+  return left.length === right.length && left.every((item, index) => item === right[index]);
 }
 
 export default function App({ launchDirectory = process.cwd(), startup }: { launchDirectory?: string; startup?: CliOptions }) {
-  // What this window last saved or read of each session's file, and how it
-  // read it. Whether another window changed a session, and whether a copy is
-  // what the window goes on from, are answered by this alone.
+  // What this window last saved or read of the file of each session it holds.
+  // Whether anything else wrote one is answered by this alone.
   const diskRevisions = useRef(new SessionRevisions());
   const savedVersions = useRef(new WeakMap<Session, number>());
-  const savedSnapshots = useRef(new WeakMap<Session, SavedState>());
+  const savedSnapshots = useRef(new WeakMap<Session, string>());
+  // The revision of the file each read-only view was built from.
+  const viewRevisions = useRef(new WeakMap<Session, string>());
   const removedIds = useRef(new Set<string>());
-  const retiredSessions = useRef(new WeakSet<Session>());
-  const replacements = useRef(new WeakMap<Session, Promise<Session>>());
-  // Sessions being selected: claimed already, on screen once the selection has
-  // finished reading them.
-  const selecting = useRef(new Set<string>());
-  // Copies that changed while this window had no right to write them. They are
-  // never saved, and are read again from the file once nothing runs in them.
-  const disowned = useRef(new WeakSet<Session>());
+  // Sessions this window no longer saves: deleted, or found to be another's.
+  const stopped = useRef(new WeakSet<Session>());
+  // Session objects the window has disposed of, and the disposal still under
+  // way for each id (see `retire`).
+  const retired = useRef(new WeakSet<Session>());
+  const retiring = useRef(new Map<string, Promise<void>>());
+  // Sessions being claimed and read, not yet in the workspace.
+  const opening = useRef(new Set<string>());
   const initialNotices = useRef<string[]>([]);
-  // This copy is what the file holds, as of now or as of `state`.
-  const markSaved = (session: Session, state: SavedState = describeSnapshot(session.toSnapshot())) => {
+  const markSaved = (session: Session) => {
     savedVersions.current.set(session, session.getVersion());
-    savedSnapshots.current.set(session, state);
+    savedSnapshots.current.set(session, JSON.stringify(session.toSnapshot()));
   };
-  // Whether this window goes on from its copy of a session, by the one rule
-  // for it (`SessionRevisions.isCurrent`), for when the window has just taken
-  // the session or is selecting it: undefined when the copy is what reading
-  // the file now would give, else the file read again, live when another
-  // window is running the session. Null when the file is gone or cannot be
-  // read. A copy whose changes were dropped is never gone on from.
-  const readIfOutOfDate = (session: Session, live: boolean, notices: string[] = []): LoadedSnapshot | null | undefined => {
-    const id = session.getId();
-    const revision = loadSessionRevision(id);
-    if (revision !== null && !disowned.current.has(session) && diskRevisions.current.isCurrent(id, revision, live)) return undefined;
-    return loadSessionSnapshotWithRevision(id, undefined, launchDirectory, notices, live);
+
+  // A session to hold, built from its file as read after it was claimed.
+  const holdLoaded = (loaded: LoadedSnapshot): Session => {
+    const session = Session.fromSnapshot(loaded.snapshot);
+    markSaved(session);
+    diskRevisions.current.record(loaded.snapshot.id, loaded.revision);
+    return session;
   };
-  // The sessions another window that is still running owns. Which ones this
-  // window owns is `sessionOwners`' to say (`holdsSession`), and `ownership`
-  // below is how the screen hears of it.
+
+  // A read-only view of a session another window owns, built from its file.
+  const viewLoaded = (loaded: LoadedSnapshot): Session => {
+    const view = Session.fromSnapshot(loaded.snapshot);
+    viewRevisions.current.set(view, loaded.revision);
+    return view;
+  };
+
+  // The file of a session another window owns, read live: what that window
+  // has going mid-turn is shown as still going.
+  const readView = (id: string, notices: string[]) =>
+    loadSessionSnapshotWithRevision(id, undefined, launchDirectory, notices, true);
+
+  // Claims the session and then reads its file, so that what the window goes
+  // on from is what the file holds once no other window can write it. `owner`
+  // is the window that has it instead. `loaded` is null where the file is gone
+  // or cannot be read, and then the claim is not kept: its claims go with a
+  // session that is gone, and a file that cannot be read is not gone.
+  const takeSession = (id: string, notices: string[]): { owner: SessionOwner } | { loaded: LoadedSnapshot | null } => {
+    const owner = claimSession(id);
+    if (owner) return { owner };
+    const loaded = loadSessionSnapshotWithRevision(id, undefined, launchDirectory, notices);
+    if (!loaded) {
+      if (loadSessionRevision(id) === null) forgetSession(id);
+      else releaseSession(id);
+    }
+    return { loaded };
+  };
+
+  // The sessions another window that is still running owns, for the sidebar's
+  // mark; the refresh reads them from the disk.
   const [elsewhere, setElsewhere] = useState(() => foreignOwners());
   const [workspace, setWorkspace] = useState(() => {
-    const saved = loadSessionSnapshots(undefined, launchDirectory, new Set(elsewhere.keys()));
-    initialNotices.current = saved.notices ?? [];
-    for (const [id, revision] of saved.revisions) diskRevisions.current.read(id, revision, elsewhere.has(id));
-    const initial = createWorkspace({
-      sessions: saved.snapshots.map(snapshot => Session.fromSnapshot(snapshot)),
-      selectedSessionId: saved.selectedSessionId,
-    }, launchDirectory);
-    for (const session of initial.sessions) markSaved(session);
-    const eligible = initial.sessions.filter(session => session.getDirectory() === launchDirectory);
-    if (startup?.continueSession) initial.selectedSession = eligible.sort((a, b) => b.getLastActivity() - a.getLastActivity())[0] ?? null;
+    const listing = loadSavedSessions(undefined, launchDirectory);
+    const notices = [...listing.notices ?? []];
+    let initial = createWorkspace(listing.sessions, launchDirectory);
+    const eligible = listing.sessions.filter(session => session.getDirectory() === launchDirectory);
+    let resumed: SavedSession | null = null;
+    if (startup?.continueSession) resumed = eligible.sort((a, b) => b.getLastActivity() - a.getLastActivity())[0] ?? null;
     if (startup?.resume) {
       const query = startup.resume.toLocaleLowerCase();
-      const exact = initial.sessions.find(session => session.getId().toLocaleLowerCase() === query);
-      const names = initial.sessions.filter(session => session.getName().toLocaleLowerCase() === query);
-      const matches = initial.sessions.filter(session => session.getId().toLocaleLowerCase().includes(query) || session.getName().toLocaleLowerCase().includes(query));
-      initial.selectedSession = exact ?? (names.length === 1 ? names[0] : matches.length === 1 ? matches[0] : null);
+      const exact = listing.sessions.find(session => session.getId().toLocaleLowerCase() === query);
+      const names = listing.sessions.filter(session => session.getName().toLocaleLowerCase() === query);
+      const matches = listing.sessions.filter(session => session.getId().toLocaleLowerCase().includes(query) || session.getName().toLocaleLowerCase().includes(query));
+      resumed = exact ?? (names.length === 1 ? names[0] : matches.length === 1 ? matches[0] : null);
     }
-    // What this window opens on is its own if no other window has it: the
-    // session it resumes, and the ones an earlier run left serving /rc. A
-    // session another window has stays on screen, read-only. Once claimed a
-    // session is read again if the copy is not what the window goes on from:
-    // its last owner may have saved after the first read, or been running it
-    // then, and what this window holds it goes on to write.
-    initial.sessions = initial.sessions.map(session => {
-      if (session !== initial.selectedSession && !session.isRemote()) return session;
-      if (claimSession(session.getId()) !== null) return session;
-      const fresh = readIfOutOfDate(session, false);
-      if (!fresh) return session;
-      const rebuilt = Session.fromSnapshot(fresh.snapshot);
-      markSaved(rebuilt);
-      diskRevisions.current.read(session.getId(), fresh.revision, false);
-      if (initial.selectedSession === session) initial.selectedSession = rebuilt;
-      void session.dispose();
-      return rebuilt;
-    });
+    // What the window opens on is its own unless another window has it: the
+    // session it resumes, and the ones an earlier run left serving /rc. The
+    // resumed one another window has is shown read-only instead.
+    for (const saved of listing.sessions) {
+      if (saved !== resumed && !saved.isRemote()) continue;
+      const taken = takeSession(saved.getId(), notices);
+      if ('loaded' in taken) {
+        if (taken.loaded) initial = holding(initial, holdLoaded(taken.loaded), saved === resumed);
+      } else if (saved === resumed) {
+        const loaded = readView(saved.getId(), notices);
+        if (loaded) initial = { ...initial, selectedSession: viewLoaded(loaded) };
+      }
+    }
+    initialNotices.current = notices;
     const active = initial.selectedSession ?? initial.draftSession;
-    if (!initial.selectedSession || holdsSession(active.getId())) {
+    if (!initial.selectedSession || initial.sessions.includes(active)) {
       if (startup?.model) active.changeParticipantModel(active.toSnapshot().defaultModel.name, startup.model);
       if (startup?.permissionMode) active.setPermissionMode(startup.permissionMode);
     }
     return initial;
   });
-  // Moves whenever this window takes a session or lets go of one, whether it
-  // chose to or found its claim gone.
-  const ownership = useSyncExternalStore(subscribeOwnership, ownershipChanges);
+  // Every change to the workspace goes through `change`, which makes it known
+  // here at once rather than at the next render: which sessions the window
+  // holds decides whether a session is claimed and built, and a session asked
+  // for twice in quick succession must be built once.
+  const currentWorkspace = useRef(workspace);
+  const change = (next: (current: Workspace) => Workspace) => {
+    const updated = next(currentWorkspace.current);
+    if (updated === currentWorkspace.current) return;
+    currentWorkspace.current = updated;
+    setWorkspace(updated);
+  };
+  // The session object this window holds for the id, if any.
+  const heldSession = (id: string) =>
+    currentWorkspace.current.sessions.find(session => session.getId() === id && !retired.current.has(session)) ?? null;
   const refreshElsewhere = (next = foreignOwners()) => {
     setElsewhere(previous => sameOwners(previous, next) ? previous : next);
   };
@@ -215,13 +250,15 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     const timer = setTimeout(() => setFlash(current => current === text ? '' : current), NOTICE_MS);
     timer.unref?.();
   };
-  const currentWorkspace = useRef(workspace);
-  currentWorkspace.current = workspace;
   const [resumeQuery, setResumeQuery] = useState<string | null>(() => startup?.resume != null && !workspace.selectedSession ? startup.resume : null);
   const [sidebarFocused, setSidebarFocused] = useState(false);
   const promptStarted = useRef(false);
-  const { sessions, selectedSession, draftSession } = workspace;
+  const { sessions, saved, selectedSession, draftSession } = workspace;
   const activeSession = selectedSession ?? draftSession;
+  // A session on screen that this window does not hold is a view of another
+  // window's, and can only be read.
+  const readOnly = selectedSession !== null && !sessions.includes(selectedSession);
+  const listings = useMemo(() => [...sessions, ...saved], [sessions, saved]);
   const { stdout } = useStdout();
   const [terminalHeight, setTerminalHeight] = useState(() => stdout.rows ?? 24);
   const [updateAvailable, setUpdateAvailable] = useState(false);
@@ -233,29 +270,22 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   useTextSelection();
   // focus reporting and the notifications that depend on it, likewise
   useTerminalFocus();
+  // What this window runs: the sessions it owns and the draft. Only these
+  // notify, keep the Mac awake or reach the phone. A session another window
+  // is running has /rc on in its file, and this window must not serve it too.
   const processSessions = useMemo(() => [...sessions, draftSession], [sessions, draftSession]);
   useNotifications(processSessions);
-  // Only the window that owns a session runs it, so only its sessions keep the
-  // Mac awake or reach the phone. A session another window is running has /rc
-  // on in its file, and this window must not serve it too. Taking a session
-  // for one save and letting go of it again changes who owns it twice and the
-  // sessions this window owns not at all, so it is the sessions that the
-  // effects below are keyed on, not the changes of ownership.
-  const lastOwnSessions = useRef<Session[]>([]);
-  const ownSessions = useMemo(() => {
-    const now = processSessions.filter(session => session.isEmpty() || holdsSession(session.getId()));
-    if (!sameSessions(lastOwnSessions.current, now)) lastOwnSessions.current = now;
-    return lastOwnSessions.current;
-  }, [processSessions, ownership]);
+  // One watcher, handed the current list, so that opening a session does not
+  // restart the `caffeinate` a working one needs.
   const awake = useRef<KeepAwake | null>(null);
   useEffect(() => {
     awake.current = keepAwake();
     return () => awake.current?.stop();
   }, []);
-  useEffect(() => awake.current?.watch(ownSessions), [ownSessions]);
+  useEffect(() => awake.current?.watch(processSessions), [processSessions]);
   // Remote control serves whichever of them have /rc on, and opens the
   // phone at the session and agent on screen here.
-  useEffect(() => syncRemoteSessions(ownSessions, setStorageNotice), [ownSessions]);
+  useEffect(() => syncRemoteSessions(processSessions, setStorageNotice), [processSessions]);
   useEffect(() => {
     const focus = () => setRemoteFocus(activeSession.getId(), activeSession.getSelectedParticipant());
     focus();
@@ -268,7 +298,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     const known = currentWorkspace.current;
     if (known.draftSession !== draftSession || known.sessions.includes(draftSession)) return;
     claimSession(draftSession.getId());
-    setWorkspace(current => current.draftSession !== draftSession || current.sessions.includes(draftSession) ? current
+    change(current => current.draftSession !== draftSession || current.sessions.includes(draftSession) ? current
       : { ...startSession(current, draftSession, launchDirectory), selectedSession: current.selectedSession ?? draftSession });
   }), [draftSession]);
 
@@ -324,118 +354,83 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     };
   }, [stdout]);
 
-  // A copy this window is about to replace with its file: it was read while
-  // another window ran the session, or its changes were dropped. It is shown,
-  // but nothing is typed into it in the meantime.
-  const isStale = (session: Session) => diskRevisions.current.readLive(session.getId()) || disowned.current.has(session);
+  // Disposes a session object the window no longer keeps. Another object for
+  // the same id is built only once that is done (`settled`): disposal
+  // unregisters the id's tool server binding and workers, and must not take
+  // the new object's with them.
+  const retire = (session: Session) => {
+    if (retired.current.has(session)) return;
+    retired.current.add(session);
+    const id = session.getId();
+    const done = Promise.all([retiring.current.get(id), session.dispose().catch(() => undefined)]).then(() => undefined);
+    retiring.current.set(id, done);
+    void done.then(() => { if (retiring.current.get(id) === done) retiring.current.delete(id); });
+  };
+  const settled = (id: string) => retiring.current.get(id) ?? Promise.resolve();
 
-  // Whether this window may change the session from this copy: it owns the
-  // session, and the copy is what it goes on from.
-  const mayWrite = (session: Session) => holdsSession(session.getId()) && !isStale(session);
+  // A read-only view lives as long as it is on screen.
+  useEffect(() => {
+    if (!readOnly || !selectedSession) return;
+    const view = selectedSession;
+    return () => {
+      if (currentWorkspace.current.selectedSession !== view) retire(view);
+    };
+  }, [selectedSession, readOnly]);
 
-  // Changes to a copy this window may not write are not kept: the person is
-  // told, and the copy is read again from the file once nothing runs in it.
-  const disown = (session: Session, notice: string, persistent = false) => {
-    disowned.current.add(session);
-    if (persistent) setStorageNotice(notice);
-    else flashNotice(notice);
+  // The window has found that a session it holds is not its own any more. It
+  // stops saving and running it, lets go of the claim if it still has it, and
+  // from then on treats the session as it does any other window's: listed,
+  // and read from its file if it is on screen.
+  const lose = (session: Session, notice: string) => {
+    if (stopped.current.has(session)) return;
+    stopped.current.add(session);
+    setStorageNotice(notice);
+    releaseSession(session.getId());
+    const shown = currentWorkspace.current.selectedSession === session;
+    retire(session);
+    change(current => ({ ...current, sessions: current.sessions.filter(item => item !== session) }));
+    if (shown) void show(session);
   };
 
-  // Saves the session if it changed since it was last saved, and says whether
-  // its file now matches it, which it also does when there was nothing to save.
-  // Only the window that owns a session writes it. One this window holds is
-  // checked to be still its own before each save, since another window may have
-  // taken it (see `claimSession`); one it does not hold is claimed for the save
-  // and let go of again once it is saved, which is how a rename or a late name
-  // reaches the disk. A copy of a session another window owns is never written:
-  // the change is dropped and the copy read again.
-  //
-  // What is a change is what the session holds. Where a window is reading in it
-  // (the agent tab) is saved along with a change by the window that owns it, and
-  // by that window alone: a copy this window may not write has it moved by
-  // whoever reads it, and nothing in the session has changed that needs anyone's
-  // right to write.
+  // Saves a session this window holds if it changed since it was last saved,
+  // and says whether its file now matches it. Only the owner writes, and it
+  // makes sure it still is before each save: it claims the session again,
+  // which is how a window finds out that another has taken it (see
+  // `claimSession`), and the file must be at the revision the window read or
+  // last saved, so that nothing written outside it is replaced.
   const persist = (session: Session, checkFinal = false): boolean => {
     const id = session.getId();
-    if (retiredSessions.current.has(session) || removedIds.current.has(id) || session.isEmpty()) return true;
-    if (disowned.current.has(session)) return false;
-    // A stream mutates its entry before the throttled change notification.
-    // For a session this window is running, check the actual final contents
-    // without rewriting unchanged sessions; one it is not running cannot be
-    // changing behind its version.
-    const wasHeld = holdsSession(id);
-    if (savedVersions.current.get(session) === session.getVersion() && !(checkFinal && wasHeld)) return true;
+    if (stopped.current.has(session) || removedIds.current.has(id) || session.isEmpty()) return true;
+    if (!checkFinal && savedVersions.current.get(session) === session.getVersion()) return true;
     const snapshot = session.toSnapshot();
-    const state = describeSnapshot(snapshot);
-    const saved = savedSnapshots.current.get(session);
-    if (saved && state.content === saved.content && (state.position === saved.position || !mayWrite(session))) {
+    const serialized = JSON.stringify(snapshot);
+    // A stream mutates its entry before the throttled change notification.
+    // Check the actual final contents without rewriting unchanged sessions.
+    if (savedSnapshots.current.get(session) === serialized) {
       savedVersions.current.set(session, session.getVersion());
       return true;
     }
-    const owner = claimSession(id);
-    if (owner) {
-      if (wasHeld) disown(session, `${session.getName()} was taken over by another Sirus window, so this window has stopped saving it.`, true);
-      else disown(session, `${session.getName()} is open in another Sirus window, so the change made here was dropped.`);
-      return false;
-    }
-    const written = writeClaimed(session, snapshot, state);
-    if (!wasHeld) releaseAfterSave(session);
-    return written;
-  };
-
-  // The write of a session this window holds, and whether its file matches it.
-  const writeClaimed = (session: Session, snapshot: SessionSnapshot, state: SavedState): boolean => {
-    const id = session.getId();
     if (diskRevisions.current.knows(id) && loadSessionRevision(id) === null) {
       removedIds.current.add(id);
       setStorageNotice(`${session.getName()} was removed by another window. The copy in memory will not recreate it.`);
       return true;
     }
-    // A write replaces the file only at the revision this copy was read or
-    // last saved at. A session this window has held all along is always at
-    // it, since nothing else writes it; one it has just claimed may have been
-    // saved by the window that had it since this copy was read, and this copy
-    // would replace that. A copy read live whose file has not changed since
-    // holds what the file holds, its open calls included, and is written like
-    // any other: it is read again once it is not what reading the file would
-    // give (see `SessionRevisions.saved`).
+    if (claimSession(id) !== null) {
+      lose(session, `${session.getName()} was taken over by another Sirus window, so this window has stopped saving it.`);
+      return false;
+    }
     const onDisk = loadSessionRevision(id);
     if (onDisk !== null && diskRevisions.current.changedElsewhere(id, onDisk)) {
-      disown(session, `${session.getName()} was changed in another Sirus window, so the change made here was dropped.`);
+      lose(session, `${session.getName()} was changed outside this window, so this window has stopped saving it.`);
       return false;
     }
     const revision = saveSessionSnapshot(snapshot);
     if (revision) {
-      markSaved(session, state);
-      diskRevisions.current.saved(id, revision);
+      savedVersions.current.set(session, session.getVersion());
+      savedSnapshots.current.set(session, serialized);
+      diskRevisions.current.record(id, revision);
     } else setStorageNotice(`Could not save ${session.getName()}. Your conversation is still in memory.`);
     return revision !== null;
-  };
-
-  // Whether this window holds the session without showing it, or being about
-  // to show it.
-  const isHeldOffScreen = (session: Session) => holdsSession(session.getId())
-    && session !== currentWorkspace.current.selectedSession && !selecting.current.has(session.getId())
-    && !retiredSessions.current.has(session);
-
-  // Lets go of a session once it is off screen and nothing is going on in it,
-  // /rc included. Its last state is saved first, since from the moment it is
-  // released another window may take it and this one no longer writes it; if
-  // that save fails the session is kept, and the refresh tries again.
-  const releaseIfIdle = (session: Session) => {
-    if (!isHeldOffScreen(session) || session.isOccupied()) return;
-    // Nothing of a copy that lost its right to write is left to save.
-    if (disowned.current.has(session) || persist(session, true)) releaseSession(session.getId());
-  };
-
-  // A claim taken to save one change is given back as soon as the save has been
-  // tried, whether it worked or not (a change that was not saved is tried
-  // again when the session next changes, and on exit), unless work of this
-  // window's is in flight in the session. It is not kept for /rc: serving a
-  // phone is chosen by the window that turns it on, or finds it on at startup,
-  // and saving a rename of a session that is not being served is neither.
-  const releaseAfterSave = (session: Session) => {
-    if (isHeldOffScreen(session) && !session.hasWorkInFlight()) releaseSession(session.getId());
   };
 
   useEffect(() => {
@@ -466,16 +461,10 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     // gets here leaves them behind, and another window sees a dead owner as
     // no owner.
     const releaseOnExit = () => releaseAllSessions();
-    const unsubscribe = persistableSessions.map(session => session.subscribe(() => {
-      persistSoon(session);
-      releaseIfIdle(session);
-    }));
+    const unsubscribe = persistableSessions.map(session => session.subscribe(() => persistSoon(session)));
     process.on('exit', persistOnExit);
     process.on('exit', releaseOnExit);
-    for (const session of persistableSessions) {
-      persist(session);
-      releaseIfIdle(session);
-    }
+    for (const session of persistableSessions) persist(session);
     saveSessionMetadata(sessions.filter(session => !session.isEmpty()).map(session => session.getId()), selectedSession?.getId() ?? null);
     return () => {
       for (const stop of unsubscribe) stop();
@@ -486,45 +475,81 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   }, [sessions, selectedSession, draftSession]);
 
   useEffect(() => () => {
-    const { sessions, draftSession } = currentWorkspace.current;
-    for (const session of new Set([...sessions, draftSession])) void session.dispose();
+    const { sessions, draftSession, selectedSession } = currentWorkspace.current;
+    for (const session of new Set([...sessions, draftSession, ...selectedSession ? [selectedSession] : []])) retire(session);
     releaseAllSessions();
   }, []);
 
-  // Retire the old object before restoring the same id: disposal unregisters
-  // its tool server and workers, which must not remove the new object's bindings.
-  function replaceSession(old: Session, snapshot: SessionSnapshot, revision: string, live = false): Promise<Session> {
-    const existing = replacements.current.get(old);
-    if (existing) return existing;
-    retiredSessions.current.add(old);
-    const replacement = old.dispose().then(() => {
-      const session = Session.fromSnapshot(snapshot);
-      // What the file holds, before the reader's own place in it is put back.
-      const inFile = describeSnapshot(session.toSnapshot());
-      // A copy on screen follows its owner's saves, and the reader's own place
-      // in it (the agent tab, the scroll position) must survive each one.
-      if (old === currentWorkspace.current.selectedSession) {
-        const agent = old.getSelectedParticipant();
-        if (session.getParticipants().some(participant => participant.name === agent)) session.selectParticipant(agent);
-        keepView(old, session);
+  // The reader's place in a session read again from its file: the agent tab,
+  // and where each agent's history was scrolled to.
+  const keepPlace = (from: Session, to: Session) => {
+    const agent = from.getSelectedParticipant();
+    if (to.getParticipants().some(participant => participant.name === agent)) to.selectParticipant(agent);
+    keepView(from, to);
+  };
+
+  // Opens a session this window does not hold. It is claimed and then read,
+  // and is this window's from then on; it goes on screen if `onScreen` says
+  // so. Where another window has it, it is not claimed, and is read live as a
+  // read-only view if it is to go on screen; otherwise the owner is the
+  // answer. A view of it on screen gives way to what is read now, keeping the
+  // reader's place. Null where the session could not be read, or is being
+  // opened already.
+  async function open(listing: SessionListing, onScreen: boolean): Promise<Session | SessionOwner | null> {
+    const id = listing.getId();
+    if (opening.current.has(id)) return null;
+    opening.current.add(id);
+    try {
+      const notices: string[] = [];
+      const taken = takeSession(id, notices);
+      if ('owner' in taken && !onScreen) return taken.owner;
+      const loaded = 'owner' in taken ? readView(id, notices) : taken.loaded;
+      if (notices.length) setStorageNotice(notices.join('\n'));
+      if (!loaded) {
+        setStorageNotice(`${listing.getName()} is no longer available on disk.`);
+        change(current => ({
+          ...current, saved: current.saved.filter(item => item.getId() !== id),
+          selectedSession: current.selectedSession?.getId() === id ? null : current.selectedSession,
+        }));
+        return null;
       }
-      // Recorded as the file has it, place included: the reader's differs, and
-      // a window that comes to own the session saves its own place with its
-      // first save.
-      markSaved(session, inFile);
-      diskRevisions.current.read(snapshot.id, revision, live);
+      const before = currentWorkspace.current.selectedSession;
+      const replaced = before?.getId() === id ? before : null;
+      if (replaced) retire(replaced);
+      await settled(id);
+      const session = 'owner' in taken ? viewLoaded(loaded) : holdLoaded(loaded);
+      if (replaced) keepPlace(replaced, session);
+      // Another session chosen in the meantime stays on screen.
+      const wanted = currentWorkspace.current.selectedSession === before && (onScreen || replaced !== null);
+      if ('owner' in taken) {
+        if (!wanted) {
+          retire(session);
+          return null;
+        }
+        change(current => ({ ...current, selectedSession: session }));
+      } else change(current => holding(current, session, wanted));
+      refreshElsewhere();
       return session;
-    });
-    replacements.current.set(old, replacement);
-    return replacement;
+    } finally {
+      opening.current.delete(id);
+    }
   }
 
-  // Another window may add, change or delete a conversation. A session this
-  // window owns keeps its own state, since nothing else writes its file. Any
-  // other, the one on screen included, is a copy of its file and follows it.
-  // The look at the directory reads no session: only a file whose revision is
-  // not the one this window last saved or read, or that is to be read another
-  // way than it was, is loaded.
+  // Puts a session on screen, and says whether it is there.
+  async function show(listing: SessionListing): Promise<boolean> {
+    const held = heldSession(listing.getId());
+    if (held) {
+      change(current => ({ ...current, selectedSession: held }));
+      return true;
+    }
+    const opened = await open(listing, true);
+    return opened instanceof Session && currentWorkspace.current.selectedSession === opened;
+  }
+
+  // Another window may add, change, rename or delete a session, or take one,
+  // let go of it or die. The look at the directory reads no session: only a
+  // listed file whose revision changed is read again. A view on screen follows
+  // its file, and is taken over once its owner is gone.
   useEffect(() => {
     let refreshing = false;
     let disposed = false;
@@ -532,94 +557,60 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       if (refreshing) return;
       refreshing = true;
       try {
-        const shown = currentWorkspace.current.selectedSession;
-        // A session on screen that its owner has let go of is taken over here.
-        const takenOver = shown !== null && !holdsSession(shown.getId()) && claimSession(shown.getId()) === null;
-        const revisions = loadSessionRevisions();
-        // One that its owner deleted has nothing left to own.
-        if (takenOver && !revisions.has(shown.getId())) forgetSession(shown.getId());
-        const owned = new Set(heldSessions());
         const owners = foreignOwners();
+        const revisions = loadSessionRevisions();
         const notices: string[] = [];
         const previous = currentWorkspace.current;
-        const byId = new Map(previous.sessions.map(session => [session.getId(), session]));
-        const replacing = new Map<Session, Promise<Session>>();
-        const restored = new Map<Session, Session>();
-        const added: Session[] = [];
-        const unreadable = new Set<string>();
-        // Whether a session in memory is to be replaced by its file: its
-        // changes were dropped, or it is not what reading the file now would
-        // give (see `SessionRevisions.isCurrent`). A copy of someone else's
-        // session is replaced when they save it, and when they start or stop
-        // running it. One this window holds is what its file holds, as nothing
-        // else writes it, unless the window has only just taken it over here
-        // or it was read live and saved as it was read.
-        const outOfDate = (old: Session, revision: string) => disowned.current.has(old)
-          || !diskRevisions.current.isCurrent(old.getId(), revision, owners.has(old.getId()));
-        for (const [id, revision] of revisions) {
-          if (removedIds.current.has(id)) continue;
-          const old = byId.get(id);
-          if (old && (old.isActive() || !outOfDate(old, revision))) continue;
-          // A change made here that the file has overtaken is told of, not
-          // dropped without a word.
-          if (old && !owned.has(id)) persist(old);
-          const live = owners.has(id);
-          const loaded = loadSessionSnapshotWithRevision(id, undefined, launchDirectory, notices, live);
-          if (!loaded) {
-            unreadable.add(id);
-            continue;
-          }
-          // Each copy is retired as soon as it is judged out of date, before
-          // anything else runs: a session just taken over is this window's to
-          // write, and its old copy must not be written in the meantime.
-          if (old) replacing.set(old, replaceSession(old, loaded.snapshot, loaded.revision, live));
-          else {
-            const session = Session.fromSnapshot(loaded.snapshot);
-            markSaved(session);
-            diskRevisions.current.read(id, loaded.revision, live);
-            added.push(session);
+        const held = new Set(previous.sessions.map(session => session.getId()));
+        // One this window holds that another window has since claimed, which
+        // it did because it judged this one gone.
+        for (const session of previous.sessions) {
+          if (owners.has(session.getId())) {
+            lose(session, `${session.getName()} was taken over by another Sirus window, so this window has stopped saving it.`);
           }
         }
-        for (const [old, replacement] of replacing) restored.set(old, await replacement);
+        // The list keeps its order: a file that changed is read again in its
+        // place, and a new one goes at the end.
+        const listing: SavedSession[] = [];
+        const reread = (id: string, old?: SavedSession) => {
+          if (held.has(id) || opening.current.has(id)) return;
+          const item = old && old.revision === revisions.get(id) ? old : loadSavedSession(id, undefined, launchDirectory, notices);
+          if (item) listing.push(item);
+        };
+        for (const old of previous.saved) if (revisions.has(old.getId())) reread(old.getId(), old);
+        const known = new Set(previous.saved.map(item => item.getId()));
+        for (const id of revisions.keys()) if (!known.has(id)) reread(id);
         if (notices.length) setStorageNotice(notices.join('\n'));
-        // A session whose file is gone, or cannot be read, is dropped unless
-        // this window owns it, in which case its own save decides what to do.
-        const dropped = new Set(previous.sessions.filter(old => (!revisions.has(old.getId()) || unreadable.has(old.getId()))
-          && !owned.has(old.getId()) && !old.isEmpty()));
-        if (disposed) return;
-        setWorkspace(current => {
-          let changed = false;
-          const removed = new Set<Session>();
-          const next = current.sessions.flatMap(old => {
-            const replacement = restored.get(old);
-            if (replacement) { changed = true; return [replacement]; }
-            if (dropped.has(old) && !holdsSession(old.getId())) {
-              retiredSessions.current.add(old);
-              removedIds.current.add(old.getId());
-              removed.add(old);
-              changed = true;
-              void old.dispose();
-              return [];
-            }
-            return [old];
-          });
-          for (const session of added) {
-            if (!next.some(existing => existing.getId() === session.getId())) {
-              next.push(session);
-              changed = true;
-            }
-          }
-          const selected = current.selectedSession;
-          return changed ? {
-            ...current, sessions: next,
-            selectedSession: selected && !removed.has(selected) ? restored.get(selected) ?? selected : null,
-          } : current;
+        // One this window holds whose file was removed outside it, as its own
+        // save found, goes once it is off screen and nothing runs in it.
+        const removed = previous.sessions.filter(session => {
+          const id = session.getId();
+          return (removedIds.current.has(id) || (diskRevisions.current.knows(id) && !revisions.has(id)))
+            && session !== previous.selectedSession && !session.isActive();
         });
-        if (shown && dropped.has(shown)) flashNotice(`${shown.getName()} was deleted in another Sirus window.`);
-        // A session that was not let go of when it was idle, because its last
-        // save failed, is saved and let go of now.
-        for (const session of previous.sessions) releaseIfIdle(session);
+        for (const session of removed) {
+          removedIds.current.add(session.getId());
+          stopped.current.add(session);
+          retire(session);
+          forgetSession(session.getId());
+        }
+        if (disposed) return;
+        change(current => {
+          const holds = new Set(current.sessions.map(session => session.getId()));
+          const nextSaved = listing.filter(item => !holds.has(item.getId()));
+          const nextSessions = current.sessions.filter(session => !removed.includes(session));
+          return sameItems(current.saved, nextSaved) && sameItems(current.sessions, nextSessions) ? current
+            : { ...current, sessions: nextSessions, saved: nextSaved };
+        });
         refreshElsewhere(owners);
+        const shown = currentWorkspace.current.selectedSession;
+        if (shown && !held.has(shown.getId()) && !retired.current.has(shown)) {
+          const id = shown.getId();
+          if (!revisions.has(id)) {
+            change(current => current.selectedSession === shown ? { ...current, selectedSession: null } : current);
+            flashNotice(`${shown.getName()} was deleted in another Sirus window.`);
+          } else if (!owners.has(id) || viewRevisions.current.get(shown) !== revisions.get(id)) await show(shown);
+        }
       } catch (error) {
         if (!disposed) setStorageNotice(`Could not refresh sessions: ${errorMessage(error)}`);
       } finally {
@@ -632,8 +623,8 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   useEffect(() => {
     if (!startup?.prompt || promptStarted.current || resumeQuery !== null) return;
     promptStarted.current = true;
-    if (selectedSession && !holdsSession(selectedSession.getId())) {
-      flashNotice(`${selectedSession.getName()} is open in another Sirus window, so the prompt was not sent.`);
+    if (readOnly) {
+      flashNotice(`${activeSession.getName()} is open in another Sirus window, so the prompt was not sent.`);
       return;
     }
     const turn = activeSession.sendMessage({ role: 'user', content: [{ type: 'text', text: startup.prompt }] });
@@ -641,92 +632,75 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     void turn.catch(error => setStorageNotice(errorMessage(error)));
   }, [startup?.prompt, resumeQuery, activeSession]);
 
-  async function selectSession(session: Session) {
-    const id = session.getId();
-    // Take the session before reading it, so that what this window reads is
-    // what it goes on to change. When another window has it, this one shows a
-    // copy of what that window saves and cannot change it.
-    const wasHeld = holdsSession(id);
-    const owner = claimSession(id);
-    selecting.current.add(id);
-    try {
-      // Refresh at selection too, including switches before the next poll. A
-      // session this window already held is up to date: nothing else writes it.
-      let selected = session;
-      if (!wasHeld) {
-        const notices: string[] = [];
-        const loaded = readIfOutOfDate(session, owner !== null, notices);
-        if (notices.length) setStorageNotice(notices.join('\n'));
-        if (loaded === null && !session.isEmpty()) {
-          removedIds.current.add(id);
-          // Its claims go with the session where it is gone, and no other
-          // window has it. A file that cannot be read is not gone, and the
-          // claim of the window that is running the session is what keeps
-          // this one off it.
-          if (owner === null) {
-            if (loadSessionRevision(id) === null) forgetSession(id);
-            else releaseSession(id);
-          }
-          refreshElsewhere();
-          setStorageNotice(`${session.getName()} is no longer available on disk.`);
-          setWorkspace(current => ({ ...current, sessions: current.sessions.filter(item => item !== session) }));
-          return;
-        }
-        if (loaded) selected = await replaceSession(session, loaded.snapshot, loaded.revision, owner !== null);
-      }
-      refreshElsewhere();
-      setResumeQuery(null);
-      setWorkspace(current => ({ ...current, sessions: current.sessions.map(item => item === session ? selected : item), selectedSession: selected }));
-    } finally {
-      selecting.current.delete(id);
-    }
+  async function selectSession(listing: SessionListing) {
+    if (await show(listing)) setResumeQuery(null);
   }
 
   function focusDraftSession() {
-    setWorkspace(current => ({ ...current, selectedSession: null }));
+    change(current => ({ ...current, selectedSession: null }));
   }
 
   function newSession() {
-    const fresh = activeSession.successor(nextSessionName(sessions));
-    setWorkspace(current => ({ ...current, selectedSession: null, draftSession: fresh }));
+    const fresh = activeSession.successor(nextSessionName(listings));
+    change(current => ({ ...current, selectedSession: null, draftSession: fresh }));
   }
 
   // A session no window has saved yet has no other owner to wait for.
   function activateSession(session: Session) {
     claimSession(session.getId());
-    setWorkspace(current => startSession(current, session, launchDirectory));
+    change(current => startSession(current, session, launchDirectory));
   }
 
   function openSession(snapshot: SessionSnapshot) {
     const session = Session.fromSnapshot(snapshot);
     claimSession(session.getId());
-    setWorkspace(current => ({ ...current, sessions: [...current.sessions, session], selectedSession: session }));
+    change(current => holding(current, session, true));
   }
 
   // What another window owns is that window's to change: say whose it is and
   // leave it alone.
-  function refuseElsewhere(session: Session, action: string) {
+  function refuseElsewhere(session: SessionListing, action: string) {
     flashNotice(`${session.getName()} is open in another Sirus window, so it cannot be ${action} here.`);
   }
 
-  function deleteSession(session: Session) {
-    if (session.isActive()) {
+  // A rename of a session this window does not hold makes it this window's:
+  // claimed, read and renamed, and kept like any other it opens.
+  async function renameSession(listing: SessionListing, name: string) {
+    const target = heldSession(listing.getId()) ?? await open(listing, false);
+    if (target instanceof Session) target.setName(name);
+    else if (target) refuseElsewhere(listing, 'renamed');
+  }
+
+  function deleteSession(listing: SessionListing) {
+    const id = listing.getId();
+    const { draftSession } = currentWorkspace.current;
+    const session = heldSession(id) ?? (draftSession.getId() === id ? draftSession : null);
+    if (session?.isActive()) {
       setStorageNotice('Stop this session and its workers before deleting it.');
       return;
     }
     // Claiming is what makes the delete this window's: an owner that appears
     // between a look and the delete could otherwise lose its session.
-    if (!session.isEmpty() && claimSession(session.getId()) !== null) {
-      refuseElsewhere(session, 'deleted');
+    if (!session && claimSession(id) !== null) {
+      refuseElsewhere(listing, 'deleted');
       return;
     }
-    if (!deleteSessionSnapshot(session.getId())) { setStorageNotice(`Could not delete ${session.getName()}.`); return; }
-    removedIds.current.add(session.getId());
-    void session.dispose();
-    setWorkspace(current => ({
-      ...current, sessions: current.sessions.filter(candidate => candidate !== session),
-      selectedSession: current.selectedSession === session ? null : current.selectedSession,
-      draftSession: current.draftSession === session ? createDraft(current.sessions, launchDirectory) : current.draftSession,
+    if (!deleteSessionSnapshot(id)) {
+      if (!session) releaseSession(id);
+      setStorageNotice(`Could not delete ${listing.getName()}.`);
+      return;
+    }
+    removedIds.current.add(id);
+    if (session) {
+      stopped.current.add(session);
+      retire(session);
+    }
+    change(current => ({
+      ...current,
+      sessions: current.sessions.filter(candidate => candidate.getId() !== id),
+      saved: current.saved.filter(candidate => candidate.getId() !== id),
+      selectedSession: current.selectedSession?.getId() === id ? null : current.selectedSession,
+      draftSession: current.draftSession.getId() === id ? createDraft(listed(current), launchDirectory) : current.draftSession,
     }));
   }
 
@@ -735,14 +709,14 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     // render inside the chat column (bottom-anchored, clipped at the top), so
     // nothing ever lands in scrollback outside the viewport.
     <Box flexDirection="row" width={terminalWidth} height={Math.max(terminalHeight, 14)}>
-      <Sidebar isActive={resumeQuery === null} sessions={sessions} directory={launchDirectory} onFocusChange={focused => {
+      <Sidebar isActive={resumeQuery === null} sessions={listings} directory={launchDirectory} onFocusChange={focused => {
         setSidebarFocused(focused);
         if (focused) setSidebarCollapsed(false);
-      }} currSession={selectedSession} selectSession={selectSession} focusDraftSession={focusDraftSession} deleteSession={deleteSession} collapsed={sidebarCollapsed} updateAvailable={updateAvailable} ownedElsewhere={ownedElsewhere} onRefuse={refuseElsewhere} />
+      }} currSession={selectedSession} selectSession={selectSession} focusDraftSession={focusDraftSession} deleteSession={deleteSession} renameSession={renameSession} collapsed={sidebarCollapsed} updateAvailable={updateAvailable} ownedElsewhere={ownedElsewhere} onRefuse={refuseElsewhere} />
       <Box flexDirection="column" flexGrow={1} flexBasis={0} minWidth={0}>
       {storageNotice && <Text color="yellow">{storageNotice}</Text>}
       {flash && <Text color="yellow">{flash}</Text>}
-      {resumeQuery !== null && <ResumePicker sessions={sessions} directory={launchDirectory} initialQuery={resumeQuery} onSelect={selectSession} onClose={() => setResumeQuery(null)} ownedElsewhere={ownedElsewhere} />}
+      {resumeQuery !== null && <ResumePicker sessions={listings} directory={launchDirectory} initialQuery={resumeQuery} onSelect={selectSession} onClose={() => setResumeQuery(null)} ownedElsewhere={ownedElsewhere} />}
       {sidebarFocused && <Box padding={3}><Text>Manage sessions in the sidebar. Esc returns to the conversation.</Text></Box>}
       <Box display={resumeQuery !== null || sidebarFocused ? 'none' : 'flex'} flexGrow={1} minHeight={0}>
       <Chat
@@ -755,7 +729,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
         onDeleteSession={() => deleteSession(activeSession)}
         sidebarWidth={sidebarWidth}
         onStartSession={selectedSession === null ? activateSession : undefined}
-        readOnly={selectedSession !== null && !mayWrite(selectedSession)}
+        readOnly={readOnly}
       />
       </Box>
       </Box>

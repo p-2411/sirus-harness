@@ -51,15 +51,35 @@ export function formatRelativeTime(then: number, now: number = Date.now()): stri
   return SIDEBAR_DATE_FORMAT.format(then);
 }
 
+// A session as a list shows it: its name, where it runs and when it was last
+// active. A session this window holds is listed as itself and shows what goes
+// on in it; any other is listed from its file (`SavedSession`), which says
+// nothing of what another window is doing with it.
+export type SessionListing = Pick<Session, 'getId' | 'getName' | 'getDirectory' | 'getLastActivity'>;
+
 // Keep the current project first; each group follows its latest activity.
-export function sessionsByRecency(sessions: readonly Session[], directory?: string): Session[] {
+export function sessionsByRecency<T extends SessionListing>(sessions: readonly T[], directory?: string): T[] {
   return [...sessions].sort((left, right) => {
     const project = directory ? Number(right.getDirectory() === directory) - Number(left.getDirectory() === directory) : 0;
     return project || right.getLastActivity() - left.getLastActivity();
   });
 }
 
-export function matchesSession(session: Session, query: string): boolean {
+// Re-renders a list as the sessions in it that this window holds change,
+// since activity in any of them can change the order; a session listed from
+// its file changes only with the list.
+export function useListedSessions(sessions: readonly SessionListing[]): void {
+  const subscribe = useCallback((listener: () => void) => {
+    const unsubscribe = sessions.flatMap(session => session instanceof Session ? [session.subscribe(listener)] : []);
+    return () => {
+      for (const stop of unsubscribe) stop();
+    };
+  }, [sessions]);
+  const versions = useCallback(() => sessions.map(session => session instanceof Session ? session.getVersion() : 0).join(','), [sessions]);
+  useSyncExternalStore(subscribe, versions);
+}
+
+export function matchesSession(session: SessionListing, query: string): boolean {
   const text = query.trim().toLocaleLowerCase();
   return !text || `${session.getName()} ${session.getId()} ${session.getDirectory()}`.toLocaleLowerCase().includes(text);
 }
@@ -112,12 +132,12 @@ export function sessionStatusAppearance(status: SessionStatus, hasUnread: boolea
   return SESSION_STATUS_APPEARANCE[status === 'idle' && hasUnread ? 'unread' : status];
 }
 
-export function SessionItem({ session, isSelected, onSelect, onDelete, onRename, onConfirmDelete, onCancelEdit, managing = false, rename, confirmingDelete = false, now = Date.now(), collapsed = false, visible = true, showDirectory = false, ownedElsewhere = false }: {
-  session: Session;
+export function SessionItem<T extends SessionListing>({ session, isSelected, onSelect, onDelete, onRename, onConfirmDelete, onCancelEdit, managing = false, rename, confirmingDelete = false, now = Date.now(), collapsed = false, visible = true, showDirectory = false, ownedElsewhere = false }: {
+  session: T;
   isSelected: boolean;
-  onSelect: (session: Session) => void;
-  onDelete: (session: Session) => void;
-  onRename?: (session: Session) => void;
+  onSelect: (session: T) => void;
+  onDelete: (session: T) => void;
+  onRename?: (session: T) => void;
   onConfirmDelete?: () => void;
   onCancelEdit?: () => void;
   managing?: boolean;
@@ -153,10 +173,12 @@ export function SessionItem({ session, isSelected, onSelect, onDelete, onRename,
   const noRef = useRef<DOMElement>(null);
   const yesHovered = useClickable(yesRef, () => onConfirmDelete?.());
   const noHovered = useClickable(noRef, () => onCancelEdit?.());
-  const subscribe = useCallback((listener: () => void) => session.subscribe(listener), [session]);
-  const getSnapshot = useCallback(() => session.getVersion(), [session]);
+  // What is going on in it, where this window holds it.
+  const live = session instanceof Session ? session : null;
+  const subscribe = useCallback((listener: () => void) => live?.subscribe(listener) ?? (() => {}), [live]);
+  const getSnapshot = useCallback(() => live?.getVersion() ?? 0, [live]);
   useSyncExternalStore(subscribe, getSnapshot);
-  const assistantVersion = session.getAssistantVersion();
+  const assistantVersion = live?.getAssistantVersion() ?? 0;
   const observedAssistantVersion = useRef(assistantVersion);
   const [hasUnread, setHasUnread] = useState(false);
 
@@ -174,7 +196,7 @@ export function SessionItem({ session, isSelected, onSelect, onDelete, onRename,
   useSyncExternalStore(subscribeQuestions, getQuestionsVersion);
   useSyncExternalStore(subscribeSubagents, getSubagentsVersion);
   const needsYou = pendingApprovals(session.getId()).length > 0 || pendingQuestions(session.getId()).length > 0;
-  const status = sessionStatusAppearance(session.getStatus(), hasUnread && !isSelected, needsYou, ownedElsewhere);
+  const status = sessionStatusAppearance(live?.getStatus() ?? 'idle', hasUnread && !isSelected, needsYou, ownedElsewhere);
   const activity = formatRelativeTime(session.getLastActivity(), now);
 
   // Keep unread state while offscreen, but remove the row's mouse target.
@@ -185,7 +207,7 @@ export function SessionItem({ session, isSelected, onSelect, onDelete, onRename,
       <Box justifyContent="space-between">
         <Box flexShrink={1}>
           <Box width={1} flexShrink={0}>
-            {session.isActive() && !needsYou ? <Spinner /> : <Text color={status.color}>{status.symbol}</Text>}
+            {live?.isActive() && !needsYou ? <Spinner /> : <Text color={status.color}>{status.symbol}</Text>}
           </Box>
           {!collapsed && (confirmingDelete ? <Text color={theme.danger}> Delete session?</Text> : rename ? <Text wrap="truncate-start"> <Text inverse={rename.selected}>
             {terminalText(rename.text.slice(0, rename.cursor))}{!rename.selected && <Text inverse>{terminalText(rename.text[rename.cursor] ?? ' ')}</Text>}{terminalText(rename.text.slice(rename.cursor + (rename.selected ? 0 : 1)))}
@@ -212,33 +234,26 @@ export function SessionItem({ session, isSelected, onSelect, onDelete, onRename,
 
 const NO_SESSIONS: ReadonlySet<string> = new Set();
 
-export default function SideBar({ sessions, currSession, selectSession, focusDraftSession, deleteSession, collapsed = false, directory = process.cwd(), onFocusChange, isActive = true, updateAvailable = false, ownedElsewhere = NO_SESSIONS, onRefuse }: {
-  sessions: Session[]; currSession: Session | null; selectSession: (session: Session) => void; focusDraftSession: () => void; deleteSession: (session: Session) => void; collapsed?: boolean;
+export default function SideBar<T extends SessionListing>({ sessions, currSession, selectSession, focusDraftSession, deleteSession, renameSession: commitRename, collapsed = false, directory = process.cwd(), onFocusChange, isActive = true, updateAvailable = false, ownedElsewhere = NO_SESSIONS, onRefuse }: {
+  sessions: readonly T[]; currSession: SessionListing | null; selectSession: (session: T) => void; focusDraftSession: () => void;
+  deleteSession: (session: T) => void; renameSession: (session: T, name: string) => void; collapsed?: boolean;
   directory?: string; onFocusChange?: (focused: boolean) => void; isActive?: boolean; updateAvailable?: boolean;
   // The sessions another Sirus window owns, which this one can show and select
   // but not rename or delete; `onRefuse` says so.
-  ownedElsewhere?: ReadonlySet<string>; onRefuse?: (session: Session, action: string) => void;
+  ownedElsewhere?: ReadonlySet<string>; onRefuse?: (session: T, action: string) => void;
 }) {
   const ref = useRef<DOMElement>(null);
   useSelectionRegion(ref);
   const newSessionRef = useRef<DOMElement>(null);
   const newSessionHovered = useClickable(newSessionRef, () => { if (isActive) { focus(false); focusDraftSession(); } });
   const now = useMinuteClock();
-  // Activity in any session can change the order, so the list follows them all.
-  const subscribeAll = useCallback((listener: () => void) => {
-    const unsubscribe = sessions.map(session => session.subscribe(listener));
-    return () => {
-      for (const stop of unsubscribe) stop();
-    };
-  }, [sessions]);
-  const versions = useCallback(() => sessions.map(session => session.getVersion()).join(','), [sessions]);
-  useSyncExternalStore(subscribeAll, versions);
+  useListedSessions(sessions);
   const [focused, setFocused] = useState(false);
   const [query, setQuery] = useState('');
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [editing, setEditing] = useState<
-    { session: Session; kind: 'rename'; draft: InputState; selected: boolean }
-    | { session: Session; kind: 'delete' } | null>(null);
+    { session: T; kind: 'rename'; draft: InputState; selected: boolean }
+    | { session: T; kind: 'delete' } | null>(null);
   const editHistory = useRef(createInputHistory());
   const focus = (next: boolean) => {
     setFocused(next);
@@ -249,14 +264,14 @@ export default function SideBar({ sessions, currSession, selectSession, focusDra
   useClickable(filterRef, () => { if (isActive) { focus(true); setEditing(null); } });
   const manageRef = useRef<DOMElement>(null);
   const manageHovered = useClickable(manageRef, () => { if (isActive) focus(true); });
-  const requestDelete = (session: Session) => {
+  const requestDelete = (session: T) => {
     if (!isActive) return;
     if (ownedElsewhere.has(session.getId())) { onRefuse?.(session, 'deleted'); return; }
     focus(true);
     setHighlightedId(session.getId());
     setEditing({ session, kind: 'delete' });
   };
-  const renameSession = (session: Session) => {
+  const renameSession = (session: T) => {
     if (!isActive) return;
     if (ownedElsewhere.has(session.getId())) { onRefuse?.(session, 'renamed'); return; }
     focus(true);
@@ -323,7 +338,7 @@ export default function SideBar({ sessions, currSession, selectSession, focusDra
           if (input.toLowerCase() === 'y' && !key.ctrl && !key.meta) { deleteSession(editing.session); setEditing(null); }
           else if (input.toLowerCase() === 'n' || key.return) setEditing(null);
         } else if (key.return) {
-          if (editing.draft.text.trim()) { editing.session.setName(editing.draft.text); setEditing(null); }
+          if (editing.draft.text.trim()) { commitRename(editing.session, editing.draft.text); setEditing(null); }
         } else {
           const edit = inputEditForKey(input, key);
           if (edit) {
@@ -347,14 +362,11 @@ export default function SideBar({ sessions, currSession, selectSession, focusDra
     if (key.ctrl && input === 'n') focusDraftSession();
     // Option+arrows switch sessions even while the input bar shows a picker.
     if (!key.meta || ordered.length === 0) return;
-    if (key.downArrow) {
-      const currentIndex = currSession ? ordered.indexOf(currSession) : -1;
-      selectSession(ordered[(currentIndex + 1) % ordered.length]);
-    }
-    if (key.upArrow) {
-      const currentIndex = currSession ? ordered.indexOf(currSession) : 0;
-      selectSession(ordered[(currentIndex - 1 + ordered.length) % ordered.length]);
-    }
+    // The session on screen may be a view of a listed one: they are the same
+    // session by id, not the same object.
+    const currentIndex = ordered.findIndex(session => session.getId() === currSession?.getId());
+    if (key.downArrow) selectSession(ordered[(currentIndex + 1) % ordered.length]);
+    if (key.upArrow) selectSession(ordered[(Math.max(currentIndex, 0) - 1 + ordered.length) % ordered.length]);
   })
 
   return (
@@ -400,8 +412,8 @@ export default function SideBar({ sessions, currSession, selectSession, focusDra
               onDelete={requestDelete}
               onRename={renameSession}
               managing={focused}
-              rename={editing?.session === session && editing.kind === 'rename' ? { ...editing.draft, selected: editing.selected } : undefined}
-              confirmingDelete={editing?.session === session && editing.kind === 'delete'}
+              rename={editing?.session.getId() === session.getId() && editing.kind === 'rename' ? { ...editing.draft, selected: editing.selected } : undefined}
+              confirmingDelete={editing?.session.getId() === session.getId() && editing.kind === 'delete'}
               onConfirmDelete={() => { if (isActive) { deleteSession(session); setEditing(null); } }}
               onCancelEdit={() => setEditing(null)}
               showDirectory={session.getDirectory() !== directory}

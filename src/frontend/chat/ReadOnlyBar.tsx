@@ -9,7 +9,8 @@ import type { ParticipantColors } from '../MentionText';
 // The conversation can be read here as that window saves it, and nothing typed
 // here could reach it: there is no draft, no command and no approval to answer.
 // Reading and leaving still work, as they do above it: the arrows change the
-// agent shown, and Ctrl+C twice quits.
+// agent shown, which is this window's own place in it and is never saved, and
+// Ctrl+C twice quits.
 export function ReadOnlyBar({ feedback, participantColors, onSelectAgent, onExit, onExitHint }: {
   feedback: Feedback | null;
   participantColors: ParticipantColors;
@@ -38,7 +39,7 @@ export function ReadOnlyBar({ feedback, participantColors, onSelectAgent, onExit
       <InputFeedback feedback={feedback} participantColors={participantColors} />
       <Box borderStyle="round" borderColor={theme.border} paddingX={1} marginX={1} flexShrink={0}>
         <Text color={theme.textMuted} wrap="truncate-end">
-          Open in another Sirus window · read-only here until that window lets go of it
+          Open in another Sirus window · read-only here until that window is closed
         </Text>
       </Box>
     </>

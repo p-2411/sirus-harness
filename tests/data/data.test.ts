@@ -3455,34 +3455,3 @@ describe('native participant sessions', () => {
     }
   });
 });
-
-test('a session is occupied while anything goes on in it that only this process can carry on', async () => {
-  let finishWorker!: () => void;
-  const workerFinished = new Promise<void>(resolve => { finishWorker = resolve; });
-  bindScriptedRuntime(testModel, async (_input, _emit, options) => { if (isWorker(options)) await workerFinished; });
-  const session = new Session({ id: 'occupied', name: 'Occupied', model: testModel,
-    messages: [{ role: 'user', content: [{ type: 'text', text: 'History' }] }] });
-  try {
-    expect(session.isOccupied()).toBe(false);
-    // /rc serves it to a phone.
-    session.setRemote(true);
-    expect(session.isOccupied()).toBe(true);
-    session.setRemote(false);
-    expect(session.isOccupied()).toBe(false);
-    // A message is waiting to be sent.
-    session.queueMessage('later');
-    expect(session.isOccupied()).toBe(true);
-    session.shiftQueuedMessage();
-    expect(session.isOccupied()).toBe(false);
-    // A worker runs in it, though no turn does, and its report is still to come.
-    await session.subagentHostFor('sirus')!.spawn('Work', { name: 'helper' }, { callId: 'spawn' });
-    expect(session.getStatus()).toBe('idle');
-    expect(session.isOccupied()).toBe(true);
-    finishWorker();
-    await until(() => !session.isOccupied(), 'the worker and its report to be done with');
-    expect(session.getWorkers()[0]).toMatchObject({ status: 'done', reported: true });
-  } finally {
-    finishWorker();
-    await session.dispose();
-  }
-});

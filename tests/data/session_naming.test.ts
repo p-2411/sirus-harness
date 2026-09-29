@@ -68,35 +68,6 @@ describe('background session naming', () => {
     expect(generate).toHaveBeenCalledTimes(1);
   });
 
-  test('is occupied until the name is made or given up on, and says so when it stops being', async () => {
-    const session = createSession();
-    await session.sendMessage(prompt('Fix the login flow'));
-    // The turn is over, and the name is still on its way: the window that has
-    // the session must keep it to save the name when it comes.
-    expect(session.isActive()).toBe(false);
-    expect(session.isOccupied()).toBe(true);
-    let notifications = 0;
-    const occupiedAtNotice: boolean[] = [];
-    session.subscribe(() => { notifications++; occupiedAtNotice.push(session.isOccupied()); });
-    finishNaming('Fix login flow');
-    await flush();
-    // One notification, made when the name is in and nothing is left to wait for.
-    expect(notifications).toBe(1);
-    expect(occupiedAtNotice).toEqual([false]);
-    expect(session.getName()).toBe('Fix login flow');
-
-    for (const outcome of [null, 'failure'] as const) {
-      const other = createSession();
-      generate.mockImplementationOnce(() => outcome === null ? Promise.resolve(null) : Promise.reject(new Error('Unavailable')));
-      let heard = 0;
-      other.subscribe(() => { heard++; });
-      await other.sendMessage(prompt('Another task'));
-      await flush();
-      expect(other.isOccupied()).toBe(false);
-      expect(heard).toBeGreaterThan(0);
-    }
-  });
-
   test('uses only the first accepted prompt, even when another arrives before the name', async () => {
     const session = createSession();
     await expect(session.sendMessage(prompt(`@subagent ${model} help`))).rejects.toThrow();

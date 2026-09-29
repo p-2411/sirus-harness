@@ -1,15 +1,14 @@
-import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
+import { useRef, useState } from 'react';
 import { Box, Text, useInput, useStdout, type DOMElement } from 'ink';
-import type { Session } from '../agent_runtime/session';
-import { formatRelativeTime, matchesSession, sessionsByRecency } from './Sidebar';
+import { formatRelativeTime, matchesSession, sessionsByRecency, useListedSessions, type SessionListing } from './Sidebar';
 import { useClickable } from './interaction/clickable';
 import { isMouseInput } from './interaction/mouse';
 import { isFocusInput } from './terminal/window-focus';
 import { theme } from './styles/theme';
 import { terminalText } from './terminal/text';
 
-function ResumeRow({ session, selected, onSelect, ownedElsewhere }: {
-  session: Session; selected: boolean; onSelect: (session: Session) => void; ownedElsewhere: boolean;
+function ResumeRow<T extends SessionListing>({ session, selected, onSelect, ownedElsewhere }: {
+  session: T; selected: boolean; onSelect: (session: T) => void; ownedElsewhere: boolean;
 }) {
   const ref = useRef<DOMElement>(null);
   const hovered = useClickable(ref, () => onSelect(session));
@@ -21,11 +20,11 @@ function ResumeRow({ session, selected, onSelect, ownedElsewhere }: {
   </Box>;
 }
 
-export default function ResumePicker({ sessions, directory, initialQuery = '', onSelect, onClose, ownedElsewhere }: {
-  sessions: readonly Session[];
+export default function ResumePicker<T extends SessionListing>({ sessions, directory, initialQuery = '', onSelect, onClose, ownedElsewhere }: {
+  sessions: readonly T[];
   directory: string;
   initialQuery?: string;
-  onSelect: (session: Session) => void;
+  onSelect: (session: T) => void;
   onClose: () => void;
   // The sessions another Sirus window owns, which open read-only here.
   ownedElsewhere?: ReadonlySet<string>;
@@ -34,12 +33,7 @@ export default function ResumePicker({ sessions, directory, initialQuery = '', o
   const [allProjects, setAllProjects] = useState(false);
   const [selected, setSelected] = useState(0);
   const { stdout } = useStdout();
-  const subscribe = useCallback((listener: () => void) => {
-    const stops = sessions.map(session => session.subscribe(listener));
-    return () => { for (const stop of stops) stop(); };
-  }, [sessions]);
-  const getSnapshot = useCallback(() => sessions.map(session => session.getVersion()).join(','), [sessions]);
-  useSyncExternalStore(subscribe, getSnapshot);
+  useListedSessions(sessions);
   const matches = sessionsByRecency(sessions, directory).filter(session =>
     (allProjects || session.getDirectory() === directory) && matchesSession(session, query));
   const index = Math.min(selected, Math.max(0, matches.length - 1));

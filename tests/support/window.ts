@@ -9,7 +9,7 @@ type Window = ReturnType<typeof Bun.spawn>;
 // commands on its input until it exits or is killed.
 function windowProgram(id: string, directory: string): string {
   return `
-    import { claimSession, releaseSession } from ${JSON.stringify(OWNERS)};
+    import { claimSession, releaseAllSessions, releaseSession } from ${JSON.stringify(OWNERS)};
     import { deleteSessionSnapshot, loadSessionSnapshot, saveSessionSnapshot } from ${JSON.stringify(SESSIONS)};
     const directory = ${JSON.stringify(directory)};
     console.log(claimSession(${JSON.stringify(id)}, directory) === null ? 'claimed' : 'refused');
@@ -23,6 +23,10 @@ function windowProgram(id: string, directory: string): string {
       if (command === 'release') {
         releaseSession(id, directory);
         console.log('released');
+      }
+      if (command === 'quit') {
+        releaseAllSessions(directory);
+        process.exit(0);
       }
     }
   `;
@@ -38,9 +42,9 @@ async function nextLine(window: Window): Promise<string> {
 // Another Sirus window, as far as session ownership goes: a process of its own
 // that claims a session in the data directory and keeps it until it exits or
 // is killed, which is what leaves a crashed window's claim behind. It can be
-// told to delete, rename or let go of a session, as its owner may (see
-// `deleteFrom`, `renameFrom` and `letGoFrom`), and `env`
-// sets what it runs with, for a window in another time zone.
+// told to delete, rename or let go of a session, as its owner may, or to quit
+// (see `deleteFrom`, `renameFrom`, `letGoFrom` and `quit`), and `env` sets
+// what it runs with, for a window in another time zone.
 export async function otherWindow(
   id: string,
   directory: string,
@@ -73,10 +77,20 @@ export async function renameFrom(window: Window, id: string, name: string): Prom
   return await tell(window, `rename ${id} ${name}`) === 'saved';
 }
 
-// The window that owns a session lets go of it and goes on running, as one
-// does when it leaves an idle session for another.
+// The window that owns a session lets go of it and goes on running. A window
+// lets go only as it exits; this is that release on its own, with the window
+// still there, so that what another window does in between can be tested.
 export async function letGoFrom(window: Window, id: string): Promise<void> {
   await tell(window, `release ${id}`);
+}
+
+// The window is closed: it lets go of what it owns, as a window does after
+// its last saves, and exits.
+export async function quit(window: Window): Promise<void> {
+  const input = window.stdin as import('bun').FileSink;
+  input.write('quit\n');
+  await input.flush();
+  await window.exited;
 }
 
 // A window that dies without letting go of anything.

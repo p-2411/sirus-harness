@@ -163,6 +163,7 @@ describe('session input drafts', () => {
           selectSession={setSession}
           focusDraftSession={() => {}}
           deleteSession={() => {}}
+          renameSession={() => {}}
         />
         <Pane key={session.getId()} session={session} />
       </>;

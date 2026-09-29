@@ -7,7 +7,8 @@ import { describeProcesses, processExists } from './processStart';
 // Which Sirus window a session belongs to. Windows are processes that share
 // one data directory, and a session is changed by one of them at a time, the
 // one that owns it: it alone runs, saves and deletes the session. Every other
-// window may read it.
+// window may read it. A window keeps what it has claimed until it exits, and a
+// window that dies leaves claims that every other window sees as nobody's.
 //
 // A claim is a file in `owners/`, named `<session id>.<generation>`. To claim
 // a session a window creates the file for the generation after the newest one
@@ -138,42 +139,21 @@ function removeClaims(directory: string, id: string, below = Infinity): void {
   }
 }
 
-// What this window holds, by data directory, so a save need not read the disk
-// to know the session is its own. It is the one record of it: the screen reads
-// it through `subscribeOwnership`, which says when it changes.
+// The claims this window has made and not let go of, by data directory: what
+// it lets go of when it exits (`releaseAllSessions`). Which sessions the
+// window works on is its screen's to keep; this is only the record of claims.
 const held = new Set<string>();
-const watchers = new Set<() => void>();
-let changes = 0;
 
 function heldKey(id: string, directory: string): string {
   return `${directory}\0${id}`;
 }
 
 function hold(id: string, directory: string): void {
-  if (held.has(heldKey(id, directory))) return;
   held.add(heldKey(id, directory));
-  announce();
 }
 
 function unhold(id: string, directory: string): void {
-  if (!held.delete(heldKey(id, directory))) return;
-  announce();
-}
-
-function announce(): void {
-  changes++;
-  for (const watcher of [...watchers]) watcher();
-}
-
-// For `useSyncExternalStore`: `ownershipChanges` is a count that moves each
-// time a session is taken or let go of, by this window or by losing a claim.
-export function subscribeOwnership(watcher: () => void): () => void {
-  watchers.add(watcher);
-  return () => { watchers.delete(watcher); };
-}
-
-export function ownershipChanges(): number {
-  return changes;
+  held.delete(heldKey(id, directory));
 }
 
 export function holdsSession(id: string, directory: string = dataDirectory()): boolean {

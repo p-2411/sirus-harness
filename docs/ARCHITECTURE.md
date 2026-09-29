@@ -463,14 +463,11 @@ timer is pending, and saves synchronously on exit. Every write and every read of
 file has a revision (inode, mtime and size): `saveSessionSnapshot` returns the revision of
 the file it published, taken before the rename, and the loaders return the revision each
 snapshot was read at, taken before the read. `persistence/sessionRevisions.ts` keeps the
-latest of either per session, recorded by every save and every read, together with whether
-the read was live (see Session ownership below). The 1.5 s refresh, selecting a session and
-taking one ask the same question of it, `isCurrent`: is the file still at that revision,
-and would it still be read the same way? A session is rebuilt from disk only when it is
-not: another window wrote it, or started or stopped running it. A save asks only the first
-half, and writes only over the revision its copy came from. The refresh itself reads no
-session: `loadSessionRevisions` stats the session files, and only one that is not current
-is loaded. Snapshots are never compared with each other: reading a file normalises it, so a
+latest of either for each session the window holds, and a save first checks that the file is
+still at it, so nothing written outside the window is replaced. The 1.5 s refresh reads no
+session to find out what changed: `loadSessionRevisions` stats the session files, and only a
+listed file whose revision moved is read again (see Session ownership below). Snapshots are
+never compared with each other: reading a file normalises it, so a
 snapshot and its own saved copy serialise differently. Deleting a session first writes a
 durable tombstone; saves check it before and after publishing, and reads and legacy
 migration respect it, so stale windows cannot resurrect a deleted session.
@@ -510,80 +507,63 @@ recognises it by the pid in its name, as it does the ones session saves leave).
 What the protocol cannot rule out is a window that stopped for so long between looking and
 creating that two claims came and were tidied away meanwhile, or one that another window
 judged dead when it was not. The owner therefore checks before each save that its claim is
-still the newest (it claims again, which is also how a window finds out): if not, it stops
-writing that copy, says so, and reads the file again once nothing runs in it. A session
-that still shows as owned by a window that is not running (a pid that the system handed to
-a new process that started in the same second, say) is freed by deleting its files,
-`owners/<session id>.*`, from the data directory; the id is percent-encoded in the names,
-and nothing else needs touching.
+still the newest (it claims again, which is also how a window finds out), and the refresh
+checks every session the window holds against the claims other windows have: a session
+that turns out to be another window's is no longer saved or run here, the person is told,
+and it is shown as any other window's session (below). A session that still shows as owned
+by a window that is not running (a pid that the system handed to a new process that started
+in the same second, say) is freed by deleting its files, `owners/<session id>.*`, from the
+data directory; the id is percent-encoded in the names, and nothing else needs touching.
 
-`app.tsx` decides which sessions the window wants. It owns the session on screen and any
-session where something is going on that only this process can carry on
-(`Session.isOccupied`: work in flight, that is a turn, a worker or the report of one,
-compaction, a queued message or its name being made, or `/rc`). It claims a session when it
-is selected, started from the draft or opened, at startup for the session it resumes and
-the ones a previous run left serving `/rc`, in the refresh for the session on screen once its
-owner has let go, and for a single save (below). Every one of these takes the session first
-and then applies one rule to the copy it has: if the copy is not current (`isCurrent`
-above), because the previous owner saved after it was read or was running the session when
-it was read, the file is read again, keeping where the window was reading, and that is what
-the window goes on from. It lets go, after saving the session's last state, as
-soon as the session is off screen and idle, and again for all of them on exit. A save that
-fails keeps the session held, and the 1.5 s refresh saves and lets go of any session that is
-held, off screen and idle, so a missed release is a delay, not a loss. Serving `/rc` is what
-the window that turned it on chose, or found on at startup, so it keeps a session it holds but
-is not a reason to keep one it claimed only to save a change (below). A window that is
-killed leaves its claims, and every other window sees them as dead. What the window holds is
-kept in one place, `sessionOwners`, and the screen hears of it through
-`subscribeOwnership`; which sessions other windows own is read from the disk by the refresh.
+`app.tsx` holds a whole `Session` only for the sessions the window owns. A session belongs to
+the window that opens it, and that window keeps it until it exits: switching to another
+session or leaving one idle does not let go of it. A window opens a session when it is
+selected, started from the draft, forked, resumed at startup (`--continue`, `--resume`, and
+the sessions a previous run left serving `/rc`), renamed in the sidebar while nobody has it,
+or taken over (below). Opening is always the same three steps, in `open`: claim, then read
+the file, then build the `Session` from what was read; no object read before the claim is
+ever made editable, so what the window goes on from is what the previous owner last saved.
+The claims go after the window's final saves on exit, and a window that is killed leaves
+them for the others to see as dead. `sessionOwners` keeps the record of the claims the window
+has made, for letting go of them on exit; the workspace keeps the sessions it holds.
 
-Only the owner writes, and `persist` is where that is decided for every change to every
-session, whoever made it (typing, a rename in the sidebar, a name that arrives late, a
-background task's notice). A session the window holds is checked to be still its own. One it
-does not hold is claimed for the save and let go of again as soon as the save has been tried,
-unless work of the window's own is in flight in it (`Session.hasWorkInFlight`); `/rc` is not
-that, so a rename in the sidebar never leaves the window serving a session to the phone. If
-another window owns it, or its file is not at the revision this copy was read or last saved
-at, the change is dropped, the person is told, and the copy is read again. That check is made
-before every write, the owner's included: a session the window has held all along always
-passes it, and one it has just taken cannot overwrite what the previous owner saved. A copy
-read live whose file has not changed since holds what the file holds, its open tool calls
-included, so a change to it is saved; it stays recorded as read live, is read-only while it
-is held, and the refresh reads it again with its calls ended.
+Every other saved session is a `SavedSession` in the sidebar and the resume picker: its name,
+directory and last activity as its file has them, and the revision they were read at. The
+refresh lists the directory by revision and reads again only a file that changed, keeping the
+list's order, and reads which sessions other running windows own, which the sidebar marks
+with `◐`. What goes on in a session is shown only where it is held: a listed session has no
+spinner or unread mark, since a session nobody holds is not running and one another window
+holds says so with its mark. The phone, notifications and `keepAwake` are handed the
+sessions the window holds and the draft, so the phone never reaches a session through two
+windows, and `keepAwake` is one watcher handed the current list, so opening a session does
+not restart the `caffeinate` a working one needs.
 
-What counts as a change is what the session holds. The agent tab a window shows is saved with
-the session, so that reopening it returns to the same agent, but it is where that window
-happens to be reading (`splitSnapshot` in `session/index.ts` says which part of a snapshot is
-which). ←/→ and clicking a tab in a session another window owns move it in the copy, which is
-neither saved nor a reason to claim the session or to drop the copy; `persist` judges a copy
-this window may not write by its content alone, and the window that owns a session saves the
-tab along with it. The reader's tab survives the copy being read again, and goes to the file
-with the reader's first save once it owns the session. `saveSessionSnapshot` and
-`deleteSessionSnapshot` refuse a session another running window owns whatever this window
-believes it holds, which keeps a stale copy from replacing the owner's file whichever
-caller wrote it. Any other window shows the session as a copy of its file, read live: the
-refresh reloads it when the owner saves (reading its open tool calls as still going, since
-the owner is running them), the sidebar marks it, the input bar is replaced by
-`chat/ReadOnlyBar.tsx`, and renaming or deleting it is refused. A copy on screen whose owner
-lets go is claimed by the next refresh, so the window that is looking at a session takes it
-over, and the same look applies the rule above to it: a copy read live is never current once
-nobody runs the session, so it is read again, as nobody's running session and with its open
-tool calls ended, and any save its owner made before letting go comes with it. A session its
-owner saves and lets go of in one moment, as leaving it for another does, is taken over with
-that save. `--print` claims the session it resumes and
-refuses one another window owns. Only sessions the window owns are handed to remote control
-and to `keepAwake`, so the phone never reaches a session through two windows. Both are keyed
-on which sessions those are, not on each change of ownership (a claim for one save changes it
-twice and the sessions not at all), and `keepAwake` is one watcher that is handed the current
-list, so switching sessions does not restart the `caffeinate` a working session needs. Where a
-session cannot be read when it is selected, its claims are removed only if the file is gone and
-no other window has it; a claim of the window that is running it stays.
+A session another window owns is not claimed when it is selected. It is shown as a view: a
+`Session` built from its file, read live (its open tool calls are shown as still going,
+since the owner is running them), which is not among the sessions the window holds and so
+is never saved, run, served or kept awake for. The input bar is replaced by
+`chat/ReadOnlyBar.tsx`; ←/→ and the agent tabs move the view's own place in it, which is this
+window's alone. The refresh rebuilds the view when the file's revision moves, keeping the
+reader's agent tab and scroll position, and a view is disposed once it is off screen. When
+the owner has exited or died, the next look takes the session on screen over by opening it,
+which reads it again as nobody's running session, with its open tool calls ended; a session
+off screen whose owner has gone is only listed without its mark until it is opened. Renaming
+or deleting a session another window owns is refused in the sidebar, and again by the claim
+that deleting or renaming a listed session starts with. `saveSessionSnapshot` and
+`deleteSessionSnapshot` refuse a session another running window owns whatever the caller
+believes, and `--print` claims the session it resumes and refuses one another window owns.
 
-Not covered: a background shell task or the idle runtime is not occupancy, so a session
-left with one running is let go of and the task's later notice is saved through the claim
-described above; a session serving `/rc` whose window exits is not adopted by another
-window that is still running; and a worker that was running when its window ended shows as
-interrupted in another window's live view.
+Two `Session` objects for one id never live at once: a view gives way to the session opened
+from the same file only after it has been disposed (`retire` and `settled` in `app.tsx`),
+since disposal unregisters the id's tool server binding and workers. A window that opens
+many sessions holds them all, as it did before ownership existed; a held session off screen
+keeps its runtimes and whatever it has running, as a session switched away from always
+has.
+
+Not covered: a session serving `/rc` whose window exits is not adopted by another window that
+is still running; a worker that was running when its window ended shows as interrupted in
+another window's view; and a session the first window to start claims for `/rc` stays with
+that window, which serves it, until it exits.
 
 ## Commands
 

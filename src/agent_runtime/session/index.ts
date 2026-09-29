@@ -127,22 +127,6 @@ export interface SessionSnapshot {
   autoNamePending?: boolean;
 }
 
-// A snapshot is what the session holds, and one thing more: the agent tab the
-// window showing it was on. That is saved with the session so that reopening
-// it returns to the same agent, but it is where a window happens to be reading
-// and not part of the conversation. Only the window that owns a session saves
-// it, while a window that is only reading one moves it freely, so the two are
-// told apart: `content` is what a change to the session is judged by, and
-// `position` is saved along with it. A field that is about the window and not
-// the session belongs with `position`.
-export function splitSnapshot(snapshot: SessionSnapshot): {
-  content: Omit<SessionSnapshot, 'selectedParticipant'>;
-  position: string;
-} {
-  const { selectedParticipant, ...content } = snapshot;
-  return { content, position: selectedParticipant ?? '' };
-}
-
 interface ResolvedSessionOptions {
   id: string;
   name: string;
@@ -949,14 +933,11 @@ export class Session {
       .then(name => {
         if (!name || controller.signal.aborted || this.namingController !== controller) return;
         this.name = name;
+        this.changes.notify();
       })
       .catch(() => { /* Naming must never fail the chat turn. */ })
       .finally(() => {
-        // One notification for both the name and the end of the wait: whoever
-        // is waiting to let go of the session hears it once it can.
-        if (this.namingController !== controller) return;
-        this.namingController = null;
-        this.changes.notify();
+        if (this.namingController === controller) this.namingController = null;
       });
   }
 
@@ -1337,27 +1318,6 @@ export class Session {
   // Whether a turn or a worker is running.
   isActive(): boolean {
     return this.status === 'working' || this.hasWorkingWorkers();
-  }
-
-  // Whether work is going on in the session that only this process can carry
-  // on: it is running, compacting or rewinding, a worker has ended and its
-  // report is still on its way to the agent that asked for it, a message is
-  // waiting to be sent, or its name is being made. The window that owns a
-  // session keeps it for as long as this is so; a turn that starts in a
-  // session nobody owns could be run by two windows at once, and a name that
-  // arrives once the session has been let go of would be lost.
-  hasWorkInFlight(): boolean {
-    return this.isActive() || this.compacting || this.rewinding
-      || this.pendingReports.length > 0 || this.queue.length > 0 || this.namingController !== null
-      || this.roster.workers().some(run => run.worker !== null && run.runInBackground !== false && !run.reported);
-  }
-
-  // Whether the window that owns the session keeps it although it is off
-  // screen: work is in flight, or /rc serves it to a phone. Serving is a
-  // choice of the window that turned /rc on or found it on at startup, so a
-  // claim taken only to save a change is judged by `hasWorkInFlight` instead.
-  isOccupied(): boolean {
-    return this.remote || this.hasWorkInFlight();
   }
 
   // Stops one working worker and waits for it to wind down.

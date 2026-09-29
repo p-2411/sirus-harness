@@ -47,7 +47,7 @@ function mountSidebar(ownedElsewhere: ReadonlySet<string> = new Set()) {
       selected = session;
       app.rerender(view());
     }} focusDraftSession={() => { added++; }} deleteSession={session => { deleted.push(session); sessions = sessions.filter(item => item !== session); app.rerender(view()); }}
-      onFocusChange={value => { focused = value; }} collapsed={collapsed}
+      renameSession={(session, name) => session.setName(name)} onFocusChange={value => { focused = value; }} collapsed={collapsed}
       ownedElsewhere={ownedElsewhere} onRefuse={(session, action) => { refused.push(`${session.getName()} ${action}`); }} />
   </Box>;
   const app = renderApp(view(), {
@@ -278,6 +278,7 @@ describe('sidebar header', () => {
         selectSession={noOp}
         focusDraftSession={noOp}
         deleteSession={noOp}
+        renameSession={noOp}
       />,
       { columns: 40 },
     ));

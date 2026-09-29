@@ -10,8 +10,8 @@ let unavailable = false;
 // One `caffeinate -i` covers them all; it is killed when nothing needs it, and
 // by its own `-w` if Sirus dies first. A closed lid still sleeps the Mac.
 //
-// Which sessions to watch changes as the window takes sessions and lets go of
-// them, and the `caffeinate` in the meantime depends only on whether one of
+// Which sessions to watch changes as the window opens sessions and starts new
+// ones, and the `caffeinate` in the meantime depends only on whether one of
 // those needs it, so `watch` swaps the list without starting it over.
 export interface KeepAwake {
   watch(sessions: readonly Session[]): void;
