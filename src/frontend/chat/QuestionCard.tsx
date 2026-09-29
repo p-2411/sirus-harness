@@ -10,7 +10,7 @@ import {
   characterCount,
   inputEditForKey,
   isForeignInput,
-  isKeyboardProtocolReport,
+  isTerminalReport,
   isTypedText,
   type InputEdit,
   type InputState,
@@ -281,8 +281,8 @@ export function QuestionCard({ request, waiting, onAnswer, agentArrows = false }
     if (typing && !reviewing) edit({ type: 'insert', text: text.replace(/\r\n?|\n/g, ' ') });
   });
   useInput((input, key) => {
-    if (isKeyboardProtocolReport(input)) return;
-    if (key.eventType === 'release' || (key.ctrl && input === 'c')) return;
+    if (isTerminalReport(input, key)) return;
+    if (key.ctrl && input === 'c') return;
     if (agentArrows && !key.ctrl && !key.meta && !key.shift && (key.leftArrow || key.rightArrow)) return;
     if (isForeignInput(input, key) || sent.current) return;
     if (key.escape) {

@@ -1,7 +1,8 @@
 import { Box, Text, useInput } from 'ink';
 import { theme } from '../styles/theme';
 import { InputFeedback } from './InputRows';
-import { isTerminalReport, useExitConfirmation } from './exitConfirmation';
+import { useExitConfirmation } from './exitConfirmation';
+import { isTerminalReport } from './editor';
 import type { Feedback } from '../../commands/feedback';
 import type { ParticipantColors } from '../MentionText';
 

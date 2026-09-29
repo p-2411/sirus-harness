@@ -23,6 +23,7 @@ import {
   draftRows,
   inputEditForKey,
   isForeignInput,
+  isTerminalReport,
   isTypedText,
   moveDraftRow,
   normalizeNewlines,
@@ -31,7 +32,7 @@ import {
 } from './editor';
 import { composeContent, removedPlaceholders, reserveImagePlaceholder, stripPlaceholders, useDraftImages, createDraftImageState, type DraftImageState } from './draft';
 import { MentionText, participantColorMap } from '../MentionText';
-import { isTerminalReport, useExitConfirmation } from './exitConfirmation';
+import { useExitConfirmation } from './exitConfirmation';
 import { clearSelection, getSelectionSnapshot, hasSelection, subscribeSelection } from '../interaction/selection';
 import { useSelectionRegion } from '../interaction/useTextSelection';
 import type { Feedback } from '../../commands/feedback';

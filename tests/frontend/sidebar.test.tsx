@@ -449,6 +449,20 @@ describe('sidebar management', () => {
     } finally { await app.close(); }
   });
 
+  test('does not type what the terminal reports into the search', async () => {
+    const app = mountSidebar();
+    try {
+      await app.flush();
+      await app.manage();
+      // The kitty keyboard protocol's answer to Ink's query, as Ink can hand it on.
+      await app.type('\x1b[?1u');
+      await app.type('Session 12');
+      expect(app.frame()).toContain('search: Session 12▌');
+    } finally {
+      await app.close();
+    }
+  });
+
   test('filters by typing, renames, and requires confirmation to delete', async () => {
     const app = mountSidebar();
     try {

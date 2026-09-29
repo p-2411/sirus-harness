@@ -11,11 +11,10 @@ import { Spinner } from './chat/Spinner';
 import { getPermissionsVersion, pendingApprovals, subscribePermissions } from '../agent_runtime/permissions/approvals';
 import { getQuestionsVersion, pendingQuestions, subscribeQuestions } from '../agent_runtime/permissions/questions';
 import { getSubagentsVersion, subscribeSubagents } from '../agent_runtime/tools/subagents';
-import { isFocusInput } from './terminal/window-focus';
-import { isMouseInput, parseMouseWheel } from './interaction/mouse';
+import { parseMouseWheel } from './interaction/mouse';
 import { rowToLine } from './terminal/screen';
 import SubscriptionLimits from './SubscriptionLimits';
-import { applyInputEdit, createInputHistory, inputEditForKey, type InputState } from './chat/editor';
+import { applyInputEdit, createInputHistory, inputEditForKey, isTerminalReport, type InputState } from './chat/editor';
 
 export const SIDEBAR_WIDTH = 26;
 // Left padding, the status dot, right padding, and the divider.
@@ -174,11 +173,11 @@ export function SessionItem<T extends SessionListing>({ session, isSelected, onS
   const yesHovered = useClickable(yesRef, () => onConfirmDelete?.());
   const noHovered = useClickable(noRef, () => onCancelEdit?.());
   // What is going on in it, where this window holds it.
-  const live = session instanceof Session ? session : null;
-  const subscribe = useCallback((listener: () => void) => live?.subscribe(listener) ?? (() => {}), [live]);
-  const getSnapshot = useCallback(() => live?.getVersion() ?? 0, [live]);
+  const held = session instanceof Session ? session : null;
+  const subscribe = useCallback((listener: () => void) => held?.subscribe(listener) ?? (() => {}), [held]);
+  const getSnapshot = useCallback(() => held?.getVersion() ?? 0, [held]);
   useSyncExternalStore(subscribe, getSnapshot);
-  const assistantVersion = live?.getAssistantVersion() ?? 0;
+  const assistantVersion = held?.getAssistantVersion() ?? 0;
   const observedAssistantVersion = useRef(assistantVersion);
   const [hasUnread, setHasUnread] = useState(false);
 
@@ -196,7 +195,7 @@ export function SessionItem<T extends SessionListing>({ session, isSelected, onS
   useSyncExternalStore(subscribeQuestions, getQuestionsVersion);
   useSyncExternalStore(subscribeSubagents, getSubagentsVersion);
   const needsYou = pendingApprovals(session.getId()).length > 0 || pendingQuestions(session.getId()).length > 0;
-  const status = sessionStatusAppearance(live?.getStatus() ?? 'idle', hasUnread && !isSelected, needsYou, ownedElsewhere);
+  const status = sessionStatusAppearance(held?.getStatus() ?? 'idle', hasUnread && !isSelected, needsYou, ownedElsewhere);
   const activity = formatRelativeTime(session.getLastActivity(), now);
 
   // Keep unread state while offscreen, but remove the row's mouse target.
@@ -207,7 +206,7 @@ export function SessionItem<T extends SessionListing>({ session, isSelected, onS
       <Box justifyContent="space-between">
         <Box flexShrink={1}>
           <Box width={1} flexShrink={0}>
-            {live?.isActive() && !needsYou ? <Spinner /> : <Text color={status.color}>{status.symbol}</Text>}
+            {held?.isActive() && !needsYou ? <Spinner /> : <Text color={status.color}>{status.symbol}</Text>}
           </Box>
           {!collapsed && (confirmingDelete ? <Text color={theme.danger}> Delete session?</Text> : rename ? <Text wrap="truncate-start"> <Text inverse={rename.selected}>
             {terminalText(rename.text.slice(0, rename.cursor))}{!rename.selected && <Text inverse>{terminalText(rename.text[rename.cursor] ?? ' ')}</Text>}{terminalText(rename.text.slice(rename.cursor + (rename.selected ? 0 : 1)))}
@@ -329,7 +328,7 @@ export default function SideBar<T extends SessionListing>({ sessions, currSessio
       }
       return;
     }
-    if (isMouseInput(input) || isFocusInput(input)) return;
+    if (isTerminalReport(input, key)) return;
     if (key.ctrl && input === 'f') { focus(true); setEditing(null); return; }
     if (focused) {
       if (key.escape) { if (editing) setEditing(null); else focus(false); return; }

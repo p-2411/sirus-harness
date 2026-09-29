@@ -34,6 +34,14 @@ export function isKeyboardProtocolReport(input: string): boolean {
   return /^(?:\x1b)?\[\?\d+u$/.test(input);
 }
 
+// What the terminal sends the app that no one typed: a keyboard-protocol
+// report, the release of a key, the mouse and the window gaining or losing
+// focus. Every place that reads keys as typing skips them first; one that
+// reads the mouse wheel looks for it before.
+export function isTerminalReport(input: string, key: Key): boolean {
+  return isKeyboardProtocolReport(input) || key.eventType === 'release' || isMouseInput(input) || isFocusInput(input);
+}
+
 interface InputKey {
   ctrl?: boolean;
   meta?: boolean;

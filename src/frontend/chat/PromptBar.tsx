@@ -14,7 +14,7 @@ import {
   backspaceAtEnd,
   inputEditForKey,
   isForeignInput,
-  isKeyboardProtocolReport,
+  isTerminalReport,
   isTypedText,
   type InputEdit,
   type InputState,
@@ -96,8 +96,8 @@ export function PromptBar({ mode, feedback, participantColors, queuedMessages, w
   });
 
   useInput((enteredInput, key) => {
-    if (isKeyboardProtocolReport(enteredInput)) return;
-    if (key.eventType === 'release' || (key.ctrl && enteredInput === 'c')) return;
+    if (isTerminalReport(enteredInput, key)) return;
+    if (key.ctrl && enteredInput === 'c') return;
     if (isForeignInput(enteredInput, key)) return;
     if (agentArrows && !key.ctrl && !key.meta && !key.shift && (key.leftArrow || key.rightArrow)) return;
     // The question card takes its own keys.

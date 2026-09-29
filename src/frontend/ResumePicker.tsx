@@ -2,8 +2,7 @@ import { useRef, useState } from 'react';
 import { Box, Text, useInput, useStdout, type DOMElement } from 'ink';
 import { formatRelativeTime, matchesSession, sessionsByRecency, useListedSessions, type SessionListing } from './Sidebar';
 import { useClickable } from './interaction/clickable';
-import { isMouseInput } from './interaction/mouse';
-import { isFocusInput } from './terminal/window-focus';
+import { isTerminalReport } from './chat/editor';
 import { theme } from './styles/theme';
 import { terminalText } from './terminal/text';
 
@@ -44,7 +43,7 @@ export default function ResumePicker<T extends SessionListing>({ sessions, direc
   const toggleHovered = useClickable(toggleRef, toggle);
 
   useInput((input, key) => {
-    if (key.eventType === 'release' || isMouseInput(input) || isFocusInput(input)) return;
+    if (isTerminalReport(input, key)) return;
     if (key.escape) { onClose(); return; }
     if (key.tab) { toggle(); return; }
     if (key.ctrl && input === 'u') { setQuery(''); setSelected(0); return; }
