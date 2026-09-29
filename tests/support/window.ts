@@ -18,7 +18,7 @@ function windowProgram(id: string, directory: string): string {
       if (command === 'delete') console.log(deleteSessionSnapshot(id, directory) ? 'deleted' : 'kept');
       if (command === 'rename') {
         const snapshot = loadSessionSnapshot(id, directory);
-        console.log(snapshot && saveSessionSnapshot({ ...snapshot, name: rest.join(' ') }, directory) ? 'saved' : 'refused');
+        console.log(snapshot && 'revision' in saveSessionSnapshot({ ...snapshot, name: rest.join(' ') }, directory) ? 'saved' : 'refused');
       }
       if (command === 'release') {
         releaseSession(id, directory);

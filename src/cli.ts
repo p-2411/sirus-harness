@@ -190,7 +190,8 @@ export async function runPrint(
     stopQuestions();
     await session.dispose();
     if (!session.isEmpty()) {
-      persistence.saveSessionSnapshot(session.toSnapshot());
+      const written = persistence.saveSessionSnapshot(session.toSnapshot());
+      if ('refused' in written) process.stderr.write(`sirus: Could not save ${session.getName()}: ${persistence.describeRefusal(written.refused)}.\n`);
       persistence.saveSessionMetadata([...saved.snapshots.map(item => item.id), session.getId()], session.getId());
     }
     // A run that saved nothing leaves no session for a claim to be about.

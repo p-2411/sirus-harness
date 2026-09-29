@@ -751,23 +751,56 @@ export function loadSessionRevision(id: string, directory: string = dataDirector
   return isDeleted(id, directory) ? null : revision;
 }
 
-// The revision of the file written, or null when nothing was: the session is
-// empty, deleted, unreadable or another window's, or the disk refused it.
-// Only the window that owns a session writes it (see `sessionOwners.ts`); the
-// windows that mean to write claim it first, so this is the backstop that
-// keeps a stale copy from replacing the owner's file, not the way ownership
-// is decided.
-export function saveSessionSnapshot(snapshot: SessionSnapshot, directory: string = dataDirectory()): string | null {
+// Why a save wrote nothing. `owned elsewhere` and `deleted` last: the session
+// is another window's, or gone. So do `file damaged`, a file there that this
+// build cannot make sense of (set aside, or not movable, and never written
+// over), and `invalid`, a snapshot that would not read back. The others may
+// pass: the claims or the file could not be read just now, or the disk
+// refused the write.
+export type SaveRefusal =
+  | 'owned elsewhere' | 'owners unreadable' | 'deleted' | 'file unreadable' | 'file damaged' | 'invalid' | 'empty'
+  | 'write failed';
+
+export type SaveResult = { revision: string } | { refused: SaveRefusal };
+
+// What follows "Could not save <name>: " for each refusal.
+const REFUSALS: Record<SaveRefusal, string> = {
+  'owned elsewhere': 'another Sirus window has it open',
+  'owners unreadable': 'Sirus could not read which window has it open',
+  deleted: 'it was deleted',
+  'file unreadable': 'its file could not be read just now',
+  'file damaged': 'its file could not be read, and is not written over',
+  invalid: 'it would not read back as saved',
+  empty: 'it has no messages',
+  'write failed': 'the disk refused the write',
+};
+
+export function describeRefusal(refusal: SaveRefusal): string {
+  return REFUSALS[refusal];
+}
+
+// The revision of the file written, or why nothing was. Only the window that
+// owns a session writes it (see `sessionOwners.ts`); the windows that mean to
+// write claim it first, so this is the backstop that keeps a stale copy from
+// replacing the owner's file, not the way ownership is decided.
+export function saveSessionSnapshot(snapshot: SessionSnapshot, directory: string = dataDirectory()): SaveResult {
   const file = sessionPath(snapshot.id, directory);
-  if (foreignOwner(snapshot.id, directory)) return null;
-  if (unreadablePaths.has(file) || isDeleted(snapshot.id, directory) || !sessionSchema.safeParse(snapshot).success) return null;
-  if (existsSync(file) && !readSnapshot(file, directory, snapshot.directory, [], 'owner')) return null;
-  if (snapshot.messages.length === 0) return null;
+  const owner = foreignOwner(snapshot.id, directory);
+  if (owner) return { refused: owner === 'unreadable' ? 'owners unreadable' : 'owned elsewhere' };
+  if (unreadablePaths.has(file)) return { refused: 'file damaged' };
+  if (isDeleted(snapshot.id, directory)) return { refused: 'deleted' };
+  if (!sessionSchema.safeParse(snapshot).success) return { refused: 'invalid' };
+  // A file that is there is read first: one this build cannot make sense of
+  // is set aside rather than written over (see `readSnapshot`).
+  if (existsSync(file) && !readSnapshot(file, directory, snapshot.directory, [], 'owner')) {
+    return { refused: unreadablePaths.has(file) ? 'file damaged' : isDeleted(snapshot.id, directory) ? 'deleted' : 'file unreadable' };
+  }
+  if (snapshot.messages.length === 0) return { refused: 'empty' };
   const revision = writeJsonRevision(file, snapshot);
-  if (revision === null) return null;
-  if (!isDeleted(snapshot.id, directory)) return revision;
+  if (revision === null) return { refused: 'write failed' };
+  if (!isDeleted(snapshot.id, directory)) return { revision };
   try { unlinkSync(file); } catch { /* The tombstone still hides this file. */ }
-  return null;
+  return { refused: 'deleted' };
 }
 
 // False when nothing was deleted, which includes a session another window owns.
@@ -816,7 +849,7 @@ export function saveSessionSnapshots(
   let saved = true;
   for (const snapshot of snapshots) {
     // A session with no messages is not kept, and that is not a failure.
-    if (snapshot.messages.length > 0) saved = saveSessionSnapshot(snapshot, directory) !== null && saved;
+    if (snapshot.messages.length > 0) saved = 'revision' in saveSessionSnapshot(snapshot, directory) && saved;
   }
   return saveSessionMetadata(snapshots.map(snapshot => snapshot.id), selectedSessionId, directory) && saved;
 }

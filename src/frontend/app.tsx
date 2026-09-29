@@ -11,6 +11,8 @@ import {
   loadSessionRevisions,
   takeSession,
   saveSessionSnapshot,
+  describeRefusal,
+  type SaveRefusal,
   saveSessionMetadata,
   deleteSessionSnapshot,
   SavedSession,
@@ -122,6 +124,14 @@ const NOTICE_MS = 5000;
 // free on a look that failed.
 function ownersUnreadable(session: SessionListing, action: string): string {
   return `Sirus could not read which window has ${session.getName()} open, so it was not ${action}.`;
+}
+
+function couldNotSave(session: SessionListing, refusal: SaveRefusal): string {
+  return `Could not save ${session.getName()}: ${describeRefusal(refusal)}. Your conversation is still in memory.`;
+}
+
+function removedElsewhere(session: SessionListing): string {
+  return `${session.getName()} was removed by another window. The copy in memory will not recreate it.`;
 }
 
 // Whether two looks at the sessions another window owns found the same ones
@@ -425,14 +435,14 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     // The disk says whether the file is gone, every time: a look that could
     // not tell must not leave the session unsaved for good.
     if (diskRevisions.current.knows(id) && loadSessionRevision(id) === null) {
-      setStorageNotice(`${session.getName()} was removed by another window. The copy in memory will not recreate it.`);
+      setStorageNotice(removedElsewhere(session));
       return true;
     }
     const owner = claimSession(id);
     // Whether the window still owns it cannot be told, so the save waits for
     // the session's next change.
     if (owner === 'unreadable') {
-      setStorageNotice(`Could not save ${session.getName()}: Sirus could not read which window has it open. Your conversation is still in memory.`);
+      setStorageNotice(couldNotSave(session, 'owners unreadable'));
       return false;
     }
     if (owner !== null) {
@@ -444,13 +454,18 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       lose(session, 'was changed outside this window');
       return false;
     }
-    const revision = saveSessionSnapshot(snapshot);
-    if (revision) {
+    const saved = saveSessionSnapshot(snapshot);
+    if ('revision' in saved) {
       savedVersions.current.set(session, session.getVersion());
       savedSnapshots.current.set(session, serialized);
-      diskRevisions.current.record(id, revision);
-    } else setStorageNotice(`Could not save ${session.getName()}. Your conversation is still in memory.`);
-    return revision !== null;
+      diskRevisions.current.record(id, saved.revision);
+      return true;
+    }
+    // What lasts is dealt with as the checks above deal with it; what may
+    // pass is said, and the save is made again at the session's next change.
+    if (saved.refused === 'owned elsewhere') lose(session, 'was taken over by another Sirus window');
+    else setStorageNotice(saved.refused === 'deleted' ? removedElsewhere(session) : couldNotSave(session, saved.refused));
+    return false;
   };
 
   useEffect(() => {
@@ -737,13 +752,13 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       return;
     }
     const renamed = renamedSnapshot(taken.loaded.snapshot, name);
-    const revision = saveSessionSnapshot(renamed);
+    const saved = saveSessionSnapshot(renamed);
     releaseSession(id);
-    if (!revision) {
-      setStorageNotice(`Could not rename ${listing.getName()}.`);
+    if (!('revision' in saved)) {
+      setStorageNotice(`Could not rename ${listing.getName()}: ${describeRefusal(saved.refused)}.`);
       return;
     }
-    const item = new SavedSession(renamed, revision);
+    const item = new SavedSession(renamed, saved.revision);
     change(current => ({ ...current, saved: current.saved.map(saved => saved.getId() === id ? item : saved) }));
   }
 

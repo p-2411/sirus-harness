@@ -862,7 +862,7 @@ describe('session ownership in a window', () => {
     try {
       await window.flush();
       // Another window had it, saved it and let go of it; this one has not looked yet.
-      expect(saveSessionSnapshot({ ...shared, inputContent: 'Their draft' })).not.toBeNull();
+      expect(saveSessionSnapshot({ ...shared, inputContent: 'Their draft' })).toHaveProperty('revision');
       await renameInSidebar(window, 'Shared', 'Renamed here');
       await until(() => loadSessionSnapshot(shared.id)?.name === 'Renamed here', 'the rename to reach the disk');
       expect(loadSessionSnapshot(shared.id)?.inputContent).toBe('Their draft');
@@ -1145,6 +1145,28 @@ describe('session ownership in a window', () => {
       owner.kill();
       window.close();
       refresh.restore();
+    }
+  });
+
+  scenario('says why a save wrote nothing, and saves the change once it can', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    saveSessionSnapshots([mine], null);
+    const window = mountApp(directory, mine.id);
+    const sessions = join(directory, 'sessions');
+    try {
+      await window.flush();
+      // Nothing new can be written in it.
+      chmodSync(sessions, 0o500);
+      try {
+        await window.press('x');
+        await until(() => window.screen().includes('Could not save Mine: the disk refused the write.'), 'the refusal to be said');
+      } finally {
+        chmodSync(sessions, 0o700);
+      }
+      await window.press('y');
+      await until(() => loadSessionSnapshot(mine.id)?.inputContent === 'xy', 'the change to be saved');
+    } finally {
+      window.close();
     }
   });
 
@@ -1618,7 +1640,7 @@ describe('session ownership in a window', () => {
       await window.flush();
       expect(holdsSession(mine.id)).toBe(true);
       // Something other than this window writes the file.
-      expect(saveSessionSnapshot({ ...mine, inputContent: 'Written outside' })).not.toBeNull();
+      expect(saveSessionSnapshot({ ...mine, inputContent: 'Written outside' })).toHaveProperty('revision');
       await window.press('x');
       await until(() => built.get(mine.id)!.length === 2 && holdsSession(mine.id), 'the session to be read again');
       await until(() => window.screen().includes('Mine was read again'), 'the notice to say so');

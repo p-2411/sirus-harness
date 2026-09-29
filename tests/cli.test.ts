@@ -1,7 +1,7 @@
 import * as doctor from '../src/doctor';
 import { openSettings } from '../src/persistence/settings';
 import { describe, expect, spyOn, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { parseCliArguments, resolveResumeSelection, runCli, runPrint } from '../src/cli';
@@ -189,6 +189,33 @@ describe('sirus CLI', () => {
     } finally {
       claims.mockRestore();
       await gone.dispose();
+      unbindRuntime(model);
+      stopSirusMcpServer();
+      if (previous === undefined) delete process.env.SIRUS_DATA_DIR;
+      else process.env.SIRUS_DATA_DIR = previous;
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test('print says why the session it ran could not be saved', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sirus-cli-unsaved-'));
+    const previous = process.env.SIRUS_DATA_DIR;
+    process.env.SIRUS_DATA_DIR = directory;
+    const model = 'test-cli-unsaved';
+    const kept = new Session({ id: 'kept', directory, model, name: 'Kept',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Earlier question' }] }] });
+    saveSessionSnapshot(kept.toSnapshot());
+    const sessions = join(directory, 'sessions');
+    // Nothing new can be written there once the turn starts.
+    bindScriptedRuntime(model, (_input, emit) => { chmodSync(sessions, 0o500); emit({ type: 'text', text: 'Done.' }); });
+    const errors = spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      await runPrint(parseCliArguments(['-p', '--resume', 'kept', 'next'], directory), 'next', () => {});
+      expect(errors.mock.calls.map(([text]) => String(text))).toContain('sirus: Could not save Kept: the disk refused the write.\n');
+    } finally {
+      errors.mockRestore();
+      chmodSync(sessions, 0o700);
+      await kept.dispose();
       unbindRuntime(model);
       stopSirusMcpServer();
       if (previous === undefined) delete process.env.SIRUS_DATA_DIR;

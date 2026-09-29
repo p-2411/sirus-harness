@@ -566,7 +566,7 @@ describe('session persistence', () => {
     const result = loadSessionSnapshots(directory);
     expect(result.snapshots.map(snapshot => snapshot.id)).toEqual(['second']);
     expect(result.notices).toEqual([expect.stringContaining('session-first.json')]);
-    expect(saveSessionSnapshot(first, directory)).toBeNull();
+    expect(saveSessionSnapshot(first, directory)).toHaveProperty('refused');
     expect(existsSync(damagedFile)).toBe(false);
     expect(readFileSync(path.join(directory, 'invalid', readdirSync(path.join(directory, 'invalid'))[0]), 'utf8')).toBe('{broken original');
   });
@@ -580,16 +580,16 @@ describe('session persistence', () => {
     const windowB = loadSessionSnapshot('second', directory)!;
     // A save reports the revision of the file it wrote, the one a read of that
     // file then shows, so a window can tell its own write from another's.
-    const editedInA = saveSessionSnapshot({ ...windowA, name: 'Edited in A' }, directory)!;
+    const editedInA = (saveSessionSnapshot({ ...windowA, name: 'Edited in A' }, directory) as { revision: string }).revision;
     expect(editedInA).not.toBeNull();
     expect(loadSessionRevision('first', directory)).toBe(editedInA);
     expect(loadSessionSnapshots(directory).revisions.get('first')).toBe(editedInA);
     expect(loadSessionSnapshotWithRevision('first', directory)?.revision).toBe(editedInA);
     expect(loadSessionRevision('second', directory)).toBe(secondRevision);
-    expect(saveSessionSnapshot({ ...windowB, name: 'Edited in B' }, directory)).not.toBeNull();
+    expect(saveSessionSnapshot({ ...windowB, name: 'Edited in B' }, directory)).toHaveProperty('revision');
     expect(loadSessionSnapshot('first', directory)?.name).toBe('Edited in A');
     expect(loadSessionSnapshot('second', directory)?.name).toBe('Edited in B');
-    expect(saveSessionSnapshot({ ...windowA, name: 'Final writer' }, directory)).not.toBeNull();
+    expect(saveSessionSnapshot({ ...windowA, name: 'Final writer' }, directory)).toHaveProperty('revision');
     expect(loadSessionSnapshot('first', directory)?.name).toBe('Final writer');
     expect(deleteSessionSnapshot('first', directory)).toBe(true);
     expect(loadSessionSnapshots(directory).snapshots.map(snapshot => snapshot.id)).toEqual(['second']);
@@ -601,7 +601,7 @@ describe('session persistence', () => {
     ] }).toSnapshot();
     expect(saveSessionSnapshots([snapshot], snapshot.id, directory)).toBe(true);
     expect(deleteSessionSnapshot(snapshot.id, directory)).toBe(true);
-    expect(saveSessionSnapshot({ ...snapshot, name: 'Stale window' }, directory)).toBeNull();
+    expect(saveSessionSnapshot({ ...snapshot, name: 'Stale window' }, directory)).toHaveProperty('refused');
     expect(loadSessionSnapshot(snapshot.id, directory)).toBeNull();
     expect(loadSessionRevision(snapshot.id, directory)).toBeNull();
     writeFileSync(path.join(directory, 'sessions.json'), JSON.stringify({
@@ -619,12 +619,12 @@ describe('session persistence', () => {
     const snapshot = new Session({ id: 'cross-process', model: 'gpt-5.6-luna', messages: [
       { role: 'user', content: [{ type: 'text', text: 'Original' }] },
     ] }).toSnapshot();
-    expect(saveSessionSnapshot(snapshot, directory)).not.toBeNull();
+    expect(saveSessionSnapshot(snapshot, directory)).toHaveProperty('revision');
     expect(deleteSessionSnapshot(snapshot.id, directory)).toBe(true);
     const module = path.resolve(import.meta.dir, '../../src/persistence/sessions.ts');
     const child = Bun.spawn([process.execPath, '-e', `
       import { saveSessionSnapshot } from ${JSON.stringify(module)};
-      if (saveSessionSnapshot(${JSON.stringify(snapshot)}, ${JSON.stringify(directory)})) process.exit(2);
+      if ('revision' in saveSessionSnapshot(${JSON.stringify(snapshot)}, ${JSON.stringify(directory)})) process.exit(2);
       process.exit(0);
     `], { env: process.env, stdout: 'pipe', stderr: 'pipe' });
     // The process starts from a snapshot it could have loaded earlier.
@@ -857,7 +857,7 @@ describe('session ownership', () => {
 
   test('another window running a session is the only one that writes, deletes or shows it as free', async () => {
     const shared = session('shared');
-    expect(saveSessionSnapshot(shared, directory)).not.toBeNull();
+    expect(saveSessionSnapshot(shared, directory)).toHaveProperty('revision');
     const revision = loadSessionRevision('shared', directory);
     const other = await otherWindow('shared', directory);
     try {
@@ -866,7 +866,7 @@ describe('session ownership', () => {
       expect(foreignOwners(directory)!.get('shared')?.pid).toBe(other.pid);
       expect(holdsSession('shared', directory)).toBe(false);
       // Nothing this window holds in memory reaches the file, or removes it.
-      expect(saveSessionSnapshot({ ...shared, name: 'Stale copy' }, directory)).toBeNull();
+      expect(saveSessionSnapshot({ ...shared, name: 'Stale copy' }, directory)).toHaveProperty('refused');
       expect(deleteSessionSnapshot('shared', directory)).toBe(false);
       expect(loadSessionRevision('shared', directory)).toBe(revision);
       // A crash leaves its claim on disk, and the session is free all the same.
@@ -876,7 +876,7 @@ describe('session ownership', () => {
       expect(foreignOwners(directory)!.size).toBe(0);
       expect(claimSession('shared', directory)).toBeNull();
       expect(claims()).toEqual(['shared.2']);
-      expect(saveSessionSnapshot({ ...shared, name: 'Mine' }, directory)).not.toBeNull();
+      expect(saveSessionSnapshot({ ...shared, name: 'Mine' }, directory)).toHaveProperty('revision');
       expect(deleteSessionSnapshot('shared', directory)).toBe(true);
       expect(claims()).toEqual([]);
     } finally {
@@ -901,7 +901,7 @@ describe('session ownership', () => {
 
   test('refuses to save or delete a session another running window has taken the claim of, whatever this one believes', async () => {
     const taken = session('taken');
-    expect(saveSessionSnapshot(taken, directory)).not.toBeNull();
+    expect(saveSessionSnapshot(taken, directory)).toHaveProperty('revision');
     expect(claimSession('taken', directory)).toBeNull();
     // Another window judged this one dead and took the session.
     const other = await otherWindow('other-taken', directory);
@@ -909,7 +909,7 @@ describe('session ownership', () => {
       writeFileSync(path.join(directory, 'owners', 'taken.2'), readFileSync(path.join(directory, 'owners', 'other-taken.1')));
       const revision = loadSessionRevision('taken', directory);
       expect(holdsSession('taken', directory)).toBe(true);
-      expect(saveSessionSnapshot({ ...taken, name: 'Late' }, directory)).toBeNull();
+      expect(saveSessionSnapshot({ ...taken, name: 'Late' }, directory)).toHaveProperty('refused');
       expect(deleteSessionSnapshot('taken', directory)).toBe(false);
       expect(loadSessionRevision('taken', directory)).toBe(revision);
       // Claiming again is how the window finds out, and it has let go in its own record.
@@ -958,7 +958,7 @@ describe('session ownership', () => {
     expect(foreignOwners(directory)!.has('garbled')).toBe(true);
     expect(claimSession('garbled', directory)).not.toBeNull();
     expect(holdsSession('garbled', directory)).toBe(false);
-    expect(saveSessionSnapshot(session('garbled'), directory)).toBeNull();
+    expect(saveSessionSnapshot(session('garbled'), directory)).toHaveProperty('refused');
     // The claim this window made, unreadable for a moment, is still its own.
     expect(claimSession('mine', directory)).toBeNull();
     writeFileSync(path.join(owners, 'mine.1'), '');
@@ -1205,7 +1205,7 @@ describe('session ownership', () => {
 
   test('sweeps the staged copy a window left when it died while saving a session', async () => {
     const saved = session('sweep');
-    expect(saveSessionSnapshot(saved, directory)).not.toBeNull();
+    expect(saveSessionSnapshot(saved, directory)).toHaveProperty('revision');
     const gone = Bun.spawn(['true']);
     await gone.exited;
     const leftover = path.join(directory, 'sessions', `session-sweep.json.${gone.pid}.0f9c.tmp`);
@@ -1305,7 +1305,7 @@ describe('session ownership', () => {
 
   test('a window that cannot read the claims cannot tell who has a session, and neither takes it nor writes or deletes it', async () => {
     const shared = session('shared');
-    expect(saveSessionSnapshot(shared, directory)).not.toBeNull();
+    expect(saveSessionSnapshot(shared, directory)).toHaveProperty('revision');
     const revision = loadSessionRevision('shared', directory);
     const other = await otherWindow('shared', directory);
     const owners = path.join(directory, 'owners');
@@ -1316,7 +1316,7 @@ describe('session ownership', () => {
       expect(holdsSession('shared', directory)).toBe(false);
       expect(foreignOwner('shared', directory)).toBe('unreadable');
       expect(foreignOwners(directory)).toBeNull();
-      expect(saveSessionSnapshot({ ...shared, name: 'Stale copy' }, directory)).toBeNull();
+      expect(saveSessionSnapshot({ ...shared, name: 'Stale copy' }, directory)).toHaveProperty('refused');
       expect(deleteSessionSnapshot('shared', directory)).toBe(false);
       // Nor is a session nobody has claimed yet taken on a look that failed.
       expect(claimSession('free', directory)).toBe('unreadable');
