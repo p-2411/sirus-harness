@@ -25,6 +25,7 @@ import {
   saveSessionSnapshots,
 } from '../../src/persistence/sessions';
 import { foreignOwner, holdsSession } from '../../src/persistence/sessionOwners';
+import * as sessionOwners from '../../src/persistence/sessionOwners';
 import * as remote from '../../src/remote';
 import * as keepAwake from '../../src/keepAwake';
 import type { CliOptions } from '../../src/cli';
@@ -1651,6 +1652,43 @@ describe('session ownership in a window', () => {
       expect(loadSessionSnapshot(mine.id)?.inputContent?.replace('y', '')).toBe('Written outside');
     } finally {
       window.close();
+    }
+  });
+
+  scenario('follows the owner\'s saves in a view without claiming, keeps what did not change, and leaves its own sessions be', async () => {
+    const theirs = snapshotOf('theirs', 'Theirs');
+    const mine = snapshotOf('mine', 'Mine');
+    saveSessionSnapshots([theirs, mine], null);
+    const owner = await otherWindow(theirs.id, directory);
+    const refresh = holdRefresh();
+    const window = mountApp(directory, mine.id);
+    try {
+      await window.flush();
+      await window.press('\u0006');
+      await window.press('Theirs');
+      await window.press('\r');
+      await until(() => window.screen().includes('Open in another Sirus window'), 'Theirs to show read-only');
+      const claims = spyOn(sessionOwners, 'claimSession');
+      const metadata = spyOn(sessionFile, 'saveSessionMetadata');
+      try {
+        expect(await renameFrom(owner, theirs.id, 'Theirs renamed')).toBe(true);
+        await refresh.look();
+        await window.flush();
+        const [before, after] = built.get(theirs.id)!.slice(-2);
+        expect(after!.getName()).toBe('Theirs renamed');
+        expect(window.screen()).toContain('THEIRS RENAMED');
+        // The message the owner did not change is the very one shown before.
+        expect(after!.getMessages()[0]).toBe(before!.getMessages()[0]!);
+        expect(claims).not.toHaveBeenCalled();
+        expect(metadata).not.toHaveBeenCalled();
+      } finally {
+        claims.mockRestore();
+        metadata.mockRestore();
+      }
+    } finally {
+      owner.kill();
+      window.close();
+      refresh.restore();
     }
   });
 

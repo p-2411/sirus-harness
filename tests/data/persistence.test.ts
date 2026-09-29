@@ -863,7 +863,7 @@ describe('session ownership', () => {
     try {
       expect(claimSession('shared', directory)).toMatchObject({ pid: other.pid });
       expect(foreignOwner('shared', directory)).toMatchObject({ pid: other.pid });
-      expect(foreignOwners(directory)!.get('shared')?.pid).toBe(other.pid);
+      expect(foreignOwners(directory)!.has('shared')).toBe(true);
       expect(holdsSession('shared', directory)).toBe(false);
       // Nothing this window holds in memory reaches the file, or removes it.
       expect(saveSessionSnapshot({ ...shared, name: 'Stale copy' }, directory)).toHaveProperty('refused');
@@ -927,7 +927,7 @@ describe('session ownership', () => {
     const other = await otherWindow('zoned', directory, { ...process.env, TZ: 'Asia/Tokyo' });
     try {
       expect(foreignOwner('zoned', directory)).toMatchObject({ pid: other.pid });
-      expect(foreignOwners(directory)!.get('zoned')?.pid).toBe(other.pid);
+      expect(foreignOwners(directory)!.has('zoned')).toBe(true);
       expect(claimSession('zoned', directory)).toMatchObject({ pid: other.pid });
       expect(holdsSession('zoned', directory)).toBe(false);
     } finally {
@@ -1003,7 +1003,7 @@ describe('session ownership', () => {
     const describe = spyOn(processStart, 'describeProcesses');
     const looksAt = (pid: number) => describe.mock.calls.filter(([pids]) => pids.includes(pid)).length;
     try {
-      for (let look = 0; look < 5; look++) expect(foreignOwners(directory)!.get('watched')?.pid).toBe(other.pid);
+      for (let look = 0; look < 5; look++) expect(foreignOwners(directory)!.has('watched')).toBe(true);
       expect(looksAt(other.pid)).toBe(1);
       // A pid that answers a signal may be a zombie or another process by
       // now, and taking the session or refusing a save goes by what it is.
@@ -1024,7 +1024,7 @@ describe('session ownership', () => {
   test('an owner seen running that has since died and not been collected does not keep the session from a window that claims it', async () => {
     const owner = await unreapedWindow('undead', directory);
     try {
-      expect(foreignOwners(directory)!.get('undead')?.pid).toBe(owner.pid);
+      expect(foreignOwners(directory)!.has('undead')).toBe(true);
       await owner.die();
       expect(() => process.kill(owner.pid, 0)).not.toThrow();
       expect(foreignOwner('undead', directory)).toBeNull();
@@ -1046,7 +1046,7 @@ describe('session ownership', () => {
     try {
       expect(foreignOwner('blank', directory)).toBeNull();
       expect(foreignOwner('blank', directory)).toMatchObject({ pid: other.pid });
-      expect(foreignOwners(directory)!.get('blank')?.pid).toBe(other.pid);
+      expect(foreignOwners(directory)!.has('blank')).toBe(true);
       expect(claimSession('blank', directory)).toMatchObject({ pid: other.pid });
     } finally {
       exists.mockRestore();
@@ -1087,7 +1087,7 @@ describe('session ownership', () => {
     writeFileSync(path.join(owners, 'asked.1'), JSON.stringify({ pid: process.ppid, startedAt: 'Tue Jan  2 00:00:00 2001' }));
     const describeNow = processStart.describeProcesses;
     let asked = false;
-    const describe = spyOn(processStart, 'describeProcesses').mockImplementation((pids, timeoutMs) => {
+    const describe = spyOn(processStart, 'describeProcesses').mockImplementation(pids => {
       if (!asked && pids.includes(process.ppid)) {
         asked = true;
         // While `ps` ran, another window took the session over (2) and let
@@ -1095,7 +1095,7 @@ describe('session ownership', () => {
         writeFileSync(path.join(owners, 'asked.3'), readFileSync(path.join(owners, 'other-asked.1')));
         unlinkSync(path.join(owners, 'asked.1'));
       }
-      return describeNow(pids, timeoutMs);
+      return describeNow(pids);
     });
     const create = spyOn(atomicJson, 'createJson');
     try {

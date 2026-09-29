@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
 // What can be told of a running process from outside it. `started` is the
@@ -62,17 +62,17 @@ function describeFromProc(pids: readonly number[]): Map<number, ProcessInfo> {
 // `ps` prints the start in the time zone it runs in, so it is asked in UTC: a
 // window in another zone, or one whose zone has changed since, is the same
 // process.
-function describeFromPs(pids: readonly number[], timeoutMs: number): Map<number, ProcessInfo> {
+function psArguments(pids: readonly number[]): string[] {
+  return ['-o', 'pid=,stat=,lstart=', '-p', pids.join(',')];
+}
+
+function psOptions() {
+  return { encoding: 'utf8' as const, timeout: PS_TIMEOUT_MS, killSignal: 'SIGKILL' as const, env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } };
+}
+
+function parsePs(stdout: string): Map<number, ProcessInfo> {
   const found = new Map<number, ProcessInfo>();
-  const result = spawnSync('ps', ['-o', 'pid=,stat=,lstart=', '-p', pids.join(',')], {
-    encoding: 'utf8',
-    timeout: timeoutMs,
-    killSignal: 'SIGKILL',
-    env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
-  });
-  // Not run, or not answered in time: nothing is known of any of them.
-  if (result.error) return found;
-  for (const line of result.stdout.split('\n')) {
+  for (const line of stdout.split('\n')) {
     const fields = /^\s*(\d+)\s+(\S+)\s+(.+?)\s*$/.exec(line);
     if (fields) found.set(Number(fields[1]), { started: fields[3], zombie: fields[2].startsWith('Z') });
   }
@@ -82,7 +82,21 @@ function describeFromPs(pids: readonly number[], timeoutMs: number): Map<number,
 // The processes among `pids` that can be described. A pid missing from the
 // result was not looked at successfully, which is not the same as not running:
 // the caller decides what it means (see `stillRunning` in `sessionOwners.ts`).
-export function describeProcesses(pids: readonly number[], timeoutMs: number = PS_TIMEOUT_MS): Map<number, ProcessInfo> {
+// `ps` not run, or not answered in time, describes none of them.
+export function describeProcesses(pids: readonly number[]): Map<number, ProcessInfo> {
   if (pids.length === 0) return new Map();
-  return process.platform === 'linux' ? describeFromProc(pids) : describeFromPs(pids, timeoutMs);
+  if (process.platform === 'linux') return describeFromProc(pids);
+  const result = spawnSync('ps', psArguments(pids), psOptions());
+  return result.error ? new Map() : parsePs(result.stdout);
+}
+
+// The same, without holding up the thread that reads input while `ps` runs:
+// for the refresh, which asks every 1.5 s, where a `ps` that hangs would
+// otherwise freeze the window for a second at every look.
+export function describeProcessesInBackground(pids: readonly number[]): Promise<Map<number, ProcessInfo>> {
+  if (pids.length === 0) return Promise.resolve(new Map());
+  if (process.platform === 'linux') return Promise.resolve(describeFromProc(pids));
+  return new Promise(resolve => {
+    execFile('ps', psArguments(pids), psOptions(), (error, stdout) => resolve(error ? new Map() : parsePs(stdout)));
+  });
 }

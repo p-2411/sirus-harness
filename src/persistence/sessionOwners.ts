@@ -2,7 +2,7 @@ import { readdirSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { dataDirectory } from '../dataDirectory';
 import { createJson, readJson, removeAbandonedTemporaries, writeJson } from './atomicJson';
-import { describeProcesses, processExists } from './processStart';
+import { describeProcesses, describeProcessesInBackground, processExists, type ProcessInfo } from './processStart';
 
 // Which Sirus window a session belongs to. Windows are processes that share
 // one data directory, and a session is changed by one of them at a time, the
@@ -106,6 +106,14 @@ function remember(owner: Window, verdict: 'running' | 'gone'): void {
 // what may be taken from earlier looks: that an owner is gone always, that it
 // is running only for the refresh.
 function stillRunning(owners: readonly SessionOwner[], recall: 'gone' | 'running and gone'): SessionOwner[] {
+  const look = lookAtOwners(owners, recall);
+  return look.judge(describeProcesses(look.pids));
+}
+
+// What can be told of the owners without describing their processes, and
+// what is made of them once the rest are: `stillRunning` in two steps, so
+// that the refresh can describe them without holding up the window.
+function lookAtOwners(owners: readonly SessionOwner[], recall: 'gone' | 'running and gone') {
   const running = new Set<SessionOwner>();
   const unknown: Window[] = [];
   for (const owner of owners) {
@@ -115,14 +123,18 @@ function stillRunning(owners: readonly SessionOwner[], recall: 'gone' | 'running
     else if (recall === 'running and gone' && verdictOn(owner) === 'running') running.add(owner);
     else unknown.push(owner);
   }
-  const info = describeProcesses([...new Set(unknown.map(owner => owner.pid))]);
-  for (const owner of unknown) {
-    const seen = info.get(owner.pid);
-    const alive = !seen || (!seen.zombie && (owner.startedAt === '' || owner.startedAt === seen.started));
-    if (seen) remember(owner, alive ? 'running' : 'gone');
-    if (alive) running.add(owner);
-  }
-  return owners.filter(owner => running.has(owner));
+  return {
+    pids: [...new Set(unknown.map(owner => owner.pid))],
+    judge(info: ReadonlyMap<number, ProcessInfo>): SessionOwner[] {
+      for (const owner of unknown) {
+        const seen = info.get(owner.pid);
+        const alive = !seen || (!seen.zombie && (owner.startedAt === '' || owner.startedAt === seen.started));
+        if (seen) remember(owner, alive ? 'running' : 'gone');
+        if (alive) running.add(owner);
+      }
+      return owners.filter(owner => running.has(owner));
+    },
+  };
 }
 
 function ownerIn(value: unknown): Window | null {
@@ -194,10 +206,36 @@ function newestClaims(directory: string, only?: string): Map<string, Claim> | nu
     if (only !== undefined && file.id !== only) continue;
     if (file.generation > (newest.get(file.id)?.generation ?? 0)) newest.set(file.id, file);
   }
-  return new Map([...newest].map(([id, file]) => [id, { ...file, owner: claimIn(readJson(file.path)) }]));
+  if (only === undefined) forgetReleasesGone(directory, newest);
+  return new Map([...newest].map(([id, file]) => [id, { ...file, owner: ownerOf(file.path) }]));
+}
+
+// The claim files found to be releases, by path. A release is never written
+// over, only removed (see the top of this file), so what one says it says for
+// as long as it is there, and the refresh does not read every session's
+// release again at every look; a claim that names a window is read each time,
+// since it may be let go of. A session's claims are all removed only when it
+// is deleted, after which a claim made again of the same name could be taken
+// for the release remembered here: the session is gone by then.
+const releases = new Set<string>();
+
+// Once a look at every claim has found a release is no longer the newest of
+// its session, it is about to be removed and is never read again.
+function forgetReleasesGone(directory: string, newest: ReadonlyMap<string, ClaimFile>): void {
+  const current = new Set([...newest.values()].map(file => file.path));
+  const here = ownersDirectory(directory) + path.sep;
+  for (const file of releases) if (file.startsWith(here) && !current.has(file)) releases.delete(file);
+}
+
+function ownerOf(file: string): SessionOwner | null {
+  if (releases.has(file)) return null;
+  const owner = claimIn(readJson(file));
+  if (!owner) releases.add(file);
+  return owner;
 }
 
 function removeClaim(file: string): void {
+  releases.delete(file);
   try {
     unlinkSync(file);
   } catch {
@@ -382,18 +420,39 @@ export function foreignOwner(id: string, directory: string = dataDirectory()): S
   return newest?.owner && !isMine(newest, directory, me) && stillRunning([newest.owner], 'gone').length > 0 ? newest.owner : null;
 }
 
-// Every session another window that is still running owns, in one look at the
-// directory and at most one at the processes, for the sidebar and the refresh
-// to read, or null when the claims could not be read. An owner found running
-// before is taken to be running while its pid is in use (see `described`).
-export function foreignOwners(directory: string = dataDirectory()): Map<string, SessionOwner> | null {
-  const me = thisWindow();
+// The id of every session another window that is still running owns, in one
+// look at the directory and at most one at the processes, for the sidebar and
+// the refresh to read, or null when the claims could not be read. An owner
+// found running before is taken to be running while its pid is in use (see
+// `described`).
+export function foreignOwners(directory: string = dataDirectory()): Set<string> | null {
+  const look = lookAtOthersClaims(directory);
+  return look && look.judge(describeProcesses(look.pids));
+}
+
+// The same, for the refresh: `ps` runs without holding up the window.
+export async function foreignOwnersInBackground(directory: string = dataDirectory()): Promise<Set<string> | null> {
+  const look = lookAtOthersClaims(directory);
+  return look && look.judge(await describeProcessesInBackground(look.pids));
+}
+
+function lookAtOthersClaims(directory: string) {
+  // This window goes by its pid alone where its start is not known yet,
+  // rather than asking `ps`: a claim that names its pid and another start was
+  // made by a process that has ended, which is no window running elsewhere.
+  const me = self ?? { pid: process.pid, startedAt: '' };
   const claims = newestClaims(directory);
   if (!claims) return null;
   const claimed = [...claims].flatMap(([id, claim]) =>
     claim.owner && !isMine(claim, directory, me) ? [[id, claim.owner] as const] : []);
-  const running = new Set(stillRunning(claimed.map(([, owner]) => owner), 'running and gone'));
-  return new Map(claimed.filter(([, owner]) => running.has(owner)));
+  const look = lookAtOwners(claimed.map(([, owner]) => owner), 'running and gone');
+  return {
+    pids: look.pids,
+    judge(info: ReadonlyMap<number, ProcessInfo>): Set<string> {
+      const running = new Set(look.judge(info));
+      return new Set(claimed.filter(([, owner]) => running.has(owner)).map(([id]) => id));
+    },
+  };
 }
 
 // A deleted session has nothing left to own.
