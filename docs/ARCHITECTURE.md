@@ -447,8 +447,10 @@ while `/agents` keeps listing every run nobody has dismissed. A worker goes by t
 all of these and on its approval prompts. In the history, `ChatMessage.tsx` lets the
 SpawnAgent row follow the run it started and keeps it out of the groups of ordinary calls. The
 row is laid out like Claude Code's Agent row: the worker and its task, then how the run stands
-(`runSummary`, "Done (3 tool uses · 24k tokens · 16s)"), then the report the session set as
-the call's output, whole and as Markdown, open already once the run has ended. A spawn that
+(`runSummary`, "Working (2 tool uses) · Read greet.ts" with the latest call, then "Done (3
+tool uses · 24k tokens · 16s)"). Like every tool row it stays folded until clicked; opened, it
+shows the task in full while the run works, and once the run has ended the report the session
+set as the call's output, whole and as Markdown. A spawn that
 started no worker shows the tool's error instead. How every other call reads is
 `frontend/chat/toolCalls.ts`: its line (the kind's verb unless the vendor's title has one,
 Sirus's own tools by their `label`), the change it made as a numbered line diff, why it
