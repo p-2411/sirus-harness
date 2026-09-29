@@ -1,5 +1,24 @@
 # Agent instructions
 
+## Fix the cause, not the symptom
+
+Fixes should be architectural, not patches. Find out why the problem could
+happen at all, and change the design so that kind of problem can't come back,
+rather than covering the one case someone noticed.
+
+1. Find the root cause before changing code, and name it in your report.
+2. Remove the condition that made the bug possible: a single source of truth
+   instead of two copies, a measured value instead of a guessed constant, a
+   shared component instead of a hand-made duplicate. Don't add a special
+   case, a magic number, a retry or a guard at the point where it failed.
+   For example, a working agent's tab in the phone app cut its name to "s…us"
+   because the tab reserved a fixed 19 points for its mark. Raising the
+   constant would have patched it; measuring each mark's real width fixed it.
+3. Look for the same mistake elsewhere, and fix those places too or list them.
+4. If the proper fix is too big for the task at hand, make the smallest safe
+   fix, say plainly that it's a patch, and describe the architectural fix
+   that's still needed.
+
 ## Phone app issues: trace them back to the TUI
 
 The iPhone app (`ios/SirusRemote`) was ported from the terminal interface
