@@ -9,11 +9,21 @@ type Window = ReturnType<typeof Bun.spawn>;
 // commands on its input until it exits or is killed.
 function windowProgram(id: string, directory: string): string {
   return `
-    import { claimSession } from ${JSON.stringify(OWNERS)};
-    import { deleteSessionSnapshot } from ${JSON.stringify(SESSIONS)};
-    console.log(claimSession(${JSON.stringify(id)}, ${JSON.stringify(directory)}) === null ? 'claimed' : 'refused');
+    import { claimSession, releaseSession } from ${JSON.stringify(OWNERS)};
+    import { deleteSessionSnapshot, loadSessionSnapshot, saveSessionSnapshot } from ${JSON.stringify(SESSIONS)};
+    const directory = ${JSON.stringify(directory)};
+    console.log(claimSession(${JSON.stringify(id)}, directory) === null ? 'claimed' : 'refused');
     for await (const line of console) {
-      if (line.startsWith('delete ')) console.log(deleteSessionSnapshot(line.slice(7), ${JSON.stringify(directory)}) ? 'deleted' : 'kept');
+      const [command, id, ...rest] = line.split(' ');
+      if (command === 'delete') console.log(deleteSessionSnapshot(id, directory) ? 'deleted' : 'kept');
+      if (command === 'rename') {
+        const snapshot = loadSessionSnapshot(id, directory);
+        console.log(snapshot && saveSessionSnapshot({ ...snapshot, name: rest.join(' ') }, directory) ? 'saved' : 'refused');
+      }
+      if (command === 'release') {
+        releaseSession(id, directory);
+        console.log('released');
+      }
     }
   `;
 }
@@ -28,7 +38,8 @@ async function nextLine(window: Window): Promise<string> {
 // Another Sirus window, as far as session ownership goes: a process of its own
 // that claims a session in the data directory and keeps it until it exits or
 // is killed, which is what leaves a crashed window's claim behind. It can be
-// told to delete a session, as its owner may (see `deleteFrom`), and `env`
+// told to delete, rename or let go of a session, as its owner may (see
+// `deleteFrom`, `renameFrom` and `letGoFrom`), and `env`
 // sets what it runs with, for a window in another time zone.
 export async function otherWindow(
   id: string,
@@ -44,12 +55,28 @@ export async function otherWindow(
   return child;
 }
 
+async function tell(window: Window, command: string): Promise<string> {
+  const input = window.stdin as import('bun').FileSink;
+  input.write(`${command}\n`);
+  await input.flush();
+  return nextLine(window);
+}
+
 // The window that owns a session deletes it, and says whether it was deleted.
 export async function deleteFrom(window: Window, id: string): Promise<boolean> {
-  const input = window.stdin as import('bun').FileSink;
-  input.write(`delete ${id}\n`);
-  await input.flush();
-  return await nextLine(window) === 'deleted';
+  return await tell(window, `delete ${id}`) === 'deleted';
+}
+
+// The window that owns a session renames it and saves it, and says whether the
+// save was written.
+export async function renameFrom(window: Window, id: string, name: string): Promise<boolean> {
+  return await tell(window, `rename ${id} ${name}`) === 'saved';
+}
+
+// The window that owns a session lets go of it and goes on running, as one
+// does when it leaves an idle session for another.
+export async function letGoFrom(window: Window, id: string): Promise<void> {
+  await tell(window, `release ${id}`);
 }
 
 // A window that dies without letting go of anything.

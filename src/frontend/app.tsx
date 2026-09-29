@@ -11,6 +11,7 @@ import {
   saveSessionSnapshot,
   saveSessionMetadata,
   deleteSessionSnapshot,
+  type LoadedSnapshot,
   type PersistedSessions,
 } from "../persistence/sessions";
 import { SessionRevisions } from "../persistence/sessionRevisions";
@@ -118,8 +119,9 @@ function sameSessions(left: readonly Session[], right: readonly Session[]): bool
 }
 
 export default function App({ launchDirectory = process.cwd(), startup }: { launchDirectory?: string; startup?: CliOptions }) {
-  // What this window last saved or read of each session's file. Whether
-  // another window changed a session is answered by this alone.
+  // What this window last saved or read of each session's file, and how it
+  // read it. Whether another window changed a session, and whether a copy is
+  // what the window goes on from, are answered by this alone.
   const diskRevisions = useRef(new SessionRevisions());
   const savedVersions = useRef(new WeakMap<Session, number>());
   const savedSnapshots = useRef(new WeakMap<Session, SavedState>());
@@ -129,9 +131,6 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   // Sessions being selected: claimed already, on screen once the selection has
   // finished reading them.
   const selecting = useRef(new Set<string>());
-  // Copies read while another window was running the session, whose open tool
-  // calls were left open. Once this window owns the session they are read again.
-  const liveCopies = useRef(new WeakSet<Session>());
   // Copies that changed while this window had no right to write them. They are
   // never saved, and are read again from the file once nothing runs in them.
   const disowned = useRef(new WeakSet<Session>());
@@ -141,6 +140,18 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     savedVersions.current.set(session, session.getVersion());
     savedSnapshots.current.set(session, state);
   };
+  // Whether this window goes on from its copy of a session, by the one rule
+  // for it (`SessionRevisions.isCurrent`), for when the window has just taken
+  // the session or is selecting it: undefined when the copy is what reading
+  // the file now would give, else the file read again, live when another
+  // window is running the session. Null when the file is gone or cannot be
+  // read. A copy whose changes were dropped is never gone on from.
+  const readIfOutOfDate = (session: Session, live: boolean, notices: string[] = []): LoadedSnapshot | null | undefined => {
+    const id = session.getId();
+    const revision = loadSessionRevision(id);
+    if (revision !== null && !disowned.current.has(session) && diskRevisions.current.isCurrent(id, revision, live)) return undefined;
+    return loadSessionSnapshotWithRevision(id, undefined, launchDirectory, notices, live);
+  };
   // The sessions another window that is still running owns. Which ones this
   // window owns is `sessionOwners`' to say (`holdsSession`), and `ownership`
   // below is how the screen hears of it.
@@ -148,15 +159,12 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   const [workspace, setWorkspace] = useState(() => {
     const saved = loadSessionSnapshots(undefined, launchDirectory, new Set(elsewhere.keys()));
     initialNotices.current = saved.notices ?? [];
-    for (const [id, revision] of saved.revisions) diskRevisions.current.record(id, revision);
+    for (const [id, revision] of saved.revisions) diskRevisions.current.read(id, revision, elsewhere.has(id));
     const initial = createWorkspace({
       sessions: saved.snapshots.map(snapshot => Session.fromSnapshot(snapshot)),
       selectedSessionId: saved.selectedSessionId,
     }, launchDirectory);
-    for (const session of initial.sessions) {
-      markSaved(session);
-      if (elsewhere.has(session.getId())) liveCopies.current.add(session);
-    }
+    for (const session of initial.sessions) markSaved(session);
     const eligible = initial.sessions.filter(session => session.getDirectory() === launchDirectory);
     if (startup?.continueSession) initial.selectedSession = eligible.sort((a, b) => b.getLastActivity() - a.getLastActivity())[0] ?? null;
     if (startup?.resume) {
@@ -169,16 +177,17 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     // What this window opens on is its own if no other window has it: the
     // session it resumes, and the ones an earlier run left serving /rc. A
     // session another window has stays on screen, read-only. Once claimed a
-    // session is read again, since its last owner may have saved after the
-    // first read, and what this window holds it goes on to write.
+    // session is read again if the copy is not what the window goes on from:
+    // its last owner may have saved after the first read, or been running it
+    // then, and what this window holds it goes on to write.
     initial.sessions = initial.sessions.map(session => {
       if (session !== initial.selectedSession && !session.isRemote()) return session;
       if (claimSession(session.getId()) !== null) return session;
-      const fresh = loadSessionSnapshotWithRevision(session.getId(), undefined, launchDirectory);
-      if (!fresh || (fresh.revision === saved.revisions.get(session.getId()) && !liveCopies.current.has(session))) return session;
+      const fresh = readIfOutOfDate(session, false);
+      if (!fresh) return session;
       const rebuilt = Session.fromSnapshot(fresh.snapshot);
       markSaved(rebuilt);
-      diskRevisions.current.record(session.getId(), fresh.revision);
+      diskRevisions.current.read(session.getId(), fresh.revision, false);
       if (initial.selectedSession === session) initial.selectedSession = rebuilt;
       void session.dispose();
       return rebuilt;
@@ -318,7 +327,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   // A copy this window is about to replace with its file: it was read while
   // another window ran the session, or its changes were dropped. It is shown,
   // but nothing is typed into it in the meantime.
-  const isStale = (session: Session) => liveCopies.current.has(session) || disowned.current.has(session);
+  const isStale = (session: Session) => diskRevisions.current.readLive(session.getId()) || disowned.current.has(session);
 
   // Whether this window may change the session from this copy: it owns the
   // session, and the copy is what it goes on from.
@@ -369,38 +378,36 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       else disown(session, `${session.getName()} is open in another Sirus window, so the change made here was dropped.`);
       return false;
     }
-    const written = writeClaimed(session, snapshot, state, wasHeld);
+    const written = writeClaimed(session, snapshot, state);
     if (!wasHeld) releaseAfterSave(session);
     return written;
   };
 
   // The write of a session this window holds, and whether its file matches it.
-  const writeClaimed = (session: Session, snapshot: SessionSnapshot, state: SavedState, wasHeld: boolean): boolean => {
+  const writeClaimed = (session: Session, snapshot: SessionSnapshot, state: SavedState): boolean => {
     const id = session.getId();
     if (diskRevisions.current.knows(id) && loadSessionRevision(id) === null) {
       removedIds.current.add(id);
       setStorageNotice(`${session.getName()} was removed by another window. The copy in memory will not recreate it.`);
       return true;
     }
-    // A copy read while another window ran the session shows the calls that
-    // window was running as still going, and would leave them so in the file.
-    // It is read again, as the file has it, before it may be written, whether
-    // or not the session is this window's by now.
-    if (liveCopies.current.has(session)) {
-      disown(session, `${session.getName()} was open in another Sirus window when this copy was read, so the change made here was dropped.`);
-      return false;
-    }
-    // A session this window did not hold may have been changed by whichever
-    // window had it since this copy was read, and this copy would replace that.
+    // A write replaces the file only at the revision this copy was read or
+    // last saved at. A session this window has held all along is always at
+    // it, since nothing else writes it; one it has just claimed may have been
+    // saved by the window that had it since this copy was read, and this copy
+    // would replace that. A copy read live whose file has not changed since
+    // holds what the file holds, its open calls included, and is written like
+    // any other: it is read again once it is not what reading the file would
+    // give (see `SessionRevisions.saved`).
     const onDisk = loadSessionRevision(id);
-    if (!wasHeld && onDisk !== null && diskRevisions.current.changedElsewhere(id, onDisk)) {
+    if (onDisk !== null && diskRevisions.current.changedElsewhere(id, onDisk)) {
       disown(session, `${session.getName()} was changed in another Sirus window, so the change made here was dropped.`);
       return false;
     }
     const revision = saveSessionSnapshot(snapshot);
     if (revision) {
       markSaved(session, state);
-      diskRevisions.current.record(id, revision);
+      diskRevisions.current.saved(id, revision);
     } else setStorageNotice(`Could not save ${session.getName()}. Your conversation is still in memory.`);
     return revision !== null;
   };
@@ -492,7 +499,6 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     retiredSessions.current.add(old);
     const replacement = old.dispose().then(() => {
       const session = Session.fromSnapshot(snapshot);
-      if (live) liveCopies.current.add(session);
       // What the file holds, before the reader's own place in it is put back.
       const inFile = describeSnapshot(session.toSnapshot());
       // A copy on screen follows its owner's saves, and the reader's own place
@@ -506,7 +512,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       // a window that comes to own the session saves its own place with its
       // first save.
       markSaved(session, inFile);
-      diskRevisions.current.record(snapshot.id, revision);
+      diskRevisions.current.read(snapshot.id, revision, live);
       return session;
     });
     replacements.current.set(old, replacement);
@@ -517,7 +523,8 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   // window owns keeps its own state, since nothing else writes its file. Any
   // other, the one on screen included, is a copy of its file and follows it.
   // The look at the directory reads no session: only a file whose revision is
-  // not the one this window last saved or read is loaded.
+  // not the one this window last saved or read, or that is to be read another
+  // way than it was, is loaded.
   useEffect(() => {
     let refreshing = false;
     let disposed = false;
@@ -536,16 +543,19 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
         const notices: string[] = [];
         const previous = currentWorkspace.current;
         const byId = new Map(previous.sessions.map(session => [session.getId(), session]));
+        const replacing = new Map<Session, Promise<Session>>();
         const restored = new Map<Session, Session>();
         const added: Session[] = [];
         const unreadable = new Set<string>();
-        // Whether a session in memory is to be replaced by its file: a copy of
-        // someone else's session whose file changed, one whose changes were
-        // dropped, or one read while its owner was running it that no window
-        // runs now, whose open tool calls no one is running any more.
+        // Whether a session in memory is to be replaced by its file: its
+        // changes were dropped, or it is not what reading the file now would
+        // give (see `SessionRevisions.isCurrent`). A copy of someone else's
+        // session is replaced when they save it, and when they start or stop
+        // running it. One this window holds is what its file holds, as nothing
+        // else writes it, unless the window has only just taken it over here
+        // or it was read live and saved as it was read.
         const outOfDate = (old: Session, revision: string) => disowned.current.has(old)
-          || (liveCopies.current.has(old) && !owners.has(old.getId()))
-          || (!owned.has(old.getId()) && diskRevisions.current.changedElsewhere(old.getId(), revision));
+          || !diskRevisions.current.isCurrent(old.getId(), revision, owners.has(old.getId()));
         for (const [id, revision] of revisions) {
           if (removedIds.current.has(id)) continue;
           const old = byId.get(id);
@@ -559,15 +569,18 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
             unreadable.add(id);
             continue;
           }
-          if (old) restored.set(old, await replaceSession(old, loaded.snapshot, loaded.revision, live));
+          // Each copy is retired as soon as it is judged out of date, before
+          // anything else runs: a session just taken over is this window's to
+          // write, and its old copy must not be written in the meantime.
+          if (old) replacing.set(old, replaceSession(old, loaded.snapshot, loaded.revision, live));
           else {
             const session = Session.fromSnapshot(loaded.snapshot);
             markSaved(session);
-            diskRevisions.current.record(id, loaded.revision);
-            if (live) liveCopies.current.add(session);
+            diskRevisions.current.read(id, loaded.revision, live);
             added.push(session);
           }
         }
+        for (const [old, replacement] of replacing) restored.set(old, await replacement);
         if (notices.length) setStorageNotice(notices.join('\n'));
         // A session whose file is gone, or cannot be read, is dropped unless
         // this window owns it, in which case its own save decides what to do.
@@ -642,9 +655,9 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       let selected = session;
       if (!wasHeld) {
         const notices: string[] = [];
-        const loaded = loadSessionSnapshotWithRevision(id, undefined, launchDirectory, notices, owner !== null);
+        const loaded = readIfOutOfDate(session, owner !== null, notices);
         if (notices.length) setStorageNotice(notices.join('\n'));
-        if (!loaded && !session.isEmpty()) {
+        if (loaded === null && !session.isEmpty()) {
           removedIds.current.add(id);
           // Its claims go with the session where it is gone, and no other
           // window has it. A file that cannot be read is not gone, and the
@@ -659,13 +672,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
           setWorkspace(current => ({ ...current, sessions: current.sessions.filter(item => item !== session) }));
           return;
         }
-        // A copy read while its owner was running it, or whose changes were
-        // dropped, is not what this window goes on from even if the file has
-        // not changed since.
-        const outOfDate = disowned.current.has(session) || (owner === null && liveCopies.current.has(session));
-        if (loaded && (outOfDate || diskRevisions.current.changedElsewhere(id, loaded.revision))) {
-          selected = await replaceSession(session, loaded.snapshot, loaded.revision, owner !== null);
-        }
+        if (loaded) selected = await replaceSession(session, loaded.snapshot, loaded.revision, owner !== null);
       }
       refreshElsewhere();
       setResumeQuery(null);
