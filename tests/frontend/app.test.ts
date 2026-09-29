@@ -1654,6 +1654,32 @@ describe('session ownership in a window', () => {
     }
   });
 
+  scenario('reads a file it could not list again only once it has changed', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    saveSessionSnapshots([mine], null);
+    const broken = join(directory, 'sessions', 'session-broken.json');
+    writeFileSync(broken, '{ not json');
+    const refresh = holdRefresh();
+    const reads = spyOn(sessionFile, 'loadSavedSession');
+    const readsOfBroken = () => reads.mock.calls.filter(([id]) => id === 'broken').length;
+    const window = mountApp(directory, mine.id);
+    try {
+      await window.flush();
+      for (let look = 0; look < 3; look++) await refresh.look();
+      expect(readsOfBroken()).toBe(1);
+      // Mended, it is read again and listed.
+      writeFileSync(broken, JSON.stringify(snapshotOf('broken', 'Mended')));
+      await refresh.look();
+      await window.flush();
+      expect(readsOfBroken()).toBe(2);
+      expect(window.screen()).toContain('Mended');
+    } finally {
+      reads.mockRestore();
+      window.close();
+      refresh.restore();
+    }
+  });
+
   scenario('keeps saying claims are not kept beside other notices, and stops once one is kept again', async () => {
     mkdirSync(join(directory, 'sessions'), { recursive: true });
     writeFileSync(join(directory, 'sessions', 'session-broken.json'), '{ not json');

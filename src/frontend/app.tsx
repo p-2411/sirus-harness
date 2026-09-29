@@ -162,6 +162,9 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   // Sessions being claimed and read, not yet in the workspace, and the open
   // under way for each.
   const opening = useRef(new Map<string, Promise<Session | null>>());
+  // The revision of each file the refresh read and could not list, which it
+  // reads again only once that moves: it has said why once already.
+  const unlisted = useRef(new Map<string, string>());
   const initialNotices = useRef<string[]>([]);
   const markSaved = (session: Session) => {
     savedVersions.current.set(session, session.getVersion());
@@ -629,9 +632,18 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
         const listing: SavedSession[] = [];
         const reread = (id: string, old?: SavedSession) => {
           if (held.has(id) || opening.current.has(id)) return;
-          const item = old && old.revision === revisions.get(id) ? old : loadSavedSession(id, undefined, launchDirectory, notices);
+          const revision = revisions.get(id)!;
+          if (old?.revision === revision) {
+            listing.push(old);
+            return;
+          }
+          if (unlisted.current.get(id) === revision) return;
+          const item = loadSavedSession(id, undefined, launchDirectory, notices);
           if (item) listing.push(item);
+          if (item) unlisted.current.delete(id);
+          else unlisted.current.set(id, revision);
         };
+        for (const id of unlisted.current.keys()) if (!revisions.has(id)) unlisted.current.delete(id);
         for (const old of previous.saved) if (revisions.has(old.getId())) reread(old.getId(), old);
         const known = new Set(previous.saved.map(item => item.getId()));
         for (const id of revisions.keys()) if (!known.has(id)) reread(id);
