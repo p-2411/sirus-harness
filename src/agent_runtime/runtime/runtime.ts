@@ -397,7 +397,10 @@ export function toolCallBlockFrom(call: ToolCall | ToolCallUpdate, existing?: To
     locations: [],
     content: [],
   };
-  const content = toolContent(call.content, call.locations);
+  // An update leaves out the fields that have not changed since the last
+  // report of the call, locations included, so a diff it carries is placed
+  // by the locations the call already has.
+  const content = toolContent(call.content, call.locations ?? base.locations);
   const locations = toolLocations(call.locations);
   return {
     ...base,

@@ -60,10 +60,10 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.81.2",
+    "@agentclientprotocol/claude-agent-acp": "0.84.0",
     "@agentclientprotocol/codex-acp": "1.13.1",
-    "@agentclientprotocol/sdk": "1.5.0",
-    "@anthropic-ai/claude-agent-sdk": "0.3.280",
+    "@agentclientprotocol/sdk": "1.5.1",
+    "@anthropic-ai/claude-agent-sdk": "0.3.284",
     "@huggingface/transformers": "^4.2.0",
     "@modelcontextprotocol/sdk": "^1.29",
     "bun": "^1.4.0",
