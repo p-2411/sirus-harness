@@ -1,4 +1,5 @@
 import type { Session } from '../agent_runtime/session';
+import { UNREADABLE } from './atomicJson';
 import { claimSession } from './sessionOwners';
 import { loadSessionRevision, saveSessionSnapshot, type SaveRefusal } from './sessions';
 
@@ -56,12 +57,16 @@ export class SessionSaves {
     }
     const id = session.getId();
     // The disk says whether the file is gone, every time: a look that could
-    // not tell must not leave the session unsaved for good.
-    if (this.knows(id) && loadSessionRevision(id) === null) return 'removed';
+    // not tell must not leave the session unsaved for good, nor be taken for
+    // the file being gone.
+    const before = loadSessionRevision(id);
+    if (before === UNREADABLE) return { refused: 'file unreadable' };
+    if (this.knows(id) && before === null) return 'removed';
     const owner = claimSession(id);
     if (owner === 'unreadable') return { refused: 'owners unreadable' };
     if (owner) return 'taken';
     const onDisk = loadSessionRevision(id);
+    if (onDisk === UNREADABLE) return { refused: 'file unreadable' };
     // A file the window has never read or written counts as changed.
     if (onDisk !== null && this.revisions.get(id) !== onDisk) return 'changed';
     const written = saveSessionSnapshot(snapshot);

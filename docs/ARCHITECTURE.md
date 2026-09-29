@@ -519,10 +519,13 @@ there and cannot be listed says nothing either: `claimSession` and `foreignOwner
 `'unreadable'` and `foreignOwners` null, so the session is neither taken nor treated as
 free. Opening, renaming and deleting it are refused with a notice, a save waits for the
 session's next change, and `saveSessionSnapshot` and `deleteSessionSnapshot` refuse; the
-refresh skips a look at which `owners/` or `sessions/` could not be listed, with a notice,
-rather than taking it to mean that nobody owns anything or that every session was deleted.
-Whether a held session was removed outside the window is read from the disk each time,
-never remembered from an earlier look. What a look found is
+refresh skips a look at which `owners/` or `sessions/` could not be listed, or a session
+file in it could not be looked at, with a notice, rather than taking it to mean that nobody
+owns anything or that every session was deleted. Whether a held session was removed outside
+the window is read from the disk each time, never remembered from an earlier look, and a
+file that could not be looked at (`fileRevision` answers `UNREADABLE`, where only a missing
+file is null) is not taken for a removed one: a save waits for the session's next change,
+and taking the session fails without forgetting its claims. What a look found is
 remembered by pid and start: an owner found gone stays gone, and the refresh checks one found
 running from then on with a signal alone, so it describes each owner once rather than every
 1.5 s, and it asks `ps` without holding up the window (`foreignOwnersInBackground`), so a

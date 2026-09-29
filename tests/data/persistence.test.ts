@@ -15,9 +15,11 @@ import {
   saveSessionMetadata,
   saveSessionSnapshot,
   saveSessionSnapshots,
+  takeSession,
 } from '../../src/persistence/sessions';
+import { SessionSaves } from '../../src/persistence/sessionSaves';
 import { openSettings } from '../../src/persistence/settings';
-import { createJson } from '../../src/persistence/atomicJson';
+import { createJson, UNREADABLE } from '../../src/persistence/atomicJson';
 import * as atomicJson from '../../src/persistence/atomicJson';
 import {
   claimSession,
@@ -1279,7 +1281,7 @@ describe('session ownership', () => {
     expect(deleteSessionSnapshot('third', directory)).toBe(true);
     const revisions = loadSessionRevisions(directory)!;
     expect([...revisions.keys()].sort()).toEqual(['first', 'with space/and slash']);
-    expect(revisions.get('first')).toBe(loadSessionRevision('first', directory)!);
+    expect(revisions.get('first')).toBe(loadSessionRevision('first', directory) as string);
     expect(revisions.get('with space/and slash')).toBe(loadSessionSnapshots(directory).revisions.get('with space/and slash')!);
   });
 
@@ -1307,6 +1309,34 @@ describe('session ownership', () => {
       chmodSync(sessions, 0o700);
     }
     expect([...loadSessionRevisions(directory)!.keys()]).toEqual(['listed']);
+  });
+
+  test('a session file that cannot be looked at is not taken to be gone', () => {
+    const kept = session('kept');
+    expect(saveSessionSnapshot(kept, directory)).toHaveProperty('revision');
+    const revision = loadSessionRevision('kept', directory) as string;
+    const previousDataDirectory = process.env.SIRUS_DATA_DIR;
+    process.env.SIRUS_DATA_DIR = directory;
+    const saves = new SessionSaves();
+    const held = Session.fromSnapshot(kept);
+    saves.hold(held, revision);
+    held.setName('Changed here');
+    const sessions = path.join(directory, 'sessions');
+    // It can be listed, but nothing in it can be looked at.
+    chmodSync(sessions, 0o400);
+    try {
+      expect(loadSessionRevisions(directory)).toBeNull();
+      expect(loadSessionRevision('kept', directory)).toBe(UNREADABLE);
+      expect(takeSession('kept', directory)).toEqual({ failed: 'unreadable' });
+      expect(saves.save(held)).toEqual({ refused: 'file unreadable' });
+    } finally {
+      chmodSync(sessions, 0o700);
+      if (previousDataDirectory === undefined) delete process.env.SIRUS_DATA_DIR;
+      else process.env.SIRUS_DATA_DIR = previousDataDirectory;
+    }
+    // Its claim was let go of, not forgotten with the session.
+    expect(claims()).toEqual(['kept.1']);
+    expect(loadSessionRevision('kept', directory)).toBe(revision);
   });
 
   test('a window that cannot read the claims cannot tell who has a session, and neither takes it nor writes or deletes it', async () => {

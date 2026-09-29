@@ -1057,18 +1057,21 @@ describe('session ownership in a window', () => {
       await window.press('\r');
       await until(() => holdsSession(second.id), 'Second to open');
       const sessions = join(directory, 'sessions');
-      // Files can be opened in it, but it cannot be listed.
-      chmodSync(sessions, 0o300);
-      try {
+      // Files can be opened in it but it cannot be listed, or it can be
+      // listed but nothing in it can be looked at.
+      for (const mode of [0o300, 0o400]) {
+        chmodSync(sessions, mode);
+        try {
+          await refresh.look();
+          await window.flush();
+        } finally {
+          chmodSync(sessions, 0o700);
+        }
+        expect(window.screen()).toContain('Could not refresh sessions');
         await refresh.look();
         await window.flush();
-      } finally {
-        chmodSync(sessions, 0o700);
+        expect(holdsSession(first.id)).toBe(true);
       }
-      expect(window.screen()).toContain('Could not refresh sessions');
-      await refresh.look();
-      await window.flush();
-      expect(holdsSession(first.id)).toBe(true);
       built.get(first.id)!.at(-1)!.setName('First, renamed');
       await until(() => loadSessionSnapshot(first.id)?.name === 'First, renamed', 'the change to First to be saved');
     } finally {

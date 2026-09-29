@@ -72,12 +72,18 @@ function revisionOf(stat: { ino: bigint; mtimeNs: bigint; size: bigint }): strin
   return `${stat.ino}:${stat.mtimeNs}:${stat.size}`;
 }
 
-// The revision of the file as it is now, or null when there is none.
-export function fileRevision(filePath: string): string | null {
+// What a look at a file that failed says of it: nothing, neither that it is
+// there nor that it is gone, as with `readJsonFile`'s `unreadable`.
+export const UNREADABLE: unique symbol = Symbol('unreadable');
+export type Unreadable = typeof UNREADABLE;
+
+// The revision of the file as it is now, null when there is none, or
+// `UNREADABLE` when it could not be looked at.
+export function fileRevision(filePath: string): string | null | Unreadable {
   try {
     return revisionOf(statSync(filePath, { bigint: true }));
-  } catch {
-    return null;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : UNREADABLE;
   }
 }
 

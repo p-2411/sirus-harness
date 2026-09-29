@@ -22,7 +22,9 @@ import {
 } from '../agent_runtime/types';
 import type { SessionSnapshot } from '../agent_runtime/session';
 import type { WorkerRecord } from '../agent_runtime/tools/subagents';
-import { createJson, fileRevision, readJson, readJsonFile, removeAbandonedTemporaries, writeJson, writeJsonRevision } from './atomicJson';
+import {
+  createJson, fileRevision, readJson, readJsonFile, removeAbandonedTemporaries, UNREADABLE, writeJson, writeJsonRevision, type Unreadable,
+} from './atomicJson';
 import { claimSession, foreignOwner, forgetSession, ownerUnknown, releaseSession, type SessionOwner, type UnknownOwner } from './sessionOwners';
 
 // Each session file holds one conversation graph, validated on the way in and
@@ -526,6 +528,10 @@ function quarantine(file: string, directory: string, notices: string[]): void {
 // `toSnapshot`).
 export type SessionReader = 'owner' | 'view' | 'list';
 
+function couldNotRead(file: string): string {
+  return `Could not read ${file}. It was left untouched.`;
+}
+
 // A file that could not be read just now is left alone whoever reads it: the
 // read failing says nothing of what the file holds.
 function readSnapshot(file: string, directory: string, fallback: string, notices: string[], reader: SessionReader): SessionSnapshot | null {
@@ -533,7 +539,7 @@ function readSnapshot(file: string, directory: string, fallback: string, notices
   const read = readJsonFile(file);
   if (!read.ok && read.why === 'missing') return null;
   if (!read.ok && read.why === 'unreadable') {
-    notices.push(`Could not read ${file}. It was left untouched.`);
+    notices.push(couldNotRead(file));
     return null;
   }
   const parsed = read.ok ? sessionSchema.safeParse(read.value) : null;
@@ -609,7 +615,8 @@ function migrateSessions(directory: string, fallback: string, notices: string[])
 // changed at the next look, where the other order would hide that change.
 function readSnapshotAt(file: string, directory: string, fallback: string, notices: string[], reader: SessionReader): LoadedSnapshot | null {
   const revision = fileRevision(file);
-  if (revision === null) return null;
+  if (revision === UNREADABLE) notices.push(couldNotRead(file));
+  if (revision === null || revision === UNREADABLE) return null;
   const snapshot = readSnapshot(file, directory, fallback, notices, reader);
   return snapshot && snapshot.messages.length > 0 ? { snapshot, revision } : null;
 }
@@ -727,8 +734,9 @@ export function loadSavedSession(
 // The revision of every session file in the directory, by session id, from
 // the directory alone: no file is opened. This is what the refresh looks at
 // every 1.5 s, so that only the files that changed are read and parsed. Null
-// when the directory is there and could not be listed, which says nothing of
-// which sessions it holds; no directory is no sessions.
+// when the directory is there and could not be listed, or a file in it could
+// not be looked at, which says nothing of which sessions it holds; no
+// directory is no sessions, and a file gone since the listing is no session.
 export function loadSessionRevisions(directory: string = dataDirectory()): Map<string, string> | null {
   const revisions = new Map<string, string>();
   let names: string[];
@@ -742,16 +750,18 @@ export function loadSessionRevisions(directory: string = dataDirectory()): Map<s
     const id = sessionIdIn(name);
     if (id === null || listed.has(tombstoneOf(name))) continue;
     const revision = fileRevision(path.join(directory, 'sessions', name));
+    if (revision === UNREADABLE) return null;
     if (revision !== null) revisions.set(id, revision);
   }
   return revisions;
 }
 
-// Which version of a session's file is on disk, or null when there is none or
-// it was deleted. What a window last saved or read is compared with this, never
+// Which version of a session's file is on disk, null when there is none or it
+// was deleted, or `UNREADABLE` when the file could not be looked at, which
+// says neither. What a window last saved or read is compared with this, never
 // with snapshots: reading a file normalises it, so a snapshot and its own saved
 // copy do not serialise alike.
-export function loadSessionRevision(id: string, directory: string = dataDirectory()): string | null {
+export function loadSessionRevision(id: string, directory: string = dataDirectory()): string | null | Unreadable {
   if (isDeleted(id, directory)) return null;
   const revision = fileRevision(sessionPath(id, directory));
   return isDeleted(id, directory) ? null : revision;
