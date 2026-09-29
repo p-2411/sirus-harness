@@ -224,6 +224,30 @@ describe('sirus CLI', () => {
     }
   });
 
+  test('print says so where the data directory will not keep claims', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sirus-cli-unkept-'));
+    const previous = process.env.SIRUS_DATA_DIR;
+    process.env.SIRUS_DATA_DIR = directory;
+    const model = 'test-cli-unkept';
+    const owners = join(directory, 'owners');
+    mkdirSync(owners, { recursive: true });
+    chmodSync(owners, 0o500);
+    bindScriptedRuntime(model, (_input, emit) => { emit({ type: 'text', text: 'Done.' }); });
+    const errors = spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      await runPrint(parseCliArguments(['-p', '--model', model, 'hello'], directory), 'hello', () => {});
+      expect(errors.mock.calls.map(([text]) => String(text)).join('')).toContain('Sirus cannot keep track of which window has each session');
+    } finally {
+      errors.mockRestore();
+      chmodSync(owners, 0o700);
+      unbindRuntime(model);
+      stopSirusMcpServer();
+      if (previous === undefined) delete process.env.SIRUS_DATA_DIR;
+      else process.env.SIRUS_DATA_DIR = previous;
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   test('print resumes without printing earlier replies and persists a failed turn', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'sirus-cli-resume-'));
     const previous = process.env.SIRUS_DATA_DIR;

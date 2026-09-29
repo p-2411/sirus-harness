@@ -142,8 +142,17 @@ export async function runPrint(
   // would write over what it saves. The session is claimed before it is read
   // again, so what this run resumes from is what its last owner left, never
   // the copy listed before the claim.
+  // With no screen to keep it on, what a window shows while claims cannot be
+  // kept is said once, when it is first so.
+  let unkeptSaid = false;
+  const stopWatchingClaims = owners.watchClaimsKept(kept => {
+    if (kept || unkeptSaid) return;
+    unkeptSaid = true;
+    process.stderr.write(`sirus: ${owners.claimsNotKeptNotice()}\n`);
+  });
   const taken = chosen && persistence.takeSession(chosen.id, undefined, options.directory!);
   if (chosen && taken && !('loaded' in taken)) {
+    stopWatchingClaims();
     if ('failed' in taken) throw new Error(taken.failed === 'gone' ? `${chosen.name} is no longer on disk.` : `${chosen.name} could not be read.`);
     throw new Error(taken.owner === 'unreadable'
       ? `Sirus could not read which window has ${chosen.name} open. Try again, or resume another session.`
@@ -197,6 +206,7 @@ export async function runPrint(
     // A run that saved nothing leaves no session for a claim to be about.
     if (session.isEmpty()) owners.forgetSession(session.getId());
     else owners.releaseSession(session.getId());
+    stopWatchingClaims();
   }
 }
 

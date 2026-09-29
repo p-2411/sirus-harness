@@ -253,29 +253,34 @@ function sameClaim(claim: Claim, other: Claim | undefined): boolean {
     && claim.owner?.pid === other.owner?.pid && claim.owner?.startedAt === other.owner?.startedAt;
 }
 
-// The data directories whose `owners/` would not take a claim, and who is to
-// be told. A window there holds what it claims in memory only, and nothing
-// stops two windows changing one session; a save still refuses to replace a
-// file that changed since the window read it (see `persist` in `app.tsx`).
+// The data directories whose `owners/` would not take the last claim made
+// there, and who is to be told. A window there holds what it claims in memory
+// only, and nothing stops two windows changing one session; a save still
+// refuses to replace a file that changed since the window read it (see
+// `persist` in `app.tsx`). The next claim the disk takes ends it: a claim
+// that failed once, on a full disk say, says nothing of the next one.
 const unenforced = new Set<string>();
-const unenforcedListeners = new Map<(directory: string) => void, string>();
+const claimWatchers = new Map<(kept: boolean) => void, string>();
 
-function claimsNotKept(directory: string): void {
-  if (unenforced.has(directory)) return;
-  unenforced.add(directory);
-  for (const [listener, watched] of unenforcedListeners) if (watched === directory) listener(directory);
+function claimsKept(directory: string, kept: boolean): void {
+  if (unenforced.has(directory) !== kept) return;
+  if (kept) unenforced.delete(directory);
+  else unenforced.add(directory);
+  for (const [listener, watched] of claimWatchers) if (watched === directory) listener(kept);
 }
 
-// Calls `listener` once claims cannot be kept in the directory: at once if
-// that is known already, otherwise the first time a claim is not taken.
+// Calls `listener` with false when claims cannot be kept in the directory, at
+// once if that is known already, and with true when one is kept there again.
 // Returns what stops it listening.
-export function onUnenforcedClaims(listener: (directory: string) => void, directory: string = dataDirectory()): () => void {
-  if (unenforced.has(directory)) {
-    listener(directory);
-    return () => {};
-  }
-  unenforcedListeners.set(listener, directory);
-  return () => { unenforcedListeners.delete(listener); };
+export function watchClaimsKept(listener: (kept: boolean) => void, directory: string = dataDirectory()): () => void {
+  if (unenforced.has(directory)) listener(false);
+  claimWatchers.set(listener, directory);
+  return () => { claimWatchers.delete(listener); };
+}
+
+// What a window says while claims cannot be kept in the directory.
+export function claimsNotKeptNotice(directory: string = dataDirectory()): string {
+  return `Sirus cannot keep track of which window has each session in ${directory}, so it cannot stop two windows changing one session at once. A window still never saves over a session changed outside it.`;
 }
 
 // What a window can say of a session's owner when the claims could not be
@@ -338,7 +343,8 @@ export function claimSession(id: string, directory: string = dataDirectory()): S
         continue;
       }
       removeClaims(directory, id, generation);
-    } else claimsNotKept(directory);
+    }
+    claimsKept(directory, created === 'created');
     hold(id, directory, generation);
     return null;
   }

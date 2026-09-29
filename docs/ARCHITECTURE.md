@@ -529,8 +529,10 @@ session are removed when a newer one is made; the temporary file of a process th
 between writing and linking is swept by the next claim (`removeAbandonedTemporaries`, which
 recognises it by the pid in its name, as it does the ones session saves leave). Where
 `owners/` will not take a claim (no hard links, or not writable), a window holds what it
-claims in memory only, as before ownership existed, and says so once in a notice that stays
-(`onUnenforcedClaims`); the revision check before each save is then all that keeps one
+claims in memory only, as before ownership existed, and says so on a line of its own that no
+other notice replaces, for as long as it is so (`watchClaimsKept`): the next claim the disk
+takes ends it, since one that failed, on a full disk say, says nothing of the next. `--print`
+says it once on stderr. The revision check before each save is then all that keeps one
 window from saving over another's changes.
 
 A window that stops between looking and creating, for long enough that other windows claim

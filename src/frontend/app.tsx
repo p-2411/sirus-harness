@@ -20,7 +20,7 @@ import {
 } from "../persistence/sessions";
 import { SessionRevisions } from "../persistence/sessionRevisions";
 import {
-  claimSession, foreignOwners, forgetSession, onUnenforcedClaims, releaseAllSessions, releaseSession, type SessionOwner,
+  claimSession, claimsNotKeptNotice, foreignOwners, forgetSession, releaseAllSessions, releaseSession, watchClaimsKept, type SessionOwner,
   type UnknownOwner,
 } from "../persistence/sessionOwners";
 import { loadSessionDefaults, openSettings } from "../persistence/settings";
@@ -251,12 +251,12 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   // What stays up until something replaces it, and what is said once and goes:
   // the second never takes the first's place.
   const [storageNotice, setStorageNotice] = useState(initialNotices.current.join('\n'));
-  // Said once, and it stays: where the data directory will not keep claims, a
-  // window works as it did before there were owners, and nothing but the
-  // revision check before each save stands between two windows.
-  useEffect(() => onUnenforcedClaims(directory => setStorageNotice(
-    `Sirus cannot keep track of which window has each session in ${directory}, so it cannot stop two windows changing one session at once. A window still never saves over a session changed outside it.`,
-  )), []);
+  // A line of its own, up for as long as it is so: where the data directory
+  // will not keep claims, a window works as it did before there were owners,
+  // and nothing but the revision check before each save stands between two
+  // windows.
+  const [claimsNotice, setClaimsNotice] = useState('');
+  useEffect(() => watchClaimsKept(kept => setClaimsNotice(kept ? '' : claimsNotKeptNotice())), []);
   const [flash, setFlash] = useState('');
   const flashNotice = (text: string) => {
     setFlash(text);
@@ -808,6 +808,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
         if (focused) setSidebarCollapsed(false);
       }} currSession={selectedSession} selectSession={selectSession} focusDraftSession={focusDraftSession} deleteSession={deleteSession} renameSession={renameSession} collapsed={sidebarCollapsed} updateAvailable={updateAvailable} ownedElsewhere={ownedElsewhere} onRefuse={refuseElsewhere} />
       <Box flexDirection="column" flexGrow={1} flexBasis={0} minWidth={0}>
+      {claimsNotice && <Text color="yellow">{claimsNotice}</Text>}
       {storageNotice && <Text color="yellow">{storageNotice}</Text>}
       {flash && <Text color="yellow">{flash}</Text>}
       {resumeQuery !== null && <ResumePicker sessions={listings} directory={launchDirectory} initialQuery={resumeQuery} onSelect={selectSession} onClose={() => setResumeQuery(null)} ownedElsewhere={ownedElsewhere} />}

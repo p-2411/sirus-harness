@@ -1654,6 +1654,33 @@ describe('session ownership in a window', () => {
     }
   });
 
+  scenario('keeps saying claims are not kept beside other notices, and stops once one is kept again', async () => {
+    mkdirSync(join(directory, 'sessions'), { recursive: true });
+    writeFileSync(join(directory, 'sessions', 'session-broken.json'), '{ not json');
+    const mine = snapshotOf('mine', 'Mine');
+    const other = snapshotOf('other', 'Other');
+    saveSessionSnapshots([mine, other], null);
+    const owners = join(directory, 'owners');
+    mkdirSync(owners, { recursive: true });
+    chmodSync(owners, 0o500);
+    const window = mountApp(directory, mine.id);
+    try {
+      await window.flush();
+      await window.flush();
+      expect(window.screen()).toContain('Sirus cannot keep track');
+      expect(window.screen()).toContain('Could not load session-broken.json');
+      chmodSync(owners, 0o700);
+      await window.press('\u0006');
+      await window.press('Other');
+      await window.press('\r');
+      await until(() => holdsSession(other.id), 'Other to open');
+      await until(() => !window.screen().includes('Sirus cannot keep track'), 'the notice to go once a claim is kept');
+    } finally {
+      chmodSync(owners, 0o700);
+      window.close();
+    }
+  });
+
   scenario('says so where the data directory will not keep claims, and works on as before', async () => {
     const mine = snapshotOf('mine', 'Mine');
     saveSessionSnapshots([mine], null);

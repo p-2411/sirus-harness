@@ -971,25 +971,31 @@ describe('session ownership', () => {
     expect(claims()).toEqual(['garbled.1', 'mine.1']);
   });
 
-  test('says once, and at once to a listener that comes later, that the disk will not keep claims, and holds sessions in memory', () => {
+  test('says once, and at once to a listener that comes later, that the disk will not keep claims, holds sessions in memory, and says when it keeps one again', () => {
     const owners = path.join(directory, 'owners');
     mkdirSync(owners, { recursive: true });
     chmodSync(owners, 0o500);
+    const told: boolean[] = [];
+    const stop = sessionOwners.watchClaimsKept(kept => told.push(kept), directory);
     try {
-      let told = 0;
-      const stop = sessionOwners.onUnenforcedClaims(() => told++, directory);
       expect(claimSession('first', directory)).toBeNull();
       expect(claimSession('second', directory)).toBeNull();
       expect(holdsSession('first', directory)).toBe(true);
       expect(holdsSession('second', directory)).toBe(true);
-      expect(told).toBe(1);
-      stop();
-      let late = 0;
-      sessionOwners.onUnenforcedClaims(() => late++, directory)();
-      expect(late).toBe(1);
+      expect(told).toEqual([false]);
+      const late: boolean[] = [];
+      sessionOwners.watchClaimsKept(kept => late.push(kept), directory)();
+      expect(late).toEqual([false]);
     } finally {
       chmodSync(owners, 0o700);
     }
+    // A claim that failed once says nothing of the next.
+    expect(claimSession('third', directory)).toBeNull();
+    expect(told).toEqual([false, true]);
+    const later: boolean[] = [];
+    sessionOwners.watchClaimsKept(kept => later.push(kept), directory)();
+    expect(later).toEqual([]);
+    stop();
   });
 
   test('the refresh describes a live owner once while its claim stays as it is, a claim or a save afresh, and a dead one never again', async () => {
