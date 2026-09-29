@@ -1119,6 +1119,32 @@ describe('session ownership in a window', () => {
     }
   });
 
+  scenario('says where it set aside a file it could not read when opening or renaming it, beside that it is gone', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    const opened = snapshotOf('opened', 'Opened');
+    const renamed = snapshotOf('renamed', 'Renamed');
+    saveSessionSnapshots([mine, opened, renamed], null);
+    const refresh = holdRefresh();
+    const window = mountApp(directory, mine.id);
+    try {
+      await window.flush();
+      // Both were listed, and then something wrote them over with what this build cannot read.
+      writeFileSync(join(directory, 'sessions', 'session-opened.json'), '{ not json');
+      writeFileSync(join(directory, 'sessions', 'session-renamed.json'), '{ not json');
+      await window.press('\u0006');
+      await window.press('Opened');
+      await window.press('\r');
+      await until(() => window.screen().includes('Opened is no longer available on disk'), 'the open to find Opened gone');
+      expect(window.screen()).toContain('Could not load session-opened.json. The original was preserved at');
+      await renameInSidebar(window, 'Renamed', 'Named again');
+      await until(() => window.screen().includes('Renamed is no longer available on disk'), 'the rename to find Renamed gone');
+      expect(window.screen()).toContain('Could not load session-renamed.json. The original was preserved at');
+    } finally {
+      window.close();
+      refresh.restore();
+    }
+  });
+
   scenario('neither renames, deletes nor saves a session when it cannot read which window has it', async () => {
     const mine = snapshotOf('mine', 'Mine');
     const free = snapshotOf('free', 'Free');

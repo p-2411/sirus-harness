@@ -529,10 +529,12 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     keepView(from, to);
   };
 
-  // A session no longer on disk leaves the list, and the screen.
-  const dropMissing = (listing: SessionListing) => {
+  // A session no longer on disk leaves the list, and the screen. What reading
+  // it said is kept before that: a file this window set aside has left the
+  // list too, and its notice says where it went.
+  const dropMissing = (listing: SessionListing, notices: readonly string[]) => {
     const id = listing.getId();
-    setStorageNotice(`${listing.getName()} is no longer available on disk.`);
+    setStorageNotice([...notices, `${listing.getName()} is no longer available on disk.`].join('\n'));
     change(current => without(current, id));
   };
 
@@ -565,7 +567,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     if (!loaded) {
       // A file that is there and could not be read stays listed, as its
       // notice says.
-      if (!('failed' in taken && taken.failed === 'unreadable')) dropMissing(listing);
+      if (!('failed' in taken && taken.failed === 'unreadable')) dropMissing(listing, notices);
       return null;
     }
     const before = currentWorkspace.current.selectedSession;
@@ -799,7 +801,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       return;
     }
     if ('failed' in taken) {
-      if (taken.failed === 'gone') dropMissing(listing);
+      if (taken.failed === 'gone') dropMissing(listing, notices);
       return;
     }
     const renamed = renamedSnapshot(taken.loaded.snapshot, name);
