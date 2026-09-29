@@ -337,25 +337,47 @@ export function modelInfo(id: string): ModelInfo | undefined {
   return BY_ID.get(id);
 }
 
-// A model Sirus can run: one it has a profile for, or one a vendor lists.
-export function isKnownModel(id: string): boolean {
-  return BY_ID.has(id) || listedVendorOf(id) !== undefined;
-}
-
 export function modelIds(): string[] {
   return [...new Set(VENDORS.flatMap(modelsOf))];
 }
 
-// The model a short reference names without guessing: an id in any case, or
-// a vendor alias written without its qualifier (`opus` for Claude's
-// `opus[1m]`). A mention is read out of prose, so it goes no further; `/model`
-// also matches part of an id.
+// A vendor alias may carry a qualifier after its name, `opus[1m]` for the
+// family with a 1M window, and vendors add and drop it between releases.
+function withoutQualifier(id: string): string {
+  return id.toLocaleLowerCase().replace(/\[[^\]]+\]$/, '');
+}
+
+// The one rule for which of `ids` a reference names, typed or saved: the id in
+// any case, else the one id that differs from it only by its qualifier, in
+// either direction (`opus` for `opus[1m]`, `opus[1m]` for `opus`). A mention is
+// read out of prose, so it goes no further; `/model` also matches part of an id.
 export function modelNamed(reference: string, ids: readonly string[] = modelIds()): string | undefined {
   const key = reference.toLocaleLowerCase();
   const exact = ids.find(id => id.toLocaleLowerCase() === key);
   if (exact) return exact;
-  const aliases = ids.filter(id => id.toLocaleLowerCase().replace(/\[[^\]]+\]$/, '') === key);
-  return aliases.length === 1 ? aliases[0] : undefined;
+  const family = withoutQualifier(reference);
+  const aliases = new Set(ids.filter(id => withoutQualifier(id) === family));
+  return aliases.size === 1 ? [...aliases][0] : undefined;
+}
+
+// The model Sirus runs for an id it was given (a saved session's, a setting,
+// a flag, a worker's record), in the spelling the vendors list it under now.
+// A vendor's listing wins; a model Sirus has a profile for stands as it is,
+// since the vendors run full ids they do not list. Undefined when neither
+// has it.
+export function resolveModel(id: string): string | undefined {
+  return modelNamed(id) ?? (BY_ID.has(id) ? id : undefined);
+}
+
+// The same, where nothing resolves the id as given: a model no list has yet,
+// or a scripted one, is for the caller to judge, not for this to change.
+export function listedSpelling(id: string): string {
+  return resolveModel(id) ?? id;
+}
+
+// What to tell the user about a model that nothing lists or profiles.
+export function unavailableModelMessage(model: string): string {
+  return `The model ${model} is no longer available. Pick another with /model.`;
 }
 
 // Selectable models come only from the vendor. Profiles describe models;

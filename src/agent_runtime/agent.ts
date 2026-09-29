@@ -10,7 +10,7 @@ import { abortable, abortReason, errorMessage, isAbortError, throwIfAborted, Tur
 import type { Requester } from './permissions/approvals';
 import { PERMISSION_MODE_NAMES } from './permissions/policy';
 import { providerFor } from './providers';
-import { DEFAULT_MODEL, modelFacts, rememberListedModels, rememberModelFacts, VENDOR_INFO, vendorOf, type Vendor } from './providers/catalog';
+import { DEFAULT_MODEL, listedSpelling, modelFacts, rememberListedModels, rememberModelFacts, VENDOR_INFO, vendorOf, type Vendor } from './providers/catalog';
 import { sourceEnvironment, sourceProfileHome } from './providers/profiles';
 import { maskKeys, type Source } from './providers/sources';
 import { turnFailure, type TurnFailure } from './runtime/errors';
@@ -131,7 +131,10 @@ export interface RespondOptions {
 // come and go; this stays for as long as the agent is in the session.
 export class SessionAgent {
   readonly name: string;
-  model: string;
+  // The model as it was given, saved or chosen. A vendor may since have
+  // renamed its alias (`opus[1m]` became `opus`), so it is read through
+  // `model`, never on its own.
+  private chosenModel: string;
   readonly runtimeId: string;
   readonly subagentId: string | null;
   readonly transcript = new Transcript();
@@ -179,13 +182,27 @@ export class SessionAgent {
 
   constructor(options: AgentOptions) {
     this.name = options.name;
-    this.model = options.model;
+    this.chosenModel = options.model;
     this.runtimeId = options.runtimeId;
     this.host = options.host;
     this.definition = options.definition;
     this.subagentId = options.subagentId ?? null;
     if (options.thinkingLevel) this.level = options.thinkingLevel;
     if (options.nativeSession) this.restoreNativeSession(options.nativeSession);
+  }
+
+  // The model this agent runs on, in the spelling the vendors list it under
+  // now, so everything that asks (the runtime, the menus, the session file)
+  // hears the current one even when the list changed since the agent was made.
+  // A model nothing lists is as it was given.
+  get model(): string {
+    return listedSpelling(this.chosenModel);
+  }
+
+  // Whether a runtime started on `model` is on this agent's model, whatever
+  // the vendor called it then.
+  private runsOn(model: string): boolean {
+    return listedSpelling(model) === this.model;
   }
 
   get nativeSession(): NativeSession | undefined {
@@ -555,6 +572,7 @@ export class SessionAgent {
   // Applies the model to the live runtime when its config option can take
   // it; otherwise the next turn starts a runtime on the new model.
   setModel(model: string): void {
+    model = listedSpelling(model);
     if (this.model === model) return;
     const previousVendor = this.vendor;
     const warn = () => {
@@ -567,7 +585,7 @@ export class SessionAgent {
       if (this.runtime) warn();
       this.resetRuntime();
     }
-    this.model = model;
+    this.chosenModel = model;
     this.fitThinkingLevel();
     const runtime = this.runtime;
     if (!runtime) {
@@ -642,10 +660,10 @@ export class SessionAgent {
     const promptHash = createHash('sha256').update(systemPrompt).digest('hex');
     if (this.generation !== runtimeGeneration()
       || (this.savedSession?.systemPromptHash && this.savedSession.systemPromptHash !== promptHash)
-      || (this.runtime && this.runtime.model !== this.model)) {
+      || (this.runtime && !this.runsOn(this.runtime.model))) {
       this.resetRuntime();
     } else if (this.runtime?.lost || (this.runtime && JSON.stringify(this.source) !== identity)
-      || (this.opening && (this.opening.model !== this.model || this.opening.source !== identity))) {
+      || (this.opening && (!this.runsOn(this.opening.model) || this.opening.source !== identity))) {
       this.releaseRuntime();
     }
     if (this.runtime) return { runtime: this.runtime, fresh: !this.seededRuntime };

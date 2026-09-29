@@ -7,6 +7,10 @@ import { errorMessage } from '../../abort';
 // meaning even when the adapter wraps them in JSON-RPC's Internal error.
 export class AdapterLostError extends Error {}
 
+// A turn asked for a model no vendor lists or profiles. Its message says what
+// to do, and no vendor's refusal wording fits: no vendor was asked.
+export class UnavailableModelError extends Error {}
+
 export interface TurnFailure {
   kind: 'limit' | 'login' | 'crash' | 'refused';
   message: string;
@@ -34,6 +38,7 @@ export function turnFailure(error: unknown, vendor: Vendor, participant: string,
   const data = JSON.stringify(metadata ?? '');
   const evidence = `${detail} ${data}`;
   const name = VENDOR_INFO[vendor].displayName;
+  if (error instanceof UnavailableModelError) return { kind: 'refused', message: error.message };
   if (error instanceof AdapterLostError) return { kind: 'crash', message: `${name} adapter stopped unexpectedly. Please try again.` };
   if (/rate.?limit|usage.?limit|quota|allowance|insufficient_quota|credit balance|limit reached|limit exceeded|too many requests|\b429\b/i.test(evidence)) {
     const spent = /quota|allowance|credit balance|usage.?limit/i.test(evidence);

@@ -311,8 +311,8 @@ Reduced to credentials: nothing here knows a wire protocol or runs a turn.
   the launch logs the adapter in there with the key.
 - `provider.ts`: one vendor composed from the above, plus which credential each runtime is
   on, which is the row the sidebar shows.
-- `index.ts`: the registry. `providerFor`, `allProviders`, `servesModel`,
-  `servableModelIds`, `requireKnownModel`.
+- `index.ts`: the registry. `providerFor`, `allProviders`, `servedModel`, `servesModel`,
+  `servableModelIds`, `requireKnownModel` (which returns the spelling to hold).
 - `anthropic/claude-code.ts`: the one place that decides which Claude Code Sirus runs. The
   Agent SDK ships a copy and records its release (`claudeCodeVersion`), so Sirus works with
   none installed; but an installed Claude Code updates itself past that, and the models it
@@ -333,7 +333,20 @@ Reduced to credentials: nothing here knows a wire protocol or runs a turn.
   a small JSON-RPC client.
 
 A model a vendor lists needs nothing here to be chosen and run; a row in `MODELS` only
-profiles it. To add a vendor: a `VENDOR_TABLE` row, a
+profiles it.
+
+Vendors rename their aliases between releases (Claude Code's `opus[1m]` became `opus`), so
+a model id that was saved, typed or configured is never compared with the list by spelling.
+`modelNamed` is the one rule for which listed id a reference means: the id in any case, or
+the one listed id that differs only by its `[…]` qualifier, in either direction. Typed
+references (`/model`, `@name model`) take only what the vendors list; `resolveModel` adds
+the ids `MODELS` profiles, for models that were saved. A session agent and a session's
+subagent model keep the id as it was given and read it through `listedSpelling`, so the
+runtime is asked for, and the session file holds, the spelling the vendors list now, even
+when the list changes while Sirus runs. What resolves to nothing is kept as saved, never
+swapped for another vendor's, and said so (`Session`'s opening notice, `startingModel` for
+the default of new sessions, `UnavailableModelError` on a turn); before any vendor has
+listed, nothing is judged. To add a vendor: a `VENDOR_TABLE` row, a
 launch spec in `LAUNCHES` in `runtime/launch.ts`, its effort option in `EFFORT_OPTION_IDS`
 in `runtime/acp.ts`, a row in `providers/index.ts`, the exhaustive `switch` statements in
 `login.ts` and `usage.ts`, and the vendor enums in `persistence/settings.ts` and

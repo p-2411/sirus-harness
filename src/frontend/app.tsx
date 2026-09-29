@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Box, Text, useInput, useStdout } from "ink";
 import Chat from "./chat/Chat";
 import Sidebar, { COLLAPSED_SIDEBAR_WIDTH, SIDEBAR_WIDTH } from "./Sidebar";
-import { Session } from "../agent_runtime/session";
+import { Session, startingModel } from "../agent_runtime/session";
 import {
   loadSessionSnapshots,
   loadSessionSnapshot,
@@ -17,7 +17,6 @@ import { errorMessage } from "../abort";
 import { useTextSelection } from "./interaction/useTextSelection";
 import { useTerminalFocus } from "./interaction/useTerminalFocus";
 import { useNotifications } from "./useNotifications";
-import { DEFAULT_MODEL, isKnownModel } from '../agent_runtime/providers/catalog';
 import ResumePicker from './ResumePicker';
 import type { CliOptions } from '../cli';
 import type { SessionSnapshot } from '../agent_runtime/session';
@@ -51,10 +50,9 @@ function createDraft(
   directory: string,
   preference: string | null = openSettings().get('sirusModel'),
 ): Session {
-  const model = preference && isKnownModel(preference) ? preference : DEFAULT_MODEL;
   const { permissionMode, thinkingLevel } = loadSessionDefaults();
   return new Session({
-    name: nextSessionName(sessions), directory, model, autoNamePending: true,
+    name: nextSessionName(sessions), directory, ...startingModel(preference), autoNamePending: true,
     ...(permissionMode ? { permissionMode } : {}), ...(thinkingLevel ? { thinkingLevel } : {}),
   });
 }

@@ -5,8 +5,8 @@ import { requestPermission } from '../permissions/approvals';
 import { requestAnswers } from '../permissions/questions';
 import { DEFAULT_PERMISSION_MODE } from '../permissions/policy';
 import { sirusPrompt } from '../prompt';
-import { requireKnownModel, servableModelIds, servesModel } from '../providers';
-import { DEFAULT_MODEL, vendorOf, type Vendor } from '../providers/catalog';
+import { requireKnownModel, servesModel } from '../providers';
+import { DEFAULT_MODEL, listedSpelling, modelIds, resolveModel, unavailableModelMessage, vendorOf, type Vendor } from '../providers/catalog';
 import { discoverMissingModels } from '../providers/discovery';
 import type { Source } from '../providers/sources';
 import { nativeCommands, type NativeCommand } from '../runtime/commands';
@@ -90,6 +90,10 @@ export interface SessionOptions {
   participantDrafts?: Record<string, string>;
   // A newly-created session may still take its name from its first prompt.
   autoNamePending?: boolean;
+  // What the session says when it opens, for something the caller had to
+  // change: the default participant's model, say, when the one asked for is
+  // gone.
+  notice?: string;
   timing?: SessionTiming;
 }
 
@@ -173,6 +177,22 @@ function resolveSessionOptions(options: SessionOptions = {}): ResolvedSessionOpt
   };
 }
 
+// The model a new session starts on, from the user's saved default, and what
+// to say when it could not start on it. The default is read as the vendors
+// list it now (`opus[1m]` saved, `opus` listed). One nothing lists is not
+// quietly swapped for the built-in model, another vendor's, without a word.
+// Before any vendor has listed there is nothing to judge it by, so it stands.
+export function startingModel(preference: string | null): Pick<SessionOptions, 'model' | 'notice'> {
+  if (!preference) return {};
+  const listed = resolveModel(preference);
+  if (listed) return { model: listed };
+  if (modelIds().length === 0) return { model: preference };
+  return {
+    model: DEFAULT_MODEL,
+    notice: `Your default model ${preference} is no longer available, so this session starts on ${DEFAULT_MODEL}. /model sets a new default.`,
+  };
+}
+
 // One conversation: its identity and settings, and the collaborators that own
 // its participants and their transcripts, the timeline over them, its
 // checkpoints and its queue. Everything the UI and the commands touch goes
@@ -193,7 +213,9 @@ export class Session {
   private archived: boolean;
   private remote: boolean;
   private permissionMode: PermissionMode;
-  private subagentModel: string | null;
+  // The subagent model as it was given, read through `subagentModel` like a
+  // participant's, since the vendors may since have renamed it.
+  private chosenSubagentModel: string | null;
   private notice: { participant: string; notice: NoticeBlock } | null = null;
   // Drafts typed while a turn is active belong to the session, so switching
   // away and back does not discard them.
@@ -226,7 +248,7 @@ export class Session {
     this.remote = options.remote ?? false;
     this.directory = resolved.directory;
     this.permissionMode = resolved.permissionMode;
-    this.subagentModel = resolved.subagentModel;
+    this.chosenSubagentModel = resolved.subagentModel;
     this.inputContent = resolved.inputContent;
     this.autoNamePending = resolved.autoNamePending;
     this.roster = new ParticipantRoster(this.changes, {
@@ -238,6 +260,10 @@ export class Session {
       ...(options.thinkingLevel ? { thinkingLevel: options.thinkingLevel } : {}),
     });
     this.selectedParticipant = this.roster.find(options.selectedParticipant ?? '')?.name ?? this.roster.default.name;
+    const opening = options.notice
+      ? { participant: this.roster.default.name, title: options.notice }
+      : this.unavailableModel();
+    if (opening) this.notice = { participant: opening.participant, notice: { type: 'notice', severity: 'warning', title: opening.title } };
     for (const [name, draft] of Object.entries(options.participantDrafts ?? {})) {
       if (this.roster.find(name)) this.participantDrafts.set(keyOf(name), draft);
     }
@@ -285,6 +311,25 @@ export class Session {
         lastResponseFinishedAt: snapshot.lastResponseFinishedAt,
       },
     });
+  }
+
+  private get subagentModel(): string | null {
+    return this.chosenSubagentModel === null ? null : listedSpelling(this.chosenSubagentModel);
+  }
+
+  // A model kept as saved that nothing lists any more is never swapped for
+  // another vendor's: the session opens on it and says so, as its first turn
+  // would. Nothing is judged until some vendor has listed, since a model no
+  // list names yet may be one its vendor has still to name.
+  private unavailableModel(): { participant: string; title: string } | undefined {
+    if (modelIds().length === 0) return undefined;
+    const agent = this.roster.all().find(candidate => !servesModel(candidate.model));
+    if (agent) return { participant: agent.name, title: unavailableModelMessage(agent.model) };
+    const pinned = this.subagentModel;
+    if (pinned && !servesModel(pinned)) {
+      return { participant: this.roster.default.name, title: `Subagents are set to ${pinned}, which is no longer available. Pick another with /model subagent.` };
+    }
+    return undefined;
   }
 
   // Everything a participant's runtime needs from the session, and the same
@@ -1307,9 +1352,9 @@ export class Session {
   }
 
   setSubagentModel(model: string | null): void {
-    if (model !== null) requireKnownModel(model);
-    if (this.subagentModel === model) return;
-    this.subagentModel = model;
+    const served = model === null ? null : requireKnownModel(model);
+    if (this.subagentModel === served) return;
+    this.chosenSubagentModel = served;
     this.changes.notify();
   }
 

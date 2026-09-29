@@ -30,7 +30,7 @@ const messages = new Map<string, Promise<unknown>>();
 const interrupted = new Set<string>();
 
 export async function startSubagent(owner: SessionAgent, prompt: string, options: SubagentSpawnOptions): Promise<SubagentRun> {
-  requireKnownModel(options.model);
+  const model = requireKnownModel(options.model);
   throwIfAborted(options.signal);
   const id = `sub-${crypto.randomUUID().slice(0, 8)}`;
   const baseDirectory = options.cwd ?? owner.directory;
@@ -39,7 +39,7 @@ export async function startSubagent(owner: SessionAgent, prompt: string, options
   let worker: SessionAgent | undefined;
   try {
     throwIfAborted(options.signal);
-    worker = owner.createSubagent(id, options.model, options.thinkingLevel, directory, options.definition);
+    worker = owner.createSubagent(id, model, options.thinkingLevel, directory, options.definition);
     let text = prompt;
     let recordedTask = prompt;
     if (options.context === 'owner') {
@@ -58,7 +58,7 @@ export async function startSubagent(owner: SessionAgent, prompt: string, options
       sessionId: owner.sessionId,
       owner: owner.name,
       worker,
-      model: options.model,
+      model,
       thinkingLevel: options.thinkingLevel,
       context: options.context ?? 'fresh',
       prompt,
@@ -183,6 +183,9 @@ export async function messageSubagent(run: SubagentRun, owner: SessionAgent, tex
     }
     if (!run.worker) {
       run.worker = owner.createSubagent(run.id, run.model, run.thinkingLevel, run.directory, run.definition);
+      // The record kept the spelling the run started under; the worker reads
+      // it as the vendors list it now, and the record follows.
+      run.model = run.worker.model;
       if (run.nativeSession) run.worker.restoreNativeSession(run.nativeSession);
       for (const entry of run.transcript) run.worker.transcript.append(entry);
       run.transcript = run.worker.transcript.entries() as Message[];

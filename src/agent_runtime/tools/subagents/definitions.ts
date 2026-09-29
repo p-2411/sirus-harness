@@ -2,7 +2,7 @@ import { YAML } from 'bun';
 import { existsSync, readdirSync, readFileSync } from 'fs';
 import os from 'os';
 import path from 'path';
-import { modelIds, vendorOf, VENDOR_INFO } from '../../providers/catalog';
+import { modelIds, modelNamed, vendorOf, VENDOR_INFO } from '../../providers/catalog';
 import { parseThinkingLevel, type ThinkingLevel } from '../../types';
 
 export interface AgentDefinition {
@@ -123,9 +123,9 @@ export function agentDefinitions(directory: string): AgentDefinition[] {
 // listed those aliases. Prefer the alias when available, then its catalog id.
 export function definitionModel(model: string | undefined, ownerModel: string): string {
   if (!model || model === 'inherit') return ownerModel;
-  const known = modelIds();
-  if (known.includes(model)) return model;
-  return [...known].reverse().find(id => vendorOf(id) === 'claude' && id.startsWith(`claude-${model}-`)) ?? model;
+  const alias = modelNamed(model);
+  if (alias) return alias;
+  return [...modelIds()].reverse().find(id => vendorOf(id) === 'claude' && id.startsWith(`claude-${model}-`)) ?? model;
 }
 
 export function readOnlyTools(tools: readonly string[] | undefined): boolean {

@@ -9,7 +9,7 @@ import type {
   ToolCallUpdate,
 } from '@agentclientprotocol/sdk';
 import { abortable, abortReason, throwIfAborted, TurnCancelledError } from '../../abort';
-import { vendorOf, type ListedModel, type Vendor } from '../providers/catalog';
+import { unavailableModelMessage, vendorOf, type ListedModel, type Vendor } from '../providers/catalog';
 import {
   TOOL_KINDS,
   type TurnUsage,
@@ -26,6 +26,7 @@ import {
 import type { ContextUsage } from '../usage';
 import { startAcpRuntime } from './acp';
 import type { NativeCommand } from './commands';
+import { UnavailableModelError } from './errors';
 
 // A runtime is one agent process plus one ACP session inside it: the vendor's
 // own harness running the vendor's own tools, reached through the protocol.
@@ -297,7 +298,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
   throwIfAborted(options.signal);
   const bound = boundRuntimes[options.model];
   if (!bound && !options.discoverModelsOnly && !vendorOf(options.model)) {
-    throw new Error(`The model ${options.model} is no longer available. Pick another with /model.`);
+    throw new UnavailableModelError(unavailableModelMessage(options.model));
   }
   const controller = new AbortController();
   const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;

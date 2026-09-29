@@ -140,14 +140,14 @@ export class ParticipantRoster {
     if (this.find(normalizedName)) {
       throw new Error(`Participant @${normalizedName} already exists`);
     }
-    requireKnownModel(model);
-    this.agents.push(this.createAgent({ name: normalizedName, model, ...(level ? { thinkingLevel: level } : {}) }));
+    const served = requireKnownModel(model);
+    this.agents.push(this.createAgent({ name: normalizedName, model: served, ...(level ? { thinkingLevel: level } : {}) }));
     this.changes.notify();
   }
 
   changeModel(participantName: string, newModel: string): void {
-    requireKnownModel(newModel);
-    this.require(participantName).setModel(newModel);
+    const served = requireKnownModel(newModel);
+    this.require(participantName).setModel(served);
     this.changes.notify();
   }
 
