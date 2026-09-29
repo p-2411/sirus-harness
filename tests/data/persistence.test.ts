@@ -972,6 +972,28 @@ describe('session ownership', () => {
     }
   });
 
+  test('a window whose own start could not be read once reads it the next time, and knows its earlier claims as its own', () => {
+    // A fresh process, since a window remembers what it read of itself: this
+    // one's first `ps` fails and the rest answer.
+    const bin = mkdtempSync(path.join(os.tmpdir(), 'sirus-flaky-ps-'));
+    writeFileSync(path.join(bin, 'ps'), `#!/bin/sh\nif [ ! -e "${bin}/failed" ]; then : > "${bin}/failed"; exit 1; fi\nexec /bin/ps "$@"\n`, { mode: 0o755 });
+    const module = path.resolve(import.meta.dir, '../../src/persistence/sessionOwners.ts');
+    try {
+      const { stdout } = Bun.spawnSync([process.execPath, '-e', `
+        import { claimSession, foreignOwner, holdsSession } from ${JSON.stringify(module)};
+        const results = { first: claimSession('first', ${JSON.stringify(directory)}), second: claimSession('second', ${JSON.stringify(directory)}) };
+        console.log(JSON.stringify({ ...results, again: claimSession('first', ${JSON.stringify(directory)}),
+          foreign: foreignOwner('first', ${JSON.stringify(directory)}), holds: holdsSession('first', ${JSON.stringify(directory)}) }));
+      `], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+      expect(JSON.parse(stdout.toString())).toEqual({ first: null, second: null, again: null, foreign: null, holds: true });
+      const startOf = (id: string) => JSON.parse(readFileSync(path.join(directory, 'owners', `${id}.1`), 'utf8')).startedAt;
+      // Not made of a failed look for the life of the process.
+      expect(startOf('second')).not.toBe('');
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
   test('a window that died and has not been collected is not a live owner', async () => {
     // The process is still listed and its pid still answers a signal.
     const zombie = await zombieWindow('zombie', directory);

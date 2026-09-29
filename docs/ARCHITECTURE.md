@@ -516,14 +516,16 @@ and nothing else needs touching.
 
 `app.tsx` decides which sessions the window wants. It owns the session on screen and any
 session where something is going on that only this process can carry on
-(`Session.isOccupied`: a turn, a worker or the report of one, compaction, a queued
-message, its name being made, or `/rc`). It claims a session when it is selected, started
-from the draft or opened, and at startup for the session it resumes and the ones a previous
-run left serving `/rc`; it reads the session again once claimed, since the previous owner
-may have saved after the first read. It lets go, after saving the session's last state, as
+(`Session.isOccupied`: work in flight, that is a turn, a worker or the report of one,
+compaction, a queued message or its name being made, or `/rc`). It claims a session when it
+is selected, started from the draft or opened, and at startup for the session it resumes and
+the ones a previous run left serving `/rc`; it reads the session again once claimed, since
+the previous owner may have saved after the first read. It lets go, after saving the session's last state, as
 soon as the session is off screen and idle, and again for all of them on exit. A save that
 fails keeps the session held, and the 1.5 s refresh saves and lets go of any session that is
-held, off screen and idle, so a missed release is a delay, not a loss. A window that is
+held, off screen and idle, so a missed release is a delay, not a loss. Serving `/rc` is what
+the window that turned it on chose, or found on at startup, so it keeps a session it holds but
+is not a reason to keep one it claimed only to save a change (below). A window that is
 killed leaves its claims, and every other window sees them as dead. What the window holds is
 kept in one place, `sessionOwners`, and the screen hears of it through
 `subscribeOwnership`; which sessions other windows own is read from the disk by the refresh.
@@ -531,9 +533,23 @@ kept in one place, `sessionOwners`, and the screen hears of it through
 Only the owner writes, and `persist` is where that is decided for every change to every
 session, whoever made it (typing, a rename in the sidebar, a name that arrives late, a
 background task's notice). A session the window holds is checked to be still its own. One it
-does not hold is claimed for the save and let go of again once it is saved and idle; if
+does not hold is claimed for the save and let go of again as soon as the save has been tried,
+unless work of the window's own is in flight in it (`Session.hasWorkInFlight`); `/rc` is not
+that, so a rename in the sidebar never leaves the window serving a session to the phone. If
 another window owns it, or changed its file since this copy was read, the change is dropped,
-the person is told, and the copy is read again. `saveSessionSnapshot` and
+the person is told, and the copy is read again. A copy read while another window ran the
+session shows that window's open tool calls as going, and would keep them so in the file, so
+it is never written: a change to one is dropped the same way, whether or not the session is
+this window's by then, and the refresh reads it again as soon as no window runs the session.
+
+What counts as a change is what the session holds. The agent tab a window shows is saved with
+the session, so that reopening it returns to the same agent, but it is where that window
+happens to be reading (`splitSnapshot` in `session/index.ts` says which part of a snapshot is
+which). ←/→ and clicking a tab in a session another window owns move it in the copy, which is
+neither saved nor a reason to claim the session or to drop the copy; `persist` judges a copy
+this window may not write by its content alone, and the window that owns a session saves the
+tab along with it. The reader's tab survives the copy being read again, and goes to the file
+with the reader's first save once it owns the session. `saveSessionSnapshot` and
 `deleteSessionSnapshot` refuse a session another running window owns whatever this window
 believes it holds, which keeps a stale copy from replacing the owner's file whichever
 caller wrote it. Any other window shows the session as a copy of its file: the refresh
@@ -544,7 +560,12 @@ the next refresh, so the window that is looking at a session takes it over; a co
 read live is read again then, with its open tool calls ended as they are for any session
 read from disk, and is read-only until it is. `--print` claims the session it resumes and
 refuses one another window owns. Only sessions the window owns are handed to remote control
-and to `keepAwake`, so the phone never reaches a session through two windows.
+and to `keepAwake`, so the phone never reaches a session through two windows. Both are keyed
+on which sessions those are, not on each change of ownership (a claim for one save changes it
+twice and the sessions not at all), and `keepAwake` is one watcher that is handed the current
+list, so switching sessions does not restart the `caffeinate` a working session needs. Where a
+session cannot be read when it is selected, its claims are removed only if the file is gone and
+no other window has it; a claim of the window that is running it stays.
 
 Not covered: a background shell task or the idle runtime is not occupancy, so a session
 left with one running is let go of and the task's later notice is saved through the claim

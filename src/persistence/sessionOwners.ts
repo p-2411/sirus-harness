@@ -37,16 +37,24 @@ export interface SessionOwner {
   startedAt: string;
 }
 
-// Where the start cannot be read, it is empty on both sides and a claim is
-// checked by its pid alone.
+// Where the start cannot be read it is empty, and a claim is checked by its
+// pid alone. Only a start that was read is remembered: a look that failed says
+// nothing about the next one, and the window would go on making claims that
+// are checked by pid alone for as long as it runs.
 let self: SessionOwner | null = null;
 function thisWindow(): SessionOwner {
-  self ??= { pid: process.pid, startedAt: describeProcesses([process.pid]).get(process.pid)?.started ?? '' };
+  if (self) return self;
+  const startedAt = describeProcesses([process.pid]).get(process.pid)?.started;
+  if (startedAt === undefined) return { pid: process.pid, startedAt: '' };
+  self = { pid: process.pid, startedAt };
   return self;
 }
 
+// The same process, by the start where both sides know it and by the pid where
+// either does not: a window whose start could not be read when it made a claim
+// has to know that claim again once it can.
 function sameWindow(left: SessionOwner, right: SessionOwner): boolean {
-  return left.pid === right.pid && left.startedAt === right.startedAt;
+  return left.pid === right.pid && (left.startedAt === '' || right.startedAt === '' || left.startedAt === right.startedAt);
 }
 
 // Those of the owners whose process is still the one that made the claim: the

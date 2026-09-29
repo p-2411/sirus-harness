@@ -1,7 +1,9 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { createElement } from 'react';
 import { render } from 'ink';
 import { PassThrough } from 'node:stream';
+import { EventEmitter } from 'node:events';
+import * as childProcess from 'node:child_process';
 import stripAnsi from 'strip-ansi';
 import stringWidth from 'string-width';
 import * as updater from '../../src/updater';
@@ -14,12 +16,12 @@ import * as naming from '../../src/agent_runtime/session/naming';
 import { providerFor } from '../../src/agent_runtime/providers';
 import { bindScriptedRuntime, textTurn, unbindRuntime } from '../support/runtime';
 import { isAbortError } from '../../src/abort';
-import App, { createWorkspace, nextSessionName, startSession } from '../../src/frontend/app';
+import App, { REFRESH_MS, createWorkspace, nextSessionName, startSession } from '../../src/frontend/app';
 import { changeModel } from '../../src/commands/agents/behavior';
 import { rememberListedModels } from '../../src/agent_runtime/providers/catalog';
 import * as sessionFile from '../../src/persistence/sessions';
 import { deleteSessionSnapshot, loadSessionRevision, loadSessionSnapshot, loadSessionSnapshots, saveSessionSnapshot, saveSessionSnapshots } from '../../src/persistence/sessions';
-import { holdsSession } from '../../src/persistence/sessionOwners';
+import { foreignOwner, holdsSession } from '../../src/persistence/sessionOwners';
 import * as remote from '../../src/remote';
 import * as keepAwake from '../../src/keepAwake';
 import type { CliOptions } from '../../src/cli';
@@ -755,6 +757,39 @@ async function until(check: () => boolean, description: string, timeoutMs = 5_00
   }
 }
 
+// The window's look at the data directory, run when the test says instead of
+// on its timer: what it makes of a session depends on what happened since the
+// last look, and a timer would leave that to chance.
+function holdRefresh() {
+  const timers = globalThis.setInterval;
+  const looks: (() => Promise<void>)[] = [];
+  const spy = spyOn(globalThis, 'setInterval').mockImplementation(((handler: () => Promise<void>, delay?: number, ...rest: unknown[]) => {
+    if (delay !== REFRESH_MS) return (timers as (...args: unknown[]) => unknown)(handler, delay, ...rest);
+    looks.push(handler);
+    // Something for the window to clear when it goes.
+    const placeholder = timers(() => {}, 60_000);
+    placeholder.unref?.();
+    return placeholder;
+  }) as typeof setInterval);
+  return {
+    look: async () => { await looks.at(-1)!(); },
+    restore: () => spy.mockRestore(),
+  };
+}
+
+// The `caffeinate` a window starts to keep the Mac awake, counted instead of
+// run: how often it was started, and how often stopped.
+function countCaffeinate() {
+  const spawn = childProcess.spawn;
+  const counts = { started: 0, stopped: 0 };
+  const spy = spyOn(childProcess, 'spawn').mockImplementation(((command: string, ...rest: unknown[]) => {
+    if (command !== 'caffeinate') return (spawn as (...args: unknown[]) => unknown)(command, ...rest);
+    counts.started++;
+    return Object.assign(new EventEmitter(), { kill() { counts.stopped++; return true; } });
+  }) as typeof childProcess.spawn);
+  return { counts, restore: () => spy.mockRestore() };
+}
+
 describe('session ownership in a window', () => {
   let directory: string;
   let previousDirectory: string | undefined;
@@ -918,6 +953,7 @@ describe('session ownership in a window', () => {
     const window = mountApp(directory, first.id);
     const text = () => JSON.stringify(loadSessionSnapshot(first.id)?.messages);
     let turn: Promise<unknown> | undefined;
+    let save: ReturnType<typeof spyOn> | undefined;
     try {
       await window.flush();
       turn = built.get(first.id)![0]!.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Work on it' }] });
@@ -925,7 +961,7 @@ describe('session ownership in a window', () => {
       await window.press('\u001b[1;3B'); // leave it for the other session
       expect(holdsSession(first.id)).toBe(true);
       // The disk refuses the save that would let go of it.
-      const save = spyOn(sessionFile, 'saveSessionSnapshot').mockImplementation(() => null);
+      save = spyOn(sessionFile, 'saveSessionSnapshot').mockImplementation(() => null);
       release();
       await turn;
       expect(holdsSession(first.id)).toBe(true);
@@ -939,6 +975,8 @@ describe('session ownership in a window', () => {
       await until(() => !holdsSession(first.id), 'the session to be saved and let go of', 8_000);
       expect(text()).toContain('its last words');
     } finally {
+      // A failed expectation must not leave the disk refusing every later test's saves.
+      save?.mockRestore();
       release();
       await turn?.catch(() => undefined);
       window.close();
@@ -1044,7 +1082,8 @@ describe('session ownership in a window', () => {
     saveSessionSnapshots([plain, free, ours, theirs], null);
     const owner = await otherWindow(theirs.id, directory);
     const serve = spyOn(remote, 'syncRemoteSessions').mockImplementation(() => () => {});
-    const awake = spyOn(keepAwake, 'keepAwake').mockImplementation(() => () => {});
+    const watch = mock((_sessions: readonly Session[]) => {});
+    const awake = spyOn(keepAwake, 'keepAwake').mockImplementation(() => ({ watch, stop() {} }));
     const window = mountApp(directory, plain.id);
     const idsOf = (spy: { mock: { calls: unknown[][] } }) => (spy.mock.calls.at(-1)![0] as Session[]).map(session => session.getId());
     try {
@@ -1056,7 +1095,7 @@ describe('session ownership in a window', () => {
       expect(idsOf(serve)).toContain('ours');
       expect(idsOf(serve)).not.toContain('theirs');
       expect(idsOf(serve)).not.toContain('free');
-      expect(idsOf(awake)).toEqual(idsOf(serve));
+      expect(idsOf(watch)).toEqual(idsOf(serve));
     } finally {
       owner.kill();
       window.close();
@@ -1086,6 +1125,251 @@ describe('session ownership in a window', () => {
         owner.kill();
       }
     } finally {
+      window.close();
+    }
+  });
+
+  // Shared by the scenarios below.
+  const withReviewer = (id: string, name: string): SessionSnapshot => {
+    const session = new Session({ id, name, directory, model: DEFAULT_MODEL,
+      messages: [{ role: 'user', content: [{ type: 'text', text: `${name} history` }] }] });
+    session.addParticipant('reviewer', DEFAULT_MODEL);
+    return session.toSnapshot();
+  };
+  const fileOf = (id: string) => join(directory, 'sessions', `session-${id}.json`);
+  // Changes are gathered for half a second before they are saved, and one
+  // more session changed now goes out in the same go: once it is on the disk,
+  // the save has looked at everything that was waiting before it.
+  let renames = 0;
+  async function letWaitingSavesRun(window: ReturnType<typeof mountApp>, id: string) {
+    const name = `Renamed ${++renames}`;
+    built.get(id)![0]!.setName(name);
+    await until(() => loadSessionSnapshot(id)?.name === name, 'the gathered save to run');
+    await window.flush();
+  }
+  // Renames a session in the sidebar, as a person does.
+  async function renameInSidebar(window: ReturnType<typeof mountApp>, current: string, name: string) {
+    await window.press('\u0006');
+    await window.press(current);
+    await window.press('\u0012');
+    await window.press(name);
+    await window.press('\r');
+  }
+
+  scenario('switches agent in a view it may only read without treating that as a change to the session', async () => {
+    const theirs = withReviewer('theirs', 'Theirs');
+    const other = snapshotOf('other', 'Other');
+    saveSessionSnapshots([theirs, other], null);
+    const revision = loadSessionRevision(theirs.id);
+    const owner = await otherWindow(theirs.id, directory);
+    const refresh = holdRefresh();
+    const window = mountApp(directory, theirs.id);
+    try {
+      await window.flush();
+      expect(window.screen()).toContain('Open in another Sirus window');
+      await window.press('\u001b[C');
+      expect(built.get(theirs.id)![0]!.getSelectedParticipant()).toBe('reviewer');
+      await letWaitingSavesRun(window, other.id);
+      // Where this window is reading is not something the owner's session
+      // holds: nothing to drop, nothing to claim, nothing to say.
+      expect(window.screen()).not.toContain('dropped');
+      await refresh.look();
+      await window.flush();
+      expect(window.screen()).not.toContain('dropped');
+      expect(built.get(theirs.id)).toHaveLength(1);
+      expect(built.get(theirs.id)![0]!.getSelectedParticipant()).toBe('reviewer');
+      expect(holdsSession(theirs.id)).toBe(false);
+      expect(loadSessionRevision(theirs.id)).toBe(revision);
+    } finally {
+      owner.kill();
+      window.close();
+      refresh.restore();
+    }
+  });
+
+  scenario('switches agent after the owner let go and before this window takes over, without calling that a conflict', async () => {
+    const theirs = withReviewer('theirs', 'Theirs');
+    const other = snapshotOf('other', 'Other');
+    saveSessionSnapshots([theirs, other], null);
+    const owner = await otherWindow(theirs.id, directory);
+    const refresh = holdRefresh();
+    const window = mountApp(directory, theirs.id);
+    try {
+      await window.flush();
+      // The owner saves for the last time and goes; this window has not looked yet.
+      writeFileSync(fileOf(theirs.id), JSON.stringify({ ...theirs, name: 'Theirs at its last save' }));
+      await crash(owner);
+      await window.press('\u001b[C');
+      await letWaitingSavesRun(window, other.id);
+      expect(window.screen()).not.toContain('dropped');
+      // The look that takes the session over shows what the owner saved, on the agent this window was reading.
+      await refresh.look();
+      await window.flush();
+      expect(holdsSession(theirs.id)).toBe(true);
+      expect(window.screen()).not.toContain('dropped');
+      expect(window.screen()).not.toContain('Open in another Sirus window');
+      expect(built.get(theirs.id)).toHaveLength(2);
+      expect(built.get(theirs.id)!.at(-1)!.getName()).toBe('Theirs at its last save');
+      expect(built.get(theirs.id)!.at(-1)!.getSelectedParticipant()).toBe('reviewer');
+    } finally {
+      owner.kill();
+      window.close();
+      refresh.restore();
+    }
+  });
+
+  scenario('reads a copy taken while its owner was mid-turn again once that owner is gone, wherever the copy is', async () => {
+    const withOpenCall = (snapshot: SessionSnapshot): SessionSnapshot => ({ ...snapshot, messages: [
+      snapshot.messages[0]!,
+      { role: 'assistant', participant: 'sirus', seq: 1, content: [
+        { type: 'tool_call', id: 'running', title: 'sleep 60', kind: 'execute', status: 'in_progress', locations: [], content: [] },
+      ] } as SessionSnapshot['messages'][number],
+    ] });
+    const mine = snapshotOf('mine', 'Mine');
+    const crashed = withOpenCall(snapshotOf('crashed', 'Crashed'));
+    saveSessionSnapshots([mine, crashed], null);
+    const owner = await otherWindow(crashed.id, directory);
+    const refresh = holdRefresh();
+    const window = mountApp(directory, mine.id);
+    const callOf = (session: Session) => session.getMessages()[1]!.content[0] as { status: string };
+    const savedCall = () => (JSON.parse(readFileSync(fileOf(crashed.id), 'utf8')).messages[1].content[0] as { status: string }).status;
+    try {
+      await window.flush();
+      expect(callOf(built.get(crashed.id)![0]!).status).toBe('in_progress');
+      await crash(owner);
+      // Not on screen, and not this window's: nobody runs its call any more,
+      // and it is not shown as if somebody did.
+      await refresh.look();
+      expect(built.get(crashed.id)).toHaveLength(2);
+      expect(callOf(built.get(crashed.id)!.at(-1)!).status).toBe('failed');
+      // What a save writes next is the copy read again, not the one left going.
+      await window.flush();
+      await renameInSidebar(window, 'Crashed', 'Renamed');
+      await until(() => loadSessionSnapshot(crashed.id)?.name === 'Renamed', 'the rename to reach the disk');
+      expect(savedCall()).toBe('failed');
+    } finally {
+      owner.kill();
+      window.close();
+      refresh.restore();
+    }
+  });
+
+  scenario('does not write a copy read while its owner ran the session, even once the owner is gone, and reads it again', async () => {
+    const theirs = snapshotOf('theirs', 'Theirs');
+    const other = snapshotOf('other', 'Other');
+    saveSessionSnapshots([theirs, other], null);
+    const owner = await otherWindow(theirs.id, directory);
+    const refresh = holdRefresh();
+    const window = mountApp(directory, theirs.id);
+    try {
+      await window.flush();
+      // Its owner goes before this window has looked, so the claim is free to
+      // take, and the file is what the copy was read from. A change to the
+      // copy still shows what the owner was running.
+      await crash(owner);
+      built.get(theirs.id)![0]!.setName('Changed on the copy that was read live');
+      await letWaitingSavesRun(window, other.id);
+      expect(loadSessionSnapshot(theirs.id)?.name).toBe('Theirs');
+      expect(window.screen()).toContain('so the change made here was dropped');
+      // The next look takes the session over and reads it as the file has it.
+      await refresh.look();
+      await window.flush();
+      expect(holdsSession(theirs.id)).toBe(true);
+      expect(built.get(theirs.id)!.at(-1)!.getName()).toBe('Theirs');
+      expect(loadSessionSnapshot(theirs.id)?.name).toBe('Theirs');
+    } finally {
+      owner.kill();
+      window.close();
+      refresh.restore();
+    }
+  });
+
+  scenario('does not take up serving /rc for a session it only saved a rename of', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    const served = snapshotOf('served', 'Served', { remote: true });
+    saveSessionSnapshots([mine, served], null);
+    const owner = await otherWindow(served.id, directory);
+    const refresh = holdRefresh();
+    const awake = countCaffeinate();
+    const serve = spyOn(remote, 'syncRemoteSessions').mockImplementation(() => () => {});
+    const window = mountApp(directory, mine.id);
+    try {
+      await window.flush();
+      // Its window is gone and nobody serves it: the sidebar lets it be renamed.
+      await crash(owner);
+      await refresh.look();
+      await window.flush();
+      await renameInSidebar(window, 'Served', 'Renamed');
+      await until(() => loadSessionSnapshot(served.id)?.name === 'Renamed', 'the rename to reach the disk');
+      // The claim was for the save. Serving a phone is chosen in the window
+      // that turns /rc on, or that finds it on at startup; a rename is neither.
+      expect(holdsSession(served.id)).toBe(false);
+      await window.flush();
+      expect((serve.mock.calls.at(-1)![0] as Session[]).map(session => session.getId())).not.toContain(served.id);
+      expect(awake.counts.started).toBe(0);
+    } finally {
+      owner.kill();
+      window.close();
+      serve.mockRestore();
+      awake.restore();
+      refresh.restore();
+    }
+  });
+
+  scenario('leaves keep-awake and remote control alone when ownership changes but the sessions they serve do not', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    const free = snapshotOf('free', 'Free');
+    const ours = snapshotOf('ours', 'Ours', { remote: true });
+    saveSessionSnapshots([mine, free, ours], null);
+    const awake = countCaffeinate();
+    const serve = spyOn(remote, 'syncRemoteSessions').mockImplementation(() => () => {});
+    const window = mountApp(directory, mine.id);
+    try {
+      await window.flush();
+      // The one an earlier run left serving /rc is kept awake for.
+      expect(holdsSession(ours.id)).toBe(true);
+      expect(awake.counts).toEqual({ started: 1, stopped: 0 });
+      const served = serve.mock.calls.length;
+      // A rename of a session that is not held: claimed for the save, and let go of.
+      await renameInSidebar(window, 'Free', 'Renamed');
+      await until(() => loadSessionSnapshot(free.id)?.name === 'Renamed', 'the rename to reach the disk');
+      expect(holdsSession(free.id)).toBe(false);
+      await window.flush();
+      await window.flush();
+      expect(awake.counts).toEqual({ started: 1, stopped: 0 });
+      expect(serve.mock.calls.length).toBe(served);
+      // Another session on screen changes which ones this window keeps, and
+      // the Mac is still not let go of in between.
+      await window.press('\u0015'); // clear the search
+      await window.press('Renamed');
+      await window.press('\u001b[B'); // highlight it
+      await window.press('\r');
+      await window.flush();
+      expect(holdsSession(free.id)).toBe(true);
+      expect(awake.counts).toEqual({ started: 1, stopped: 0 });
+    } finally {
+      window.close();
+      serve.mockRestore();
+      awake.restore();
+    }
+  });
+
+  scenario('leaves the claim of a window that is running a session it cannot read alone', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    const theirs = snapshotOf('theirs', 'Theirs');
+    saveSessionSnapshots([mine, theirs], null);
+    const owner = await otherWindow(theirs.id, directory);
+    const window = mountApp(directory, mine.id);
+    try {
+      await window.flush();
+      // Its file is damaged where this window cannot tell what is in it.
+      writeFileSync(fileOf(theirs.id), '{ not json');
+      await window.press('\u001b[1;3B');
+      await until(() => window.screen().includes('no longer available'), 'the session to be said to be gone');
+      // It is no more gone for that than the window running it is.
+      expect(foreignOwner(theirs.id)?.pid).toBe(owner.pid);
+    } finally {
+      owner.kill();
       window.close();
     }
   });
