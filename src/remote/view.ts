@@ -186,7 +186,7 @@ function statusOf(session: Session, participant: string, messages: readonly Mess
   const thought = waiting(pendingApprovals(session.getId())) ? 'waiting for your approval'
     : waiting(pendingQuestions(session.getId())) ? 'waiting for your answer'
     : session.isCompacting() ? 'compacting context'
-    : turnPhase(messages, session.getDirectory());
+    : turnPhase(messages, session.getActiveReply(participant), session.getDirectory());
   return { participant, thought, startedAt: session.getActiveTurnStartedAt() ?? Date.now() };
 }
 

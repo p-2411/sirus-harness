@@ -164,16 +164,13 @@ export function currentPlans(
 // Room for a tool title in the status line before it is cut.
 const PHASE_TITLE_LENGTH = 40;
 
-function turnMessage(messages: readonly Message[]): Message | undefined {
-  const last = messages.at(-1);
-  if (last?.role === 'assistant') return last;
-  // A steered prompt follows the assistant entry in the stored timeline;
-  // its continuing reply follows the prompt in the displayed history.
-  if (last?.injectedAt) {
-    const continuation = historyParts(messages).at(-1)?.message;
-    if (continuation?.role === 'assistant') return messages.find(message => message.seq === continuation.seq);
-  }
-  return undefined;
+// The reply the turn is writing, as the session holds it, once any of it
+// follows the user's latest words: a prompt steered into the reply stands
+// below what it had already written until the reply goes on.
+function turnMessage(messages: readonly Message[], reply: Message | null): Message | undefined {
+  if (!reply) return undefined;
+  const steered = messages.filter(message => message.injectedAt?.seq === reply.seq);
+  return historyParts([reply, ...steered]).at(-1)?.message.role === 'assistant' ? reply : undefined;
 }
 
 function turnThought(last: Message | undefined): string | null {
@@ -184,12 +181,12 @@ function turnThought(last: Message | undefined): string | null {
   return tail.text;
 }
 
-// What the agents are up to, read off the end of the timeline: the tool call
-// the turn is waiting on, text arriving, or nothing visible yet. A call is
-// named the way its row names it.
-export function turnPhase(messages: readonly Message[], directory?: string): string {
-  const last = turnMessage(messages);
-  if (!last || last.role !== 'assistant') return 'thinking';
+// What an agent is up to, read off the reply its turn is writing: the tool
+// call the turn is waiting on, text arriving, or nothing visible yet. A call
+// is named the way its row names it.
+export function turnPhase(messages: readonly Message[], reply: Message | null, directory?: string): string {
+  const last = turnMessage(messages, reply);
+  if (!last) return 'thinking';
   const content = visibleContent(last.content);
   const running = [...content]
     .reverse()
@@ -211,8 +208,10 @@ const QUIET_NOTICE_MS = 60_000;
 
 // The line at the foot of the history while a turn runs: what the agents are
 // doing, or that they are waiting on the user, and for how long.
-export function TurnStatus({ messages, directory, awaitingApproval, awaitingAnswer, compacting, startedAt, quietFor }: {
+export function TurnStatus({ messages, reply, directory, awaitingApproval, awaitingAnswer, compacting, startedAt, quietFor }: {
   messages: readonly Message[];
+  // The reply the turn is writing, as the session holds it.
+  reply: Message | null;
   // The session's directory: paths inside it are named relative to it.
   directory?: string;
   awaitingApproval: boolean;
@@ -228,7 +227,7 @@ export function TurnStatus({ messages, directory, awaitingApproval, awaitingAnsw
     return () => clearInterval(timer);
   }, []);
   const waitingOnUser = awaitingApproval || awaitingAnswer;
-  const last = turnMessage(messages);
+  const last = turnMessage(messages, reply);
   const thought = waitingOnUser || compacting ? null : turnThought(last);
   const thoughtKey = thought && last ? `${last.seq}:${last.content.length}` : null;
   const [expandedThought, setExpandedThought] = useState<string | null>(null);
@@ -239,7 +238,7 @@ export function TurnStatus({ messages, directory, awaitingApproval, awaitingAnsw
   const phase = awaitingApproval ? 'waiting for your approval'
     : awaitingAnswer ? 'waiting for your answer'
     : compacting ? 'compacting context'
-      : turnPhase(messages, directory);
+      : turnPhase(messages, reply, directory);
   const quiet = waitingOnUser || compacting ? 0 : quietFor();
   return (
     <Box flexDirection="column" paddingX={3} marginBottom={1}>
@@ -854,6 +853,7 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
       {isWorking && (
         <TurnStatus
           messages={currSession.getMessages(selected).filter(message => !message.hidden)}
+          reply={currSession.getActiveReply(selected)}
           directory={currSession.getDirectory()}
           awaitingApproval={approvals.length > 0}
           awaitingAnswer={questions.length > 0}

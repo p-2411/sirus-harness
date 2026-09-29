@@ -979,35 +979,46 @@ describe('turn status', () => {
   };
 
   test('distinguishes thinking, tool activity, and writing', () => {
-    expect(turnPhase([])).toBe('thinking');
-    expect(turnPhase([{ seq: 0, role: 'assistant', content: [running] }])).toBe('running bun test');
-    expect(turnPhase([{
+    expect(turnPhase([], null)).toBe('thinking');
+    expect(turnPhase([], { seq: 0, role: 'assistant', content: [running] })).toBe('running bun test');
+    expect(turnPhase([], {
       seq: 0,
       role: 'assistant',
       content: [
         { ...running, status: 'completed' },
         { type: 'text', text: 'All done' },
       ],
-    }])).toBe('writing');
+    })).toBe('writing');
+  });
+
+  test('reads the reply the turn is writing, not the message it answers', () => {
+    const handoff: Message = { seq: 4, role: 'assistant', participant: 'sirus', to: ['astra'],
+      content: [{ type: 'text', text: '@astra review this.' }] };
+    const reply: Message = { seq: -1, role: 'assistant', participant: 'astra', content: [] };
+    expect(turnPhase([handoff], reply)).toBe('thinking');
+    const earlier: Message = { seq: 2, role: 'assistant', participant: 'astra', content: [{ type: 'text', text: 'Done.' }] };
+    expect(turnPhase([earlier], reply)).toBe('thinking');
+    Object.assign(reply, { seq: 5, content: [{ type: 'text', text: 'Looks right' }] });
+    expect(turnPhase([handoff, reply], reply)).toBe('writing');
   });
 
   test('cuts a long tool title down to the status line', () => {
     const title = 'bun test --coverage --reporter junit tests/frontend';
-    expect(turnPhase([{ seq: 0, role: 'assistant', content: [{ ...running, title }] }]))
+    expect(turnPhase([], { seq: 0, role: 'assistant', content: [{ ...running, title }] }))
       .toBe(`running ${title.slice(0, 39)}…`);
   });
 
   test('describes running calls from their row labels', () => {
     const reading: Message = { seq: 3, role: 'assistant', content: [{ ...running, kind: 'read', title: "Read file '/project/notes.txt'" }] };
-    expect(turnPhase([reading], '/project')).toBe("reading file 'notes.txt'");
-    const phase = (kind: ToolCallBlock['kind'], title: string) => turnPhase([
+    expect(turnPhase([], reading, '/project')).toBe("reading file 'notes.txt'");
+    const phase = (kind: ToolCallBlock['kind'], title: string) => turnPhase([],
       { seq: 3, role: 'assistant', content: [{ ...running, kind, title }] },
-    ]);
+    );
     expect(phase('other', 'Start subagent opt-3: Sirus')).toBe('starting subagent opt-3: Sirus');
-    expect(turnPhase([{ seq: 3, role: 'assistant', content: [{
+    expect(turnPhase([], { seq: 3, role: 'assistant', content: [{
       ...running, kind: 'other', title: 'mcp__sirus__SpawnAgent',
       input: { name: 'opt-3', description: 'Sirus' },
-    }] }])).toBe('starting subagent opt-3: Sirus');
+    }] })).toBe('starting subagent opt-3: Sirus');
     expect(phase('edit', 'Write notes.txt')).toBe('writing notes.txt');
     expect(phase('search', 'Search for todo')).toBe('searching for todo');
     expect(phase('search', 'Web search: Sirus')).toBe('searching the web: Sirus');

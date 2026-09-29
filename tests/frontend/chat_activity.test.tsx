@@ -12,15 +12,15 @@ const status = { awaitingApproval: false, awaitingAnswer: false, compacting: fal
 const thought: Message = { seq: 1, role: 'assistant', content: [{ type: 'thought', text: '**Inspecting helper AST limits**\nChecking unresolved edges.' }] };
 
 test('uses current thought prose, with a fallback only when no thought is available', () => {
-  expect(turnPhase([thought])).toBe('Inspecting helper AST limits');
-  expect(turnPhase([{ ...thought, content: [{ type: 'thought', text: 'Checking\n  unresolved edges.' }] }])).toBe('Checking unresolved edges.');
-  expect(turnPhase([{ ...thought, content: [{ type: 'thought', text: '  ' }] }])).toBe('thinking');
-  expect(turnPhase([{ ...thought, content: [{ type: 'text', text: 'I will check.' }, ...thought.content] }])).toBe('Inspecting helper AST limits');
-  expect(turnPhase([{ ...thought, content: [{ type: 'text', text: 'I will check.' }, { type: 'thought', text: '  ' }] }])).toBe('thinking');
-  expect(turnPhase([{ ...thought, content: [...thought.content, { type: 'text', text: 'Result' }] }])).toBe('writing');
+  expect(turnPhase([], thought)).toBe('Inspecting helper AST limits');
+  expect(turnPhase([], { ...thought, content: [{ type: 'thought', text: 'Checking\n  unresolved edges.' }] })).toBe('Checking unresolved edges.');
+  expect(turnPhase([], { ...thought, content: [{ type: 'thought', text: '  ' }] })).toBe('thinking');
+  expect(turnPhase([], { ...thought, content: [{ type: 'text', text: 'I will check.' }, ...thought.content] })).toBe('Inspecting helper AST limits');
+  expect(turnPhase([], { ...thought, content: [{ type: 'text', text: 'I will check.' }, { type: 'thought', text: '  ' }] })).toBe('thinking');
+  expect(turnPhase([], { ...thought, content: [...thought.content, { type: 'text', text: 'Result' }] })).toBe('writing');
   const tool: ToolCallBlock = { type: 'tool_call', id: 'call', title: 'bun test', kind: 'execute', status: 'in_progress', locations: [], content: [] };
-  expect(turnPhase([{ ...thought, content: [tool, ...thought.content] }])).toBe('running bun test');
-  expect(turnPhase([{ ...thought, content: [...thought.content, { ...tool, status: 'completed' }] }])).toBe('thinking');
+  expect(turnPhase([], { ...thought, content: [tool, ...thought.content] })).toBe('running bun test');
+  expect(turnPhase([], { ...thought, content: [...thought.content, { ...tool, status: 'completed' }] })).toBe('thinking');
 });
 
 test('shows the live thought once, beside the spinner and elapsed time, within the terminal width', () => {
@@ -30,7 +30,7 @@ test('shows the live thought once, beside the spinner and elapsed time, within t
       const output = stripAnsi(renderToString(<Box flexDirection="column" width={columns}>
         <ChatHistory messages={[message]} participants={[]} sessionId="test" participantColors={new Map()}
           isMessageLive={() => true} />
-        <TurnStatus {...status} messages={[message]} />
+        <TurnStatus {...status} messages={[message]} reply={message} />
       </Box>, { columns }));
       const lines = output.split('\n').filter(line => line.trim());
       expect(lines).toHaveLength(1);
@@ -52,7 +52,7 @@ test('thinking stays in the status line through tools, completion, and restored 
   stdout.on('data', data => { frame = stripAnsi(data.toString()); });
   const view = (live: boolean, entry = message) => <Box flexDirection="column">
     <ChatHistory messages={[entry]} participants={[]} sessionId="test" participantColors={new Map()} isMessageLive={() => live} />
-    {live && <TurnStatus {...status} messages={[entry]} />}
+    {live && <TurnStatus {...status} messages={[entry]} reply={entry} />}
   </Box>;
   const app = render(view(true), {
     stdout: stdout as unknown as NodeJS.WriteStream, debug: true, patchConsole: false, exitOnCtrlC: false,
@@ -117,7 +117,7 @@ test('thinking stays in the status line through tools, completion, and restored 
 
 test('sanitizes thought text in the status line', () => {
   const text = 'fetch 50%\r100% done\x07 \x1b]8;;https://elsewhere.example\x1b\\docs.example.com\x1b]8;;\x1b\\';
-  const output = renderToString(<TurnStatus {...status} messages={[{ ...thought, content: [{ type: 'thought', text }] }]} />, { columns: 120 });
+  const output = renderToString(<TurnStatus {...status} messages={[]} reply={{ ...thought, content: [{ type: 'thought', text }] }} />, { columns: 120 });
   expect(output).not.toMatch(/[\r\x07\x08]|\x1b\]/);
   expect(stripAnsi(output)).toContain('100% done docs.example.com');
   expect(stripAnsi(output)).not.toContain('50%');
@@ -128,7 +128,7 @@ test('thought status expands on click and yields to approval, answers, and compa
   const stdout = Object.assign(new PassThrough(), { columns: 100 });
   let frame = '';
   stdout.on('data', data => { frame = stripAnsi(data.toString()); });
-  const app = render(<TurnStatus {...status} messages={[thought]} />, {
+  const app = render(<TurnStatus {...status} messages={[thought]} reply={thought} />, {
     stdout: stdout as unknown as NodeJS.WriteStream, debug: true, patchConsole: false, exitOnCtrlC: false,
   });
   try {
@@ -148,7 +148,7 @@ test('thought status expands on click and yields to approval, answers, and compa
       ['awaitingAnswer', 'waiting for your answer'],
       ['compacting', 'compacting context'],
     ] as const) {
-      app.rerender(<TurnStatus {...status} {...{ [flag]: true }} messages={[thought]} />);
+      app.rerender(<TurnStatus {...status} {...{ [flag]: true }} messages={[thought]} reply={thought} />);
       await app.waitUntilRenderFlush();
       expect(frame).toContain(label);
       expect(frame).not.toContain('Inspecting');

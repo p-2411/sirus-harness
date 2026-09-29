@@ -1174,6 +1174,14 @@ export class Session {
       && this.roster.find(message.participant ?? DEFAULT_PARTICIPANT)?.activeReply === message;
   }
 
+  // The reply a participant's turn is writing, empty until its first output;
+  // null while it has no turn. Until the reply has output, the end of the
+  // participant's transcript is whatever the turn answers, a peer's message
+  // among them.
+  getActiveReply(participantName: string): Message | null {
+    return this.roster.require(participantName).activeReply;
+  }
+
   isEmpty(): boolean {
     return this.timeline.isEmpty();
   }
