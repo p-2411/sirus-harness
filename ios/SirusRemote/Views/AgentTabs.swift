@@ -17,6 +17,15 @@ struct AgentTabs: View {
     // Names are measured in the tab's own font, so a wide script or emoji
     // takes the room it needs.
     private static let font = UIFont.monospacedSystemFont(ofSize: 13, weight: .semibold)
+    // The room each mark takes beside the name, the spacing included,
+    // measured from the symbols `mark` draws: the spinner is far wider
+    // than the "!", and too little room cut the name to "s…us".
+    private static let attentionMark = markWidth("exclamationmark", 11, .heavy)
+    private static let workingMark = markWidth("progress.indicator", 12, .semibold)
+    private static func markWidth(_ symbol: String, _ size: CGFloat, _ weight: UIImage.SymbolWeight) -> CGFloat {
+        let image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: weight))
+        return 6 + ceil(image?.size.width ?? size)
+    }
     private static let chip: CGFloat = 60
 
     var body: some View {
@@ -44,7 +53,7 @@ struct AgentTabs: View {
     // beside the +N chip: a longer name is cut in the middle.
     private func tabWidth(_ agent: Participant, room: CGFloat) -> CGFloat {
         let name = ceil((agent.name as NSString).size(withAttributes: [.font: Self.font]).width)
-        let natural = name + 25 + (agent.needsYou || agent.working ? 19 : 0)
+        let natural = name + 25 + (agent.needsYou ? Self.attentionMark : agent.working ? Self.workingMark : 0)
         return max(44, room > 0 ? min(natural, room - Self.chip) : natural)
     }
 

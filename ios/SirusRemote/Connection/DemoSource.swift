@@ -7,7 +7,7 @@ import Foundation
     private let now = Date().timeIntervalSince1970 * 1000
     private var rows: [String: [[String: Any]]] = [:]
     private var answered: Set<String> = []
-    private var models = ["sirus": "claude-sonnet-4-5", "codex": "gpt-5-codex", "reviewer": "claude-sonnet-4-5"]
+    private var models = ["sirus": "claude-sonnet-5", "codex": "gpt-6-sol", "reviewer": "claude-sonnet-5"]
     private var thinkingLevels = ["sirus": "high", "codex": "high", "reviewer": "high"]
     private var permissionMode = "ask for approval"
     private var weatherWorking = true
@@ -207,7 +207,7 @@ import Foundation
             ["kind": "command", "label": label, "description": description, "start": start, "end": cursor, "insert": "\(label.split(separator: " ")[0]) "]
         } }
         if token.hasPrefix("@") { return ["@codex", "@reviewer", "@Sources/Forecast/WeatherService.swift"].filter { $0.hasPrefix(token) || token == "@" }.map { label in
-            ["kind": label.contains("/") ? "file" : "participant", "label": label, "description": label == "@codex" ? "gpt-5-codex" : "", "start": start, "end": cursor, "insert": "\(label) "]
+            ["kind": label.contains("/") ? "file" : "participant", "label": label, "description": label == "@codex" ? "gpt-6-sol" : "", "start": start, "end": cursor, "insert": "\(label) "]
         } }
         return []
     }
@@ -218,10 +218,10 @@ import Foundation
         switch text {
         case "/model": return ["title": "/model", "entries": [
             ["kind": "heading", "label": "Claude"],
-            ["kind": "item", "label": "Claude Sonnet 4.5", "description": "Fast, for everyday work", "command": "/model claude-sonnet-4-5", "current": model == "claude-sonnet-4-5"],
-            ["kind": "item", "label": "Claude Opus 4.1", "description": "Most capable, slower", "command": "/model claude-opus-4-1", "current": model == "claude-opus-4-1"],
+            ["kind": "item", "label": "Claude Sonnet 5", "description": "Fast, for everyday work", "command": "/model claude-sonnet-5", "current": model == "claude-sonnet-5"],
+            ["kind": "item", "label": "Claude Opus 5.5", "description": "Most capable, slower", "command": "/model claude-opus-5-5", "current": model == "claude-opus-5-5"],
             ["kind": "heading", "label": "Codex"],
-            ["kind": "item", "label": "gpt-5-codex", "description": "Coding model", "command": "/model gpt-5-codex", "current": model == "gpt-5-codex"]
+            ["kind": "item", "label": "gpt-6-sol", "description": "Everyday coding", "command": "/model gpt-6-sol", "current": model == "gpt-6-sol"]
         ]]
         case "/thinking": return ["title": "/thinking", "entries": ["off", "low", "medium", "high", "max"].map { level in
             ["kind": "item", "label": level, "command": "/thinking \(level)", "current": thinking == level] as [String: Any]

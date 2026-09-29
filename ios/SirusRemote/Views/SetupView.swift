@@ -47,7 +47,7 @@ struct SetupView: View {
                     .padding(.top, 24)
                     .transition(.opacity)
             } else if !typing {
-                Text("Your sessions, from your pocket. On your Mac, run `/rc` in a Sirus session and scan the code it shows with the Camera.")
+                Text("Your sessions, from your pocket. On your Mac, run `/\u{2060}rc` in a Sirus session and scan the code it shows with the Camera.")
                     .font(.system(size: 16))
                     .lineSpacing(4)
                     .foregroundStyle(Palette.muted)
