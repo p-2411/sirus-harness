@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import path from 'path';
 import { dataDirectory } from '../dataDirectory';
 
@@ -16,16 +16,37 @@ export function readJson(filePath: string): unknown | null {
   }
 }
 
-export function writeJson(filePath: string, value: unknown): boolean {
+// Names one version of a file. A write replaces the file whole, so each write
+// is a new inode; the time and size tell apart an inode the filesystem hands
+// out again. Two reads that give the same revision saw the same file.
+function revisionOf(stat: { ino: bigint; mtimeNs: bigint; size: bigint }): string {
+  return `${stat.ino}:${stat.mtimeNs}:${stat.size}`;
+}
+
+// The revision of the file as it is now, or null when there is none.
+export function fileRevision(filePath: string): string | null {
+  try {
+    return revisionOf(statSync(filePath, { bigint: true }));
+  } catch {
+    return null;
+  }
+}
+
+// Writes the value and returns the revision of the file it published, or null
+// when the write failed. The revision is taken from the temporary file before
+// the rename, which keeps its inode, time and size, so it names this write
+// even if another process replaces the file an instant later.
+export function writeJsonRevision(filePath: string, value: unknown): string | null {
   const directory = path.dirname(filePath);
   const temporaryPath = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
   try {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     writeFileSync(temporaryPath, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    const revision = revisionOf(statSync(temporaryPath, { bigint: true }));
     renameSync(temporaryPath, filePath);
-    return true;
+    return revision;
   } catch {
-    return false;
+    return null;
   } finally {
     if (existsSync(temporaryPath)) {
       try {
@@ -35,6 +56,10 @@ export function writeJson(filePath: string, value: unknown): boolean {
       }
     }
   }
+}
+
+export function writeJson(filePath: string, value: unknown): boolean {
+  return writeJsonRevision(filePath, value) !== null;
 }
 
 // A file under the data directory that is read once and kept in memory after,

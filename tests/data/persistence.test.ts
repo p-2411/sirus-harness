@@ -9,6 +9,7 @@ import {
   deleteSessionSnapshot,
   loadSessionRevision,
   loadSessionSnapshot,
+  loadSessionSnapshotWithRevision,
   loadSessionSnapshots,
   saveSessionSnapshot,
   saveSessionSnapshots,
@@ -525,7 +526,7 @@ describe('session persistence', () => {
     const result = loadSessionSnapshots(directory);
     expect(result.snapshots.map(snapshot => snapshot.id)).toEqual(['second']);
     expect(result.notices).toEqual([expect.stringContaining('session-first.json')]);
-    expect(saveSessionSnapshot(first, directory)).toBe(false);
+    expect(saveSessionSnapshot(first, directory)).toBeNull();
     expect(existsSync(damagedFile)).toBe(false);
     expect(readFileSync(path.join(directory, 'invalid', readdirSync(path.join(directory, 'invalid'))[0]), 'utf8')).toBe('{broken original');
   });
@@ -537,12 +538,18 @@ describe('session persistence', () => {
     const secondRevision = loadSessionRevision('second', directory);
     const windowA = loadSessionSnapshot('first', directory)!;
     const windowB = loadSessionSnapshot('second', directory)!;
-    expect(saveSessionSnapshot({ ...windowA, name: 'Edited in A' }, directory)).toBe(true);
+    // A save reports the revision of the file it wrote, the one a read of that
+    // file then shows, so a window can tell its own write from another's.
+    const editedInA = saveSessionSnapshot({ ...windowA, name: 'Edited in A' }, directory)!;
+    expect(editedInA).not.toBeNull();
+    expect(loadSessionRevision('first', directory)).toBe(editedInA);
+    expect(loadSessionSnapshots(directory).revisions.get('first')).toBe(editedInA);
+    expect(loadSessionSnapshotWithRevision('first', directory)?.revision).toBe(editedInA);
     expect(loadSessionRevision('second', directory)).toBe(secondRevision);
-    expect(saveSessionSnapshot({ ...windowB, name: 'Edited in B' }, directory)).toBe(true);
+    expect(saveSessionSnapshot({ ...windowB, name: 'Edited in B' }, directory)).not.toBeNull();
     expect(loadSessionSnapshot('first', directory)?.name).toBe('Edited in A');
     expect(loadSessionSnapshot('second', directory)?.name).toBe('Edited in B');
-    expect(saveSessionSnapshot({ ...windowA, name: 'Final writer' }, directory)).toBe(true);
+    expect(saveSessionSnapshot({ ...windowA, name: 'Final writer' }, directory)).not.toBeNull();
     expect(loadSessionSnapshot('first', directory)?.name).toBe('Final writer');
     expect(deleteSessionSnapshot('first', directory)).toBe(true);
     expect(loadSessionSnapshots(directory).snapshots.map(snapshot => snapshot.id)).toEqual(['second']);
@@ -554,7 +561,7 @@ describe('session persistence', () => {
     ] }).toSnapshot();
     expect(saveSessionSnapshots([snapshot], snapshot.id, directory)).toBe(true);
     expect(deleteSessionSnapshot(snapshot.id, directory)).toBe(true);
-    expect(saveSessionSnapshot({ ...snapshot, name: 'Stale window' }, directory)).toBe(false);
+    expect(saveSessionSnapshot({ ...snapshot, name: 'Stale window' }, directory)).toBeNull();
     expect(loadSessionSnapshot(snapshot.id, directory)).toBeNull();
     expect(loadSessionRevision(snapshot.id, directory)).toBeNull();
     writeFileSync(path.join(directory, 'sessions.json'), JSON.stringify({
@@ -572,7 +579,7 @@ describe('session persistence', () => {
     const snapshot = new Session({ id: 'cross-process', model: 'gpt-5.6-luna', messages: [
       { role: 'user', content: [{ type: 'text', text: 'Original' }] },
     ] }).toSnapshot();
-    expect(saveSessionSnapshot(snapshot, directory)).toBe(true);
+    expect(saveSessionSnapshot(snapshot, directory)).not.toBeNull();
     expect(deleteSessionSnapshot(snapshot.id, directory)).toBe(true);
     const module = path.resolve(import.meta.dir, '../../src/persistence/sessions.ts');
     const child = Bun.spawn([process.execPath, '-e', `

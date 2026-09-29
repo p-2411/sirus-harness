@@ -305,6 +305,64 @@ describe('app workspace startup', () => {
     expect(loadSessionSnapshot(first.id)).toBeNull();
   }, 12_000);
 
+  test('keeps a session it saved and then left, with its warm runtime and context gauge', async () => {
+    const first = new Session({ id: 'left-first', name: 'Left', directory: settingsDirectory, model: DEFAULT_MODEL,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Left history' }] }] }).toSnapshot();
+    const second = new Session({ id: 'left-second', name: 'Other', directory: settingsDirectory, model: DEFAULT_MODEL,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Other history' }] }] }).toSnapshot();
+    saveSessionSnapshots([first, second], null);
+    const originalRestore = Session.fromSnapshot;
+    const restored: Session[] = [];
+    const restore = spyOn(Session, 'fromSnapshot').mockImplementation(snapshot => {
+      const session = originalRestore(snapshot);
+      if (snapshot.id === first.id) restored.push(session);
+      return session;
+    });
+    const update = spyOn(updater, 'checkSirusUpdate').mockResolvedValue({
+      updateAvailable: false, currentVersion: '1.0.0', latestVersion: '1.0.0',
+    });
+    providerFor('gpt').sources.addApiKey('test-openai-key');
+    const binding = bindScriptedRuntime(DEFAULT_MODEL, (_input, emit) => {
+      emit({ type: 'text', text: 'Answer' });
+      emit({ type: 'context', usage: { tokens: 12_345, window: 200_000 } });
+    });
+    const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
+    const stdout = Object.assign(new PassThrough(), { columns: 100, rows: 40 });
+    let output = '';
+    stdout.on('data', chunk => { const frame = stripAnsi(chunk.toString()); if (frame.trim()) output = frame; });
+    const startup = {
+      directory: settingsDirectory, help: false, version: false, continueSession: false, resume: first.id,
+      prompt: null, print: false, model: null, permissionMode: null,
+    };
+    const app = render(createElement(App, { launchDirectory: settingsDirectory, startup }), {
+      stdin: stdin as unknown as NodeJS.ReadStream, stdout: stdout as unknown as NodeJS.WriteStream,
+      debug: true, patchConsole: false, exitOnCtrlC: false,
+    });
+    const flush = async () => { await new Promise(resolve => setImmediate(resolve)); await app.waitUntilRenderFlush(); };
+    try {
+      await flush();
+      const left = restored[0]!;
+      await left.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Work in it' }] });
+      const gauge = left.getContextUsage();
+      expect(gauge).not.toBeNull();
+      // Let the save land, then switch to the other session and let two polls pass.
+      await new Promise(resolve => setTimeout(resolve, 700));
+      stdin.write('\u001b[1;3B');
+      await flush();
+      expect(output).toContain('Other history');
+      await new Promise(resolve => setTimeout(resolve, 3_200));
+      // Its own save is not another window's change: the same object, still
+      // running, is what the workspace holds.
+      expect(restored).toHaveLength(1);
+      expect(restored[0]).toBe(left);
+      expect(binding.runtimes.every(runtime => !runtime.disposed)).toBe(true);
+      expect(left.getContextUsage()).toEqual(gauge);
+    } finally {
+      app.unmount(); stdin.destroy(); stdout.destroy();
+      restore.mockRestore(); update.mockRestore(); unbindRuntime(DEFAULT_MODEL);
+    }
+  }, 12_000);
+
   test.each(['exit', 'cleanup'])('%s saves a final stream chunk before its throttled notification', async finalSave => {
     const first = new Session({ id: 'streaming-final', name: 'Streaming', directory: settingsDirectory,
       model: DEFAULT_MODEL, messages: [{ role: 'user', content: [{ type: 'text', text: 'Existing history' }] }] }).toSnapshot();

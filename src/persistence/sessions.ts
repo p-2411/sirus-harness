@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { existsSync, linkSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'fs';
+import { existsSync, linkSync, mkdirSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'fs';
 import path from 'path';
 import { z } from 'zod';
 import { isCheckpointId } from '../checkpoints';
@@ -22,7 +22,7 @@ import {
 } from '../agent_runtime/types';
 import type { Session, SessionSnapshot } from '../agent_runtime/session';
 import type { WorkerRecord } from '../agent_runtime/tools/subagents';
-import { readJson, writeJson } from './atomicJson';
+import { fileRevision, readJson, writeJson, writeJsonRevision } from './atomicJson';
 
 // Each session file holds one conversation graph, validated on the way in and
 // normalised to one shape. Storage knows the snapshot record, never the
@@ -285,8 +285,16 @@ type StoredMessage = z.infer<typeof messageSchema>;
 // had: the default participant's.
 const LEGACY_PARTICIPANT_NAME = DEFAULT_PARTICIPANT;
 
+// A snapshot with the revision its file had when it was read.
+export interface LoadedSnapshot {
+  snapshot: SessionSnapshot;
+  revision: string;
+}
+
 export interface PersistedSessionSnapshots {
   snapshots: SessionSnapshot[];
+  // The revision each snapshot's file had when it was read, by session id.
+  revisions: ReadonlyMap<string, string>;
   selectedSessionId: string | null;
   notices?: string[];
 }
@@ -539,15 +547,33 @@ function migrateSessions(directory: string, fallback: string, notices: string[])
   }
 }
 
+// Every read of a session's file pairs the snapshot with its revision here.
+// The revision is taken first: a file replaced in between then shows as
+// changed at the next look, where the other order would hide that change.
+function readSnapshotAt(file: string, directory: string, fallback: string, notices: string[]): LoadedSnapshot | null {
+  const revision = fileRevision(file);
+  if (revision === null) return null;
+  const snapshot = readSnapshot(file, directory, fallback, notices);
+  return snapshot && snapshot.messages.length > 0 ? { snapshot, revision } : null;
+}
+
+export function loadSessionSnapshotWithRevision(
+  id: string,
+  directory: string = dataDirectory(),
+  fallbackSessionDirectory: string = process.cwd(),
+  notices: string[] = [],
+): LoadedSnapshot | null {
+  migrateSessions(directory, fallbackSessionDirectory, notices);
+  return readSnapshotAt(sessionPath(id, directory), directory, fallbackSessionDirectory, notices);
+}
+
 export function loadSessionSnapshot(
   id: string,
   directory: string = dataDirectory(),
   fallbackSessionDirectory: string = process.cwd(),
   notices: string[] = [],
 ): SessionSnapshot | null {
-  migrateSessions(directory, fallbackSessionDirectory, notices);
-  const snapshot = readSnapshot(sessionPath(id, directory), directory, fallbackSessionDirectory, notices);
-  return snapshot && snapshot.messages.length > 0 ? snapshot : null;
+  return loadSessionSnapshotWithRevision(id, directory, fallbackSessionDirectory, notices)?.snapshot ?? null;
 }
 
 export function loadSessionSnapshots(
@@ -558,11 +584,14 @@ export function loadSessionSnapshots(
   migrateSessions(directory, fallbackSessionDirectory, notices);
   const metadata = metadataSchema.safeParse(readJson(path.join(directory, 'sessions', 'index.json')));
   const snapshots: SessionSnapshot[] = [];
+  const revisions = new Map<string, string>();
   try {
     for (const filename of readdirSync(path.join(directory, 'sessions'))) {
       if (!filename.endsWith('.json') || filename === 'index.json') continue;
-      const snapshot = readSnapshot(path.join(directory, 'sessions', filename), directory, fallbackSessionDirectory, notices);
-      if (snapshot && snapshot.messages.length > 0) snapshots.push(snapshot);
+      const loaded = readSnapshotAt(path.join(directory, 'sessions', filename), directory, fallbackSessionDirectory, notices);
+      if (!loaded) continue;
+      snapshots.push(loaded.snapshot);
+      revisions.set(loaded.snapshot.id, loaded.revision);
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') notices.push(`Could not read sessions in ${directory}. Existing files were left untouched.`);
@@ -572,30 +601,34 @@ export function loadSessionSnapshots(
   const selected = metadata.success ? metadata.data.selectedSessionId : null;
   return {
     snapshots,
+    revisions,
     selectedSessionId: snapshots.some(snapshot => snapshot.id === selected) ? selected : null,
     ...(notices.length ? { notices } : {}),
   };
 }
 
+// Which version of a session's file is on disk, or null when there is none or
+// it was deleted. What a window last saved or read is compared with this, never
+// with snapshots: reading a file normalises it, so a snapshot and its own saved
+// copy do not serialise alike.
 export function loadSessionRevision(id: string, directory: string = dataDirectory()): string | null {
-  try {
-    if (isDeleted(id, directory)) return null;
-    const stat = statSync(sessionPath(id, directory), { bigint: true });
-    return isDeleted(id, directory) ? null : `${stat.ino}:${stat.mtimeNs}:${stat.size}`;
-  } catch {
-    return null;
-  }
+  if (isDeleted(id, directory)) return null;
+  const revision = fileRevision(sessionPath(id, directory));
+  return isDeleted(id, directory) ? null : revision;
 }
 
-export function saveSessionSnapshot(snapshot: SessionSnapshot, directory: string = dataDirectory()): boolean {
+// The revision of the file written, or null when nothing was: the session is
+// empty, deleted or unreadable, or the disk refused it.
+export function saveSessionSnapshot(snapshot: SessionSnapshot, directory: string = dataDirectory()): string | null {
   const file = sessionPath(snapshot.id, directory);
-  if (unreadablePaths.has(file) || isDeleted(snapshot.id, directory) || !sessionSchema.safeParse(snapshot).success) return false;
-  if (existsSync(file) && !readSnapshot(file, directory, snapshot.directory, [])) return false;
-  if (snapshot.messages.length === 0) return true;
-  if (!writeJson(file, snapshot)) return false;
-  if (!isDeleted(snapshot.id, directory)) return true;
+  if (unreadablePaths.has(file) || isDeleted(snapshot.id, directory) || !sessionSchema.safeParse(snapshot).success) return null;
+  if (existsSync(file) && !readSnapshot(file, directory, snapshot.directory, [])) return null;
+  if (snapshot.messages.length === 0) return null;
+  const revision = writeJsonRevision(file, snapshot);
+  if (revision === null) return null;
+  if (!isDeleted(snapshot.id, directory)) return revision;
   try { unlinkSync(file); } catch { /* The tombstone still hides this file. */ }
-  return false;
+  return null;
 }
 
 export function deleteSessionSnapshot(id: string, directory: string = dataDirectory()): boolean {
@@ -636,6 +669,9 @@ export function saveSessionSnapshots(
   directory: string = dataDirectory(),
 ): boolean {
   let saved = true;
-  for (const snapshot of snapshots) saved = saveSessionSnapshot(snapshot, directory) && saved;
+  for (const snapshot of snapshots) {
+    // A session with no messages is not kept, and that is not a failure.
+    if (snapshot.messages.length > 0) saved = saveSessionSnapshot(snapshot, directory) !== null && saved;
+  }
   return saveSessionMetadata(snapshots.map(snapshot => snapshot.id), selectedSessionId, directory) && saved;
 }

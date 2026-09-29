@@ -229,7 +229,7 @@ test('selected agent and independent drafts survive saving and reopening', async
   session.setInputContent('builder draft');
   session.selectParticipant('reviewer'); session.setInputContent('reviewer draft');
   try {
-    expect(saveSessionSnapshot(session.toSnapshot(), directory)).toBe(true);
+    expect(saveSessionSnapshot(session.toSnapshot(), directory)).not.toBeNull();
     const snapshot = loadSessionSnapshot(session.getId(), directory)!;
     const restored = Session.fromSnapshot(snapshot);
     expect(restored.getSelectedParticipant()).toBe('reviewer');

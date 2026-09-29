@@ -459,7 +459,15 @@ migrated once, each session validated on its own and its file created with a har
 only where none exists yet. A session file this build cannot read is moved into `invalid/`
 with a notice, or left where it is when it cannot be moved, and is never written over.
 `app.tsx` schedules a save 500 ms after the first change, coalesces changes while that
-timer is pending, and saves synchronously on exit. Deleting a session first writes a
+timer is pending, and saves synchronously on exit. Every write and every read of a session
+file has a revision (inode, mtime and size): `saveSessionSnapshot` returns the revision of
+the file it published, taken before the rename, and the loaders return the revision each
+snapshot was read at, taken before the read. `persistence/sessionRevisions.ts` keeps the
+latest of either per session, recorded by every save, and the 1.5 s refresh and selecting a
+session ask whether the file is still at it. A session is rebuilt from disk only when it is
+not, that is, only when another window wrote it. Snapshots are never compared with each
+other: reading a file normalises it, so a snapshot and its own saved copy serialise
+differently. Deleting a session first writes a
 durable tombstone; saves check it before and after publishing, and reads and legacy
 migration respect it, so stale windows cannot resurrect a deleted session. Concurrent
 edits to a session that still exists remain last-writer-wins. `promptHistory.ts` reads

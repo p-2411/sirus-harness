@@ -5,13 +5,14 @@ import Sidebar, { COLLAPSED_SIDEBAR_WIDTH, SIDEBAR_WIDTH } from "./Sidebar";
 import { Session, startingModel } from "../agent_runtime/session";
 import {
   loadSessionSnapshots,
-  loadSessionSnapshot,
+  loadSessionSnapshotWithRevision,
   loadSessionRevision,
   saveSessionSnapshot,
   saveSessionMetadata,
   deleteSessionSnapshot,
   type PersistedSessions,
 } from "../persistence/sessions";
+import { SessionRevisions } from "../persistence/sessionRevisions";
 import { loadSessionDefaults, openSettings } from "../persistence/settings";
 import { errorMessage } from "../abort";
 import { useTextSelection } from "./interaction/useTextSelection";
@@ -80,7 +81,9 @@ export function startSession(
 const PERSIST_DELAY_MS = 500;
 
 export default function App({ launchDirectory = process.cwd(), startup }: { launchDirectory?: string; startup?: CliOptions }) {
-  const diskSnapshots = useRef(new Map<string, string>());
+  // What this window last saved or read of each session's file. Whether
+  // another window changed a session is answered by this alone.
+  const diskRevisions = useRef(new SessionRevisions());
   const savedVersions = useRef(new WeakMap<Session, number>());
   const savedSnapshots = useRef(new WeakMap<Session, string>());
   const removedIds = useRef(new Set<string>());
@@ -90,7 +93,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   const [workspace, setWorkspace] = useState(() => {
     const saved = loadSessionSnapshots(undefined, launchDirectory);
     initialNotices.current = saved.notices ?? [];
-    for (const snapshot of saved.snapshots) diskSnapshots.current.set(snapshot.id, JSON.stringify(snapshot));
+    for (const [id, revision] of saved.revisions) diskRevisions.current.record(id, revision);
     const initial = createWorkspace({
       sessions: saved.snapshots.map(snapshot => Session.fromSnapshot(snapshot)),
       selectedSessionId: saved.selectedSessionId,
@@ -214,15 +217,16 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       // A stream mutates its entry before the throttled change notification.
       // Check the actual final contents without rewriting unchanged sessions.
       if (checkFinal && savedSnapshots.current.get(session) === serialized) return;
-      if (diskSnapshots.current.has(session.getId()) && loadSessionRevision(session.getId()) === null) {
+      if (diskRevisions.current.knows(session.getId()) && loadSessionRevision(session.getId()) === null) {
         removedIds.current.add(session.getId());
         setStorageNotice(`${session.getName()} was removed by another window. The copy in memory will not recreate it.`);
         return;
       }
-      if (saveSessionSnapshot(snapshot)) {
+      const revision = saveSessionSnapshot(snapshot);
+      if (revision) {
         savedVersions.current.set(session, session.getVersion());
         savedSnapshots.current.set(session, serialized);
-        diskSnapshots.current.set(session.getId(), serialized);
+        diskRevisions.current.record(session.getId(), revision);
       } else setStorageNotice(`Could not save ${session.getName()}. Your conversation is still in memory.`);
     };
     const pending = new Set<Session>();
@@ -265,7 +269,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
 
   // Retire the old object before restoring the same id: disposal unregisters
   // its tool server and workers, which must not remove the new object's bindings.
-  function replaceSession(old: Session, snapshot: SessionSnapshot): Promise<Session> {
+  function replaceSession(old: Session, snapshot: SessionSnapshot, revision: string): Promise<Session> {
     const existing = replacements.current.get(old);
     if (existing) return existing;
     retiredSessions.current.add(old);
@@ -273,7 +277,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       const session = Session.fromSnapshot(snapshot);
       savedVersions.current.set(session, session.getVersion());
       savedSnapshots.current.set(session, JSON.stringify(session.toSnapshot()));
-      diskSnapshots.current.set(snapshot.id, JSON.stringify(snapshot));
+      diskRevisions.current.record(snapshot.id, revision);
       return session;
     });
     replacements.current.set(old, replacement);
@@ -298,16 +302,17 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
         const existingIds = new Set(saved.snapshots.map(snapshot => snapshot.id));
         for (const snapshot of saved.snapshots) {
           if (removedIds.current.has(snapshot.id)) continue;
+          const revision = saved.revisions.get(snapshot.id)!;
           const old = byId.get(snapshot.id);
           if (old && (old === currentWorkspace.current.selectedSession || old.getStatus() === 'working'
             || old.getWorkers().some(worker => worker.status === 'working')
-            || diskSnapshots.current.get(snapshot.id) === JSON.stringify(snapshot))) continue;
-          if (old) restored.set(old, await replaceSession(old, snapshot));
+            || !diskRevisions.current.changedElsewhere(snapshot.id, revision))) continue;
+          if (old) restored.set(old, await replaceSession(old, snapshot, revision));
           else {
             const session = Session.fromSnapshot(snapshot);
             savedVersions.current.set(session, session.getVersion());
             savedSnapshots.current.set(session, JSON.stringify(session.toSnapshot()));
-            diskSnapshots.current.set(snapshot.id, JSON.stringify(snapshot));
+            diskRevisions.current.record(snapshot.id, revision);
             added.push(session);
           }
         }
@@ -362,16 +367,16 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     if (session !== activeSession && session.getStatus() !== 'working'
       && !session.getWorkers().some(worker => worker.status === 'working')) {
       const notices: string[] = [];
-      const snapshot = loadSessionSnapshot(session.getId(), undefined, launchDirectory, notices);
+      const loaded = loadSessionSnapshotWithRevision(session.getId(), undefined, launchDirectory, notices);
       if (notices.length) setStorageNotice(notices.join('\n'));
-      if (!snapshot && !session.isEmpty()) {
+      if (!loaded && !session.isEmpty()) {
         removedIds.current.add(session.getId());
         setStorageNotice(`${session.getName()} is no longer available on disk.`);
         setWorkspace(current => ({ ...current, sessions: current.sessions.filter(item => item !== session) }));
         return;
       }
-      if (snapshot && JSON.stringify(snapshot) !== diskSnapshots.current.get(snapshot.id)) {
-        selected = await replaceSession(session, snapshot);
+      if (loaded && diskRevisions.current.changedElsewhere(session.getId(), loaded.revision)) {
+        selected = await replaceSession(session, loaded.snapshot, loaded.revision);
       }
     }
     selected.setArchived(false);
@@ -399,7 +404,8 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
 
   function archiveSession(session: Session) {
     session.setArchived(true);
-    if (!session.isEmpty()) saveSessionSnapshot(session.toSnapshot());
+    const revision = session.isEmpty() ? null : saveSessionSnapshot(session.toSnapshot());
+    if (revision) diskRevisions.current.record(session.getId(), revision);
     setWorkspace(current => ({ ...current, selectedSession: current.selectedSession === session ? null : current.selectedSession }));
   }
 
