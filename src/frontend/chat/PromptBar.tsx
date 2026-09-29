@@ -35,7 +35,6 @@ export type PromptMode =
     request: ApprovalRequest;
     // further prompts queued behind this one for the same session
     waiting: number;
-    requesterName?: string;
     onDecide: (decision: ApprovalDecision, feedback?: string) => void;
   }
   | {
@@ -162,7 +161,7 @@ export function PromptBar({ mode, feedback, participantColors, queuedMessages, w
         <InputFeedback feedback={feedback} participantColors={participantColors} />
         <QueuedRow messages={queuedMessages} participantColors={participantColors} />
         {mode.type === 'approval'
-          ? <ApprovalPrompt request={mode.request} waiting={mode.waiting} selected={selected} requesterName={mode.requesterName} feedback={approvalFeedback ?? undefined} />
+          ? <ApprovalPrompt request={mode.request} waiting={mode.waiting} selected={selected} feedback={approvalFeedback ?? undefined} />
           : <QuestionCard key={mode.request.id} request={mode.request} waiting={mode.waiting} onAnswer={mode.onAnswer} agentArrows={agentArrows} />}
         <WorkerStrip workers={workers} />
         <StatusRow {...status} />

@@ -1,8 +1,8 @@
 import { openSettings } from '../../persistence/settings';
 import { providerFor } from '../../agent_runtime/providers';
 import { listedDescription, modelIds, modelInfo, modelNamed, modelsOf, vendorOf, VENDOR_INFO, VENDORS } from '../../agent_runtime/providers/catalog';
-import type { SubagentRun } from '../../agent_runtime/tools/subagents';
-import { renderTranscript, workerName, workerTitle } from '../../agent_runtime/tools/subagents/report';
+import { resolveSubagent, type SubagentRun } from '../../agent_runtime/tools/subagents';
+import { renderTranscript, workerLabel, workerName, workerTitle } from '../../agent_runtime/tools/subagents/report';
 import {
   DEFAULT_PARTICIPANT,
   THINKING_LEVEL_DESCRIPTIONS,
@@ -338,15 +338,25 @@ function taskPreview(prompt: string): string {
   return truncate(singleLine(prompt), 60);
 }
 
-function findWorker(id: string, session: CommandSession): SubagentRun {
-  const run = session.getWorkers().find(candidate => candidate.id === id || candidate.name === id);
-  if (!run) throw new Error(`No worker "${id}" in this session. /agents lists them.`);
+// The worker a typed id or name means on the tab `participant` types it on.
+// The list shows every agent's workers, so any of them can be named here; but
+// a name is unique only per owner, so it means the tab's own worker of that
+// name before any other's (see `resolveSubagent`). The menu path passes ids.
+function findWorker(key: string, session: CommandSession, participant?: string): SubagentRun {
+  const run = resolveSubagent(session.getWorkers(), key, participant);
+  if (!run) throw new Error(`No worker "${key}" in this session. /agents lists them.`);
   return run;
+}
+
+// The title of one worker's own panel or menu, and of its line in the list
+// panel: the name and id it is addressed by, and whose it is.
+function workerHeading(run: SubagentRun): string {
+  return `${workerTitle(run)} · @${run.owner}`;
 }
 
 function workerActions(run: SubagentRun): CommandMenuEntry[] {
   const entries: CommandMenuEntry[] = [
-    { type: 'heading', key: run.id, label: `${workerTitle(run)} · ${run.status}` },
+    { type: 'heading', key: run.id, label: `${workerHeading(run)} · ${run.status}` },
     {
       type: 'item',
       key: 'show',
@@ -358,7 +368,7 @@ function workerActions(run: SubagentRun): CommandMenuEntry[] {
   entries.push({
     type: 'item', key: 'message', label: 'Send a message',
     description: run.status === 'working' ? 'steer it while it works' : 'resume its conversation',
-    command: `/agents message ${run.id}`, input: { prompt: `Message for ${workerName(run)}` },
+    command: `/agents message ${run.id}`, input: { prompt: `Message for ${workerLabel(run)}` },
   });
   if (run.status === 'working') {
     entries.push({
@@ -382,7 +392,12 @@ function workerActions(run: SubagentRun): CommandMenuEntry[] {
 
 // `/agents` lists the session's workers; `/agents <name>` offers what can be
 // done to one. Anything with an action word already chosen simply runs.
-export function agentsMenuItems(args: readonly string[], session: CommandSession): CommandMenuEntry[] | null {
+export function agentsMenuItems(
+  args: readonly string[],
+  session: CommandSession,
+  _signal?: AbortSignal,
+  participant?: string,
+): CommandMenuEntry[] | null {
   if (args.length === 0) {
     const workers = visibleWorkers(session.getWorkers());
     if (workers.length === 0) return null;
@@ -391,14 +406,14 @@ export function agentsMenuItems(args: readonly string[], session: CommandSession
       ...workers.map(run => ({
         type: 'item' as const,
         key: run.id,
-        label: `${workerName(run)} · ${run.model} · ${run.status} ${workerAge(run)}`,
+        label: `${workerLabel(run)} · ${run.model} · ${run.status} ${workerAge(run)}`,
         description: [taskPreview(run.description || run.prompt), ...(run.name ? [run.id] : [])].join(' · '),
         command: `/agents ${run.id}`,
       })),
     ];
   }
   if (args.length !== 1 || isWorkerAction(args[0])) return null;
-  return workerActions(findWorker(args[0], session));
+  return workerActions(findWorker(args[0], session, participant));
 }
 
 // The worker's record as text, for the panel: what it was asked, what it is
@@ -416,7 +431,7 @@ function showWorker(run: SubagentRun): Feedback {
     showIcon: false,
     panel: true,
     text: [
-      `${workerTitle(run)} · ${run.status} · ${workerAge(run)}`,
+      `${workerHeading(run)} · ${run.status} · ${workerAge(run)}`,
       `task: ${run.prompt.trim()}`,
       `model: ${run.model}${run.thinkingLevel ? ` · ${run.thinkingLevel}` : ''}`,
       `branch: ${run.branch ?? `none · works in ${run.directory}`}`,
@@ -434,7 +449,7 @@ function describeWorkers(session: CommandSession): Feedback {
     showIcon: false,
     panel: true,
     text: workers
-      .map(run => `${workerTitle(run)} · ${run.model} · ${run.status} ${workerAge(run)} · ${taskPreview(run.description || run.prompt)}`)
+      .map(run => `${workerHeading(run)} · ${run.model} · ${run.status} ${workerAge(run)} · ${taskPreview(run.description || run.prompt)}`)
       .join('\n'),
   };
 }
@@ -442,17 +457,18 @@ function describeWorkers(session: CommandSession): Feedback {
 export function agentsCommand(
   args: readonly string[],
   session: CommandSession,
+  participant?: string,
 ): Feedback | Promise<Feedback> {
   const action = args[0];
   if (action === undefined) return describeWorkers(session);
   // A bare id is what the list menu sends; typed on its own it shows the run.
   if (!isWorkerAction(action)) {
     if (args.length > 1) throw new Error('Usage: /agents [show|message|cancel|dismiss] <name>');
-    return showWorker(findWorker(action, session));
+    return showWorker(findWorker(action, session, participant));
   }
   const id = args[1];
   if (!id) throw new Error(`Usage: /agents ${action} <name>`);
-  const run = findWorker(id, session);
+  const run = findWorker(id, session, participant);
   switch (action) {
     case 'show':
       return showWorker(run);
@@ -463,22 +479,22 @@ export function agentsCommand(
       if (!text) throw new Error(`Usage: /agents message ${workerName(run)} <message>`);
       return session.messageWorker(run.id, text).then(() => ({
         kind: 'success' as const,
-        text: `Sent to ${workerName(run)}.`,
+        text: `Sent to ${workerLabel(run)}.`,
       }));
     }
     case 'cancel': {
-      if (run.status !== 'working') return { kind: 'info', text: `${workerName(run)} is already ${run.status}.` };
+      if (run.status !== 'working') return { kind: 'info', text: `${workerLabel(run)} is already ${run.status}.` };
       return session.cancelWorker(run.id).then(() => ({
         kind: 'success' as const,
-        text: `Cancelled ${workerName(run)}.`,
+        text: `Cancelled ${workerLabel(run)}.`,
       }));
     }
     case 'dismiss': {
       if (run.status === 'working') {
-        throw new Error(`${workerName(run)} is still working. Cancel it first, or leave it to finish.`);
+        throw new Error(`${workerLabel(run)} is still working. Cancel it first, or leave it to finish.`);
       }
       session.dismissWorker(run.id);
-      return { kind: 'success', text: `Dismissed ${workerName(run)}.` };
+      return { kind: 'success', text: `Dismissed ${workerLabel(run)}.` };
     }
   }
 }

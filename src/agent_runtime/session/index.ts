@@ -1350,8 +1350,11 @@ export class Session {
     this.changes.notify();
   }
 
+  // By id alone: a name means one worker only to whoever is asking (see
+  // `resolveSubagent`), and the session does not know who that is, so whoever
+  // types a name resolves it before calling.
   private requireWorker(id: string): SubagentRun {
-    const run = this.roster.workers().find(candidate => candidate.id === id || candidate.name === id);
+    const run = this.roster.workers().find(candidate => candidate.id === id);
     if (!run) throw new Error(`This session has no worker "${id}".`);
     return run;
   }

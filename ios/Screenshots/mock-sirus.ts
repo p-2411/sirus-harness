@@ -159,7 +159,7 @@ function requests(): Frame[] {
   if (scene === 'stress') {
     const label = (text: string) => `${text}, ${'and remember this choice for every later command in this directory '.repeat(2)}`.slice(0, 110);
     return [{
-      id: 'r-stress', kind: 'approval', requester: 'security-auditor-for-the-remote-protocol',
+      id: 'r-stress', kind: 'approval', requester: 'security-auditor-for-the-remote-protocol (@sirus)',
       title: `Run ${UNBROKEN}`.slice(0, 300),
       detail: [code(Array.from({ length: 60 }, (_, index) => `+ ${index} ${UNBROKEN}`).join('\n'), 'diff')],
       options: [

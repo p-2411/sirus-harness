@@ -28,7 +28,7 @@ import Sidebar from '../../src/frontend/Sidebar';
 import { pendingApprovals, requestPermission, resolveApproval, type ApprovalDecision, type ApprovalRequest } from '../../src/agent_runtime/permissions/approvals';
 import type { QuestionAnswer, QuestionField, QuestionRequest } from '../../src/agent_runtime/permissions/questions';
 import type { PermissionOption } from '@agentclientprotocol/sdk';
-import { notifySubagents, type SubagentRun } from '../../src/agent_runtime/tools/subagents';
+import { notifySubagents, registerSubagent, unregisterSubagent, type SubagentRun } from '../../src/agent_runtime/tools/subagents';
 import type { ImageBlock, MessageBlock, ToolCallBlock } from '../../src/agent_runtime/types';
 import { pressAt, releaseAt } from '../../src/frontend/interaction/clickable';
 import stringWidth from 'string-width';
@@ -576,6 +576,8 @@ describe('approval prompt', () => {
       type: 'tool_call', id: 'worker-call', kind: 'execute', title: 'bun test',
       status: 'pending', locations: [], content: [],
     });
+    // The card names the worker as the run index has it, and whose it is.
+    registerSubagent(worker({ id: 'sub-worker-id', name: 'Reader', owner: 'peer' }));
     request.requester = { subagent: 'sub-worker-id' };
     const decisions: { decision: ApprovalDecision; feedback?: string }[] = [];
     const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
@@ -584,7 +586,7 @@ describe('approval prompt', () => {
     stdout.on('data', chunk => { const frame = stripAnsi(chunk.toString()); if (frame.trim()) output = frame; });
     const view = () => {
       const mode: PromptMode = {
-        type: 'approval', request, waiting: 0, requesterName: 'Reader',
+        type: 'approval', request, waiting: 0,
         onDecide: (decision, feedback) => decisions.push({ decision, feedback }),
       };
       return <PromptBar mode={mode} feedback={null} queuedMessages={[]} workers={[]} status={{}} />;
@@ -601,7 +603,7 @@ describe('approval prompt', () => {
     };
     try {
       await flush();
-      expect(output).toContain('Reader wants to run bun test');
+      expect(output).toContain('Reader (@peer) wants to run bun test');
       expect(output).not.toContain('sub-worker-id');
       if (action === 'feedback' || action === 'feedback-escape') {
         await type('\t');
@@ -623,6 +625,7 @@ describe('approval prompt', () => {
       await type('\u001b');
       expect(decisions).toHaveLength(1);
     } finally {
+      unregisterSubagent('sub-worker-id');
       app.unmount(); await app.waitUntilExit(); app.cleanup(); stdin.destroy(); stdout.destroy();
     }
   });

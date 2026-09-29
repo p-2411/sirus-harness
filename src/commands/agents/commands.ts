@@ -41,7 +41,7 @@ export const agentsCommandSpec: CommandSpec = {
   name: 'agents',
   args: '[show|message|cancel|dismiss] [name]',
   description: 'watch, steer, stop or clear the session\'s background workers',
-  run: (args, context) => agentsCommand(args, context.session),
+  run: (args, context) => agentsCommand(args, context.session, context.participant),
   menu: agentsMenuItems,
 };
 

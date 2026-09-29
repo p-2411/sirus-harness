@@ -102,11 +102,10 @@ function detailColor(line: string): string {
 // A pending permission prompt as a framed card: who is asking and what for
 // in its top edge, what the call would do, and the choices with their keys.
 // The prompt bar holds the selection and reads the keys.
-export function ApprovalPrompt({ request, waiting, selected, requesterName, feedback }: {
+export function ApprovalPrompt({ request, waiting, selected, feedback }: {
   request: ApprovalRequest;
   waiting: number;
   selected: number;
-  requesterName?: string;
   feedback?: InputState;
 }) {
   const choices = approvalChoices(request);
@@ -118,7 +117,7 @@ export function ApprovalPrompt({ request, waiting, selected, requesterName, feed
       tone={theme.pending}
       title={[
         { text: '⚠ ', color: theme.pending },
-        { text: requesterName ?? describeRequester(request.requester), color: theme.accent, bold: true },
+        { text: describeRequester(request.requester), color: theme.accent, bold: true },
         { text: ' wants to ' },
         { text: approvalAction(request.toolCall), color: theme.highlight, bold: true },
       ]}

@@ -151,7 +151,7 @@ carries a `WorkerRecord` per run, so a run still working when Sirus quits comes 
 report into the owner's record at the start of the next prompt rather than starting a turn
 on launch. Nothing restarts on its own. A later SendMessage reopens the worker’s saved vendor
 session, including an owner-context fork, before giving it the new message. `getWorkers`, `cancelWorker`, `messageWorker` and
-`dismissWorker` are what `/agents` and the worker strip call; `dispose` is asynchronous for
+`dismissWorker` are what `/agents` and the worker strip call, all by id; `dispose` is asynchronous for
 the workers' sake, since each one is stopped and waited for, and it first waits for any
 spawn still setting up its worker. A worktree a worker changed outlives the session.
 `app.tsx` calls it from `deleteSession`, which the sidebar's delete control and `ctrl+d`
@@ -496,7 +496,16 @@ mutated in place. It is one line: of the selected agent's runs, the one with the
 it the keyboard against a list frozen as focus arrives, so nothing moves under the user, and
 `enter` sends `/agents <id>` down the path typing it takes; the ordering is the strip's own,
 while `/agents` keeps listing every run nobody has dismissed. A worker goes by the name its owner gave it (`workerName`), or its id when it has none, in
-all of these and on its approval prompts. In the history, `ChatMessage.tsx` lets the
+all of these and on its approval prompts. Names are unique per owner, so what names a worker to the user
+adds the owner, `review (@peer)` (`workerLabel`; `describeRequester` is the one place a prompt reads it
+from, for the TUI's cards, notifications and the phone's requests alike). Which worker a typed id or name
+means is decided by `resolveSubagent` in `tools/subagents/index.ts`, for `/agents` and for an agent's
+CheckAgent, SendMessage, WaitAgent and CancelAgent alike: an id always works, a name means the acting
+agent's own worker of that name first (the tab `/agents` is typed on, the calling agent for a tool) and
+otherwise the one other worker of that name, and several candidates are refused for the id to settle. The
+commands and the phone pass the tab's participant (`context.participant`, and the menu's fourth argument);
+a tool can reach only its caller's workers, so its name is never another agent's; the session's own
+worker methods take ids only. In the history, `ChatMessage.tsx` lets the
 SpawnAgent row follow the run it started and keeps it out of the groups of ordinary calls. The
 row is laid out like Claude Code's Agent row: the worker and its task, then how the run stands
 (`runSummary`, "Working (2 tool uses) · Read greet.ts" with the latest call, then "Done (3

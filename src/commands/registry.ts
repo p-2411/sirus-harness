@@ -331,9 +331,10 @@ export function commandMenu(
   args: readonly string[],
   session: CommandSession,
   signal?: AbortSignal,
+  participant?: string,
 ): CommandMenuResult {
   const spec = commandRegistry.find(spec => spec.name === command);
-  return spec?.menu ? spec.menu(args, session, signal) : null;
+  return spec?.menu ? spec.menu(args, session, signal, participant) : null;
 }
 
 export function executeCommand(

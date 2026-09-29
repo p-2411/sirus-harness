@@ -1020,8 +1020,8 @@ describe('/agents', () => {
       worker({ id: 'sub-live' }),
     ]);
     expect(items([], session).map(item => item.label)).toEqual([
-      'sub-live · gpt-5.6-terra · working 2m10s',
-      'sub-done · gpt-5.6-terra · done 45s',
+      'sub-live (@sirus) · gpt-5.6-terra · working 2m10s',
+      'sub-done (@sirus) · gpt-5.6-terra · done 45s',
     ]);
     expect(items([], session).map(item => item.description)).toEqual([
       'Rewrite the loader', 'Rewrite the loader',
@@ -1029,7 +1029,7 @@ describe('/agents', () => {
     expect(items([], session).map(item => item.command)).toEqual(['/agents sub-live', '/agents sub-done']);
     // Run rather than opened as a menu, it says the same as one panel of text.
     expect((runCommand('agents', [], session) as Feedback).text)
-      .toContain('sub-live · gpt-5.6-terra · working 2m10s · Rewrite the loader');
+      .toContain('sub-live · @sirus · gpt-5.6-terra · working 2m10s · Rewrite the loader');
   });
 
   test('says so plainly when the session has no workers', () => {
@@ -1049,7 +1049,7 @@ describe('/agents', () => {
       .toEqual(['/agents show sub-done', '/agents message sub-done', '/agents dismiss sub-done']);
     // The message action asks for the text in the input bar, in the open.
     const message = items(['sub-live'], session).find(item => item.key === 'message')!;
-    expect(message.input?.prompt).toMatch(/sub-live/);
+    expect(message.input?.prompt).toBe('Message for sub-live (@sirus)');
     expect(message.secret).toBeUndefined();
     // An action already chosen runs instead of opening another menu.
     expect(syncCommandMenu('agents', ['show', 'sub-live'], session)).toBeNull();
@@ -1071,7 +1071,7 @@ describe('/agents', () => {
     })]);
     const result = runCommand('agents', ['show', 'sub-live'], session) as Feedback;
     expect(result).toMatchObject({ kind: 'info', panel: true, showIcon: false });
-    expect(result.text).toContain('sub-live · working · 2m10s');
+    expect(result.text).toContain('sub-live · @sirus · working · 2m10s');
     expect(result.text).toContain('task: Rewrite the loader');
     expect(result.text).toContain('model: gpt-5.6-terra · high');
     expect(result.text).toContain('branch: sirus/sub-live');
@@ -1093,7 +1093,7 @@ describe('/agents', () => {
     expect(name).toBe('agents');
     expect(args).toEqual(['message', 'sub-live']);
     expect(await runCommand(name, [...args, 'also check the tests'], session))
-      .toEqual({ kind: 'success', text: 'Sent to sub-live.' });
+      .toEqual({ kind: 'success', text: 'Sent to sub-live (@sirus).' });
     expect(asked).toEqual(['message sub-live: also check the tests']);
     expect(() => runCommand('agents', ['message', 'sub-live'], session))
       .toThrow('Usage: /agents message sub-live <message>');
@@ -1102,7 +1102,7 @@ describe('/agents', () => {
   test('resumes a worker that has stopped', async () => {
     const { session, asked } = workerSession([worker({ id: 'sub-done', status: 'failed' })]);
     expect(await runCommand('agents', ['message', 'sub-done', 'carry on'], session))
-      .toEqual({ kind: 'success', text: 'Sent to sub-done.' });
+      .toEqual({ kind: 'success', text: 'Sent to sub-done (@sirus).' });
     expect(asked).toEqual(['message sub-done: carry on']);
   });
 
@@ -1112,9 +1112,9 @@ describe('/agents', () => {
       worker({ id: 'sub-done', status: 'done' }),
     ]);
     expect(await runCommand('agents', ['cancel', 'sub-live'], session))
-      .toEqual({ kind: 'success', text: 'Cancelled sub-live.' });
+      .toEqual({ kind: 'success', text: 'Cancelled sub-live (@sirus).' });
     expect(runCommand('agents', ['cancel', 'sub-done'], session))
-      .toEqual({ kind: 'info', text: 'sub-done is already done.' });
+      .toEqual({ kind: 'info', text: 'sub-done (@sirus) is already done.' });
     expect(asked).toEqual(['cancel sub-live']);
   });
 
@@ -1124,10 +1124,10 @@ describe('/agents', () => {
       worker({ id: 'sub-done', status: 'cancelled' }),
     ]);
     expect(runCommand('agents', ['dismiss', 'sub-done'], session))
-      .toEqual({ kind: 'success', text: 'Dismissed sub-done.' });
+      .toEqual({ kind: 'success', text: 'Dismissed sub-done (@sirus).' });
     expect(() => runCommand('agents', ['dismiss', 'sub-nope'], session)).toThrow(/no worker/i);
     expect(() => runCommand('agents', ['dismiss', 'sub-live'], session))
-      .toThrow('sub-live is still working. Cancel it first, or leave it to finish.');
+      .toThrow('sub-live (@sirus) is still working. Cancel it first, or leave it to finish.');
     expect(asked).toEqual(['dismiss sub-done']);
   });
 
@@ -1137,21 +1137,46 @@ describe('/agents', () => {
       worker({ id: 'sub-done', name: 'loader', status: 'done' }),
     ]);
     expect(items([], session).map(item => [item.label, item.description, item.command])).toEqual([
-      ['greet-jsdoc · gpt-5.6-terra · working 2m10s', 'Add JSDoc to greet · sub-1a2b3c4d', '/agents sub-1a2b3c4d'],
-      ['loader · gpt-5.6-terra · done 2m10s', 'Rewrite the loader · sub-done', '/agents sub-done'],
+      ['greet-jsdoc (@sirus) · gpt-5.6-terra · working 2m10s', 'Add JSDoc to greet · sub-1a2b3c4d', '/agents sub-1a2b3c4d'],
+      ['loader (@sirus) · gpt-5.6-terra · done 2m10s', 'Rewrite the loader · sub-done', '/agents sub-done'],
     ]);
-    expect(syncCommandMenu('agents', ['greet-jsdoc'], session)?.[0]).toMatchObject({ label: 'greet-jsdoc (sub-1a2b3c4d) · working' });
+    expect(syncCommandMenu('agents', ['greet-jsdoc'], session)?.[0]).toMatchObject({ label: 'greet-jsdoc (sub-1a2b3c4d) · @sirus · working' });
     const shown = (runCommand('agents', ['show', 'greet-jsdoc'], session) as Feedback).text;
-    expect(shown).toStartWith('greet-jsdoc (sub-1a2b3c4d) · working · 2m10s');
+    expect(shown).toStartWith('greet-jsdoc (sub-1a2b3c4d) · @sirus · working · 2m10s');
     expect((runCommand('agents', [], session) as Feedback).text)
-      .toContain('greet-jsdoc (sub-1a2b3c4d) · gpt-5.6-terra · working 2m10s · Add JSDoc to greet');
+      .toContain('greet-jsdoc (sub-1a2b3c4d) · @sirus · gpt-5.6-terra · working 2m10s · Add JSDoc to greet');
     expect(await runCommand('agents', ['message', 'greet-jsdoc', 'also the tests'], session))
-      .toEqual({ kind: 'success', text: 'Sent to greet-jsdoc.' });
+      .toEqual({ kind: 'success', text: 'Sent to greet-jsdoc (@sirus).' });
     expect(await runCommand('agents', ['cancel', 'sub-1a2b3c4d'], session))
-      .toEqual({ kind: 'success', text: 'Cancelled greet-jsdoc.' });
+      .toEqual({ kind: 'success', text: 'Cancelled greet-jsdoc (@sirus).' });
     expect(runCommand('agents', ['dismiss', 'loader'], session))
-      .toEqual({ kind: 'success', text: 'Dismissed loader.' });
+      .toEqual({ kind: 'success', text: 'Dismissed loader (@sirus).' });
     expect(asked).toEqual(['message sub-1a2b3c4d: also the tests', 'cancel sub-1a2b3c4d', 'dismiss sub-done']);
+  });
+
+  test('reads a name as the typing tab\'s own worker before any other agent\'s', async () => {
+    const { session, asked } = workerSession([
+      worker({ id: 'sub-sirus-review', name: 'review', owner: 'sirus', startedAt: Date.now() - 200_000 }),
+      worker({ id: 'sub-peer-review', name: 'review', owner: 'peer' }),
+      worker({ id: 'sub-sirus-scout', name: 'scout', owner: 'sirus' }),
+    ]);
+    const typed = (participant: string, args: string[]) => executeCommand('agents', args, {
+      session, participant, notify: () => {}, signal: new AbortController().signal,
+    });
+    // Each tab's `review` is its own, whichever is older, and the reply says whose.
+    expect(await typed('peer', ['cancel', 'review'])).toEqual({ kind: 'success', text: 'Cancelled review (@peer).' });
+    expect(await typed('sirus', ['cancel', 'review'])).toEqual({ kind: 'success', text: 'Cancelled review (@sirus).' });
+    expect(syncCommandMenu('agents', ['review'], session, undefined, 'peer')?.[0])
+      .toMatchObject({ label: 'review (sub-peer-review) · @peer · working' });
+    // A name only another agent has is still that worker, as the list shows it.
+    expect(await typed('peer', ['cancel', 'scout'])).toEqual({ kind: 'success', text: 'Cancelled scout (@sirus).' });
+    // With no worker of its own to prefer, a name both agents use is refused, not guessed.
+    const ambiguous = 'is the name of more than one worker: sub-sirus-review (@sirus), sub-peer-review (@peer). Use an id.';
+    expect(() => typed('third', ['cancel', 'review'])).toThrow(ambiguous);
+    expect(() => syncCommandMenu('agents', ['review'], session, undefined, 'third')).toThrow(ambiguous);
+    // An id is one worker whoever types it.
+    expect(await typed('third', ['cancel', 'sub-peer-review'])).toEqual({ kind: 'success', text: 'Cancelled review (@peer).' });
+    expect(asked).toEqual(['cancel sub-peer-review', 'cancel sub-sirus-review', 'cancel sub-sirus-scout', 'cancel sub-peer-review']);
   });
 
   test('is offered in the command menu and in /help', () => {

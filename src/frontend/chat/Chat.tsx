@@ -469,9 +469,6 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
         type: 'approval',
         request: approvals[0],
         waiting: approvals.length - 1 + questions.length,
-        requesterName: 'subagent' in approvals[0].requester
-          ? currSession.getWorkers().find(worker => worker.id === (approvals[0].requester as { subagent: string }).subagent)?.name
-          : undefined,
         onDecide: (decision, guidance) => {
           const request = approvals[0];
           resolveApproval(request.id, decision);
@@ -580,7 +577,7 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
     let menu: CommandMenuResult;
     try {
       // Args may carry a secret (see openMenu) — never let it reach a menu label.
-      menu = commandMenu(command, args, currSession, controller.signal);
+      menu = commandMenu(command, args, currSession, controller.signal, recipient);
     } catch (e) {
       setFeedback({ kind: 'error', text: e instanceof Error ? e.message : 'Something went wrong.' });
       return { status: 'failed' };

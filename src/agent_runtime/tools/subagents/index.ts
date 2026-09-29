@@ -133,6 +133,26 @@ export function findSubagent(id: string): SubagentRun | undefined {
   return runs.get(id);
 }
 
+// Which of the runs `reachable` a typed id or name means, whoever types it:
+// the one rule for the /agents commands and for an agent's own tools, which
+// differ only in what they can reach (every worker of the session for the
+// user, an agent's own for its tools) and in who is acting. An id names one
+// run and always works. A name is unique only among one owner's workers, so
+// it means the actor's own worker of that name first, and only when the actor
+// has none, the one other worker of that name; more than one is refused
+// rather than guessed, for the id to settle. Undefined when nothing matches.
+export function resolveSubagent(reachable: readonly SubagentRun[], key: string, actor?: string): SubagentRun | undefined {
+  const byId = reachable.find(run => run.id === key);
+  if (byId) return byId;
+  const named = reachable.filter(run => run.name === key);
+  const own = named.filter(run => run.owner === actor);
+  const matches = own.length > 0 ? own : named;
+  if (matches.length > 1) {
+    throw new Error(`"${key}" is the name of more than one worker: ${matches.map(run => `${run.id} (@${run.owner})`).join(', ')}. Use an id.`);
+  }
+  return matches[0];
+}
+
 export function findSubagentByCall(callId: string, sessionId?: string): SubagentRun | undefined {
   for (const run of runs.values()) {
     if (run.callId === callId && (sessionId === undefined || run.sessionId === sessionId)) return run;

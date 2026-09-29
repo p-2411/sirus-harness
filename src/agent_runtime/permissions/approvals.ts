@@ -6,6 +6,7 @@ import type {
 } from '@agentclientprotocol/sdk';
 import { PERMISSION_CANCELLED, type PermissionRequest } from '../runtime/runtime';
 import { findSubagent } from '../tools/subagents';
+import { workerLabel } from '../tools/subagents/report';
 import type { ToolCallBlock } from '../types';
 import type { PermissionContext } from './policy';
 
@@ -17,11 +18,15 @@ import type { PermissionContext } from './policy';
 
 export type Requester = { participant: string } | { subagent: string };
 
-// A worker goes by the name its owner gave it, as on the strip and in
-// `/agents`; one given none by its id.
+// A worker goes by the name its owner gave it and the owner's, as in
+// `/agents`: `review (@peer)`, since two agents can each have a `review`. One
+// given no name goes by its id. The TUI's cards and the phone's requests both
+// read this, so neither names a worker on its own.
 export function describeRequester(requester: Requester): string {
   if ('participant' in requester) return `@${requester.participant}`;
-  return findSubagent(requester.subagent)?.name ?? `subagent ${requester.subagent}`;
+  const run = findSubagent(requester.subagent);
+  if (!run) return `subagent ${requester.subagent}`;
+  return run.name ? workerLabel(run) : `subagent ${workerLabel(run)}`;
 }
 
 // What the user picked: one of the vendor's options by id, as the prompt

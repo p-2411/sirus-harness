@@ -29,6 +29,15 @@ export function workerTitle(run: Pick<SubagentRun, 'id' | 'name'>): string {
   return run.name ? `${run.name} (${run.id})` : run.id;
 }
 
+// A worker as the user is told of it where the agents are mixed: `review
+// (@peer)`. Names are unique only among one owner's workers, so two agents
+// can each have a `review`, and the name alone would not say which one a
+// prompt, a list row or a confirmation is about. What an owner is told of its
+// own workers, the reports below, leaves the owner out.
+export function workerLabel(run: Pick<SubagentRun, 'id' | 'name' | 'owner'>): string {
+  return `${workerName(run)} (@${run.owner})`;
+}
+
 export function describeSubagents(subagents: readonly SubagentRun[]): Record<string, unknown>[] {
   return subagents.map(run => ({
     id: run.id,

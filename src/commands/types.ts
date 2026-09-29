@@ -85,7 +85,8 @@ export interface CommandSession {
   // participant's own.
   getSubagentModel(): string | null;
   setSubagentModel(model: string | null): void;
-  // The session's workers, oldest first, and what the user can do to one.
+  // The session's workers, oldest first, and what the user can do to one,
+  // by id: a name is resolved by whoever is typing it (`resolveSubagent`).
   getWorkers(): SubagentRun[];
   getBackgroundTasks(): (BackgroundTask & { participant: string })[];
   stopBackgroundTask(participant: string, id: string): Promise<boolean>;
@@ -145,8 +146,10 @@ export interface CommandSpec {
   // Picking a menu item sends its command text, plus any secret entered.
   // Null means the command should run directly. The session is the one the
   // command would run in, for menus that list its state. Async menus open
-  // while loading; closing the menu aborts their signal.
-  menu?: (args: readonly string[], session: CommandSession, signal?: AbortSignal) => CommandMenuResult;
+  // while loading; closing the menu aborts their signal. The participant is
+  // whose tab it is opened on, for a menu that reads a name as that
+  // participant's own.
+  menu?: (args: readonly string[], session: CommandSession, signal?: AbortSignal, participant?: string) => CommandMenuResult;
   // How many of the words after its name, on its line, the command takes
   // when it is written in a prompt: `/model opus fix the parser` gives
   // /model one word and the agents the rest (see splitPrompt). Undefined

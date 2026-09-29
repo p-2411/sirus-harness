@@ -291,7 +291,7 @@ async function tracked<T>(socket: Socket, session: Session, participant: string,
 // TUI shows one for `/model` with nothing after it.
 async function runCommand(socket: Socket, session: Session, participant: string, command: PromptCommand): Promise<string | Picker | undefined> {
   const args = commandArgs(command.name, command.args, participant);
-  const menu = await tracked(socket, session, participant, signal => Promise.resolve(commandMenu(command.name, args, session, signal)));
+  const menu = await tracked(socket, session, participant, signal => Promise.resolve(commandMenu(command.name, args, session, signal, participant)));
   if (menu?.length) return { title: `/${command.name}`, entries: pickerEntries(menu) };
   let progress: string | undefined;
   const outcome = await tracked(socket, session, participant, signal => Promise.resolve(executeCommand(command.name, args, {

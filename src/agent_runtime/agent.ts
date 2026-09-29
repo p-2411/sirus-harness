@@ -29,7 +29,7 @@ import {
 import { isReportingCommand, rememberNativeCommands } from './runtime/commands';
 import { Transcript, transcriptText } from './session/transcript';
 import { isSpawnAgentTitle } from './tools/agents';
-import { notifySubagents, type SubagentRun } from './tools/subagents';
+import { notifySubagents, resolveSubagent, type SubagentRun } from './tools/subagents';
 import { agentDefinitions, definitionModel, readOnlyTools, type AgentDefinition } from './tools/subagents/definitions';
 import { describeSubagents, workerName, workerReport } from './tools/subagents/report';
 import { awaitForeground, cancelSubagent, checkSubagent, messageSubagent, releaseForegroundResult, startSubagent, TOOL_WAIT_LIMIT_MS, waitSubagents } from './tools/subagents/run';
@@ -1126,7 +1126,9 @@ export class SessionAgent {
   }
 
   private requireSubagent(id: string): SubagentRun {
-    const run = this.subagents.get(id) ?? this.listSubagents().find(run => run.name === id);
+    // Only this agent's own workers are reachable, which is why a name here
+    // can never mean another agent's worker of that name.
+    const run = resolveSubagent(this.listSubagents(), id, this.name);
     if (run) return run;
     const known = this.listSubagents().map(workerName);
     throw new Error(known.length > 0
