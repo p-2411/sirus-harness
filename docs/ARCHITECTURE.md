@@ -560,7 +560,12 @@ not. The owner therefore checks before each save that its claim is
 still the newest (it claims again, which is also how a window finds out), and the refresh
 checks every session the window holds against the claims other windows have: a session
 that turns out to be another window's is no longer saved or run here, the person is told,
-and it is shown as any other window's session (below). A session that still shows as owned
+and it is shown as any other window's session (below). The refresh's look only says which
+sessions to ask about, since it read the claims before `ps` answered and the window may have
+claimed one since: each is claimed again at that moment, as before a save, and let go of
+only where that finds another running window has it. The look decides nothing else that
+changes what the window holds; the marks, and which view on screen to follow or take over,
+are what it is for, and taking a view over is itself a claim made then. A session that still shows as owned
 by a window that is not running (a pid that the system handed to a new process that started
 in the same second, say), or by a claim file that cannot be read, is freed the same way: by
 deleting its files, `owners/<session id>.*`, from the data directory; the id is
@@ -594,7 +599,7 @@ Every other saved session is a `SavedSession` in the sidebar and the resume pick
 directory and last activity as its file has them, and the revision they were read at. The
 refresh lists the directory by revision and reads again only a file that changed, keeping the
 list's order, and reads which sessions other running windows own, which the sidebar marks
-with `◐`. What goes on in a session is shown only where it is held: a listed session has no
+with `◐`, all but those the window holds when the look is done. What goes on in a session is shown only where it is held: a listed session has no
 spinner or unread mark, since a session nobody holds is not running and one another window
 holds says so with its mark. The phone, notifications and `keepAwake` are handed the
 sessions the window holds and the draft, so the phone never reaches a session through two

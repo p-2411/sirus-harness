@@ -26,6 +26,7 @@ import {
 } from '../../src/persistence/sessions';
 import { foreignOwner, holdsSession } from '../../src/persistence/sessionOwners';
 import * as sessionOwners from '../../src/persistence/sessionOwners';
+import * as processStart from '../../src/persistence/processStart';
 import * as remote from '../../src/remote';
 import * as keepAwake from '../../src/keepAwake';
 import type { CliOptions } from '../../src/cli';
@@ -1329,6 +1330,53 @@ describe('session ownership in a window', () => {
       expect(loadSessionSnapshot(alpha.id)?.name).toBe('Renamed');
     } finally {
       owner.kill();
+      window.close();
+      refresh.restore();
+    }
+  });
+
+  scenario('keeps a session opened while a look waits on ps, though that look found another window had it', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    const theirs = snapshotOf('theirs', 'Theirs');
+    saveSessionSnapshots([mine, theirs], null);
+    const refresh = holdRefresh();
+    const window = mountApp(directory, mine.id);
+    let owner: Awaited<ReturnType<typeof otherWindow>> | undefined;
+    // The look's `ps` answers only when the test says, as a slow one would.
+    const describeProcesses = processStart.describeProcessesInBackground;
+    let answer!: () => void;
+    const answered = new Promise<void>(resolve => { answer = resolve; });
+    const slow = spyOn(processStart, 'describeProcessesInBackground').mockImplementation(async pids => {
+      await answered;
+      return describeProcesses(pids);
+    });
+    try {
+      await window.flush();
+      // A window this one has not seen before has Theirs, so the look asks ps about it.
+      owner = await otherWindow(theirs.id, directory);
+      const look = refresh.look();
+      await window.flush();
+      // While ps runs, that window lets go, and Theirs is opened here and typed into.
+      await letGoFrom(owner, theirs.id);
+      await window.press('\u0006');
+      await window.press('Theirs');
+      await window.press('\r');
+      await until(() => holdsSession(theirs.id) && built.has(theirs.id), 'Theirs to be opened here');
+      await window.flush();
+      await window.press('z');
+      answer();
+      await look;
+      await window.flush();
+      expect(window.screen()).not.toContain('taken over');
+      // Nor is it marked as another window's: this window knows it has it.
+      expect(window.screen()).not.toContain('◐ Theirs');
+      expect(holdsSession(theirs.id)).toBe(true);
+      expect(built.get(theirs.id)).toHaveLength(1);
+      await until(() => loadSessionSnapshot(theirs.id)?.inputContent === 'z', 'what was typed into Theirs to be saved');
+    } finally {
+      slow.mockRestore();
+      answer();
+      owner?.kill();
       window.close();
       refresh.restore();
     }

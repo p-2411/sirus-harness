@@ -442,7 +442,10 @@ export function foreignOwners(directory: string = dataDirectory()): Set<string> 
   return look && look.judge(describeProcesses(look.pids));
 }
 
-// The same, for the refresh: `ps` runs without holding up the window.
+// The same, for the refresh: `ps` runs without holding up the window. The
+// claims are read before it runs, so what comes back may be out of date by the
+// time it does: it can say what to show and which sessions to ask about again,
+// but whatever changes what a window holds is decided on a claim made then.
 export async function foreignOwnersInBackground(directory: string = dataDirectory()): Promise<Set<string> | null> {
   const look = lookAtOthersClaims(directory);
   return look && look.judge(await describeProcessesInBackground(look.pids));

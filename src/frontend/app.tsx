@@ -639,11 +639,14 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
           && views.current.get(view)?.revision !== revisions.get(view.getId()) ? view.getId() : null;
         let viewRead: LoadedSnapshot | null = null;
         // One this window holds that another window has since claimed, which
-        // it did because it judged this one gone.
+        // it did because it judged this one gone. The look only says where to
+        // ask: its claims were read before `ps` ran, and this window may have
+        // claimed the session since. So the session is claimed again, as a
+        // save does, and lost only where that finds another window has it now.
         for (const session of previous.sessions) {
-          if (owners.has(session.getId())) {
-            lose(session, TAKEN_OVER);
-          }
+          if (!owners.has(session.getId())) continue;
+          const owner = claimSession(session.getId());
+          if (owner && owner !== 'unreadable') lose(session, TAKEN_OVER);
         }
         // The list keeps its order: a file that changed is read again in its
         // place, and a new one goes at the end.
@@ -690,7 +693,11 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
             ...current, sessions: sessionsSame ? current.sessions : nextSessions, saved: savedSame ? current.saved : nextSaved,
           };
         });
-        setOwnedElsewhere(before => sameIds(before, owners) ? before : owners);
+        // The marks are the look's, but for the sessions this window holds now,
+        // which it knows as of now and the look knew as of before `ps` ran.
+        const holdsNow = new Set(currentWorkspace.current.sessions.map(session => session.getId()));
+        const marked = new Set([...owners].filter(id => !holdsNow.has(id)));
+        setOwnedElsewhere(before => sameIds(before, marked) ? before : marked);
         const shown = currentWorkspace.current.selectedSession;
         if (shown && !held.has(shown.getId()) && !retired.current.has(shown)) {
           const id = shown.getId();
