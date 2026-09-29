@@ -114,9 +114,16 @@ project's git would track, with literal pathspecs, and keeps the shadow index be
 captures so an unchanged file is not rehashed; the shadow repository's `info/attributes`
 makes captures and restores byte-exact whatever the project's `.gitattributes` say.
 
-`cancel`, which Esc calls, aborts the session's turn from the moment it was accepted, so a
-turn still waiting on its pre-turn checkpoint stops there, before any participant is
-prompted. Workers keep running.
+`cancelParticipant`, which Esc calls for the agent on screen, stops that agent alone, from
+the moment its work was accepted. Each `SessionAgent` counts its cancels (`cancelCount`), and
+work accepted for it (an `Invocation`, a steer) notes the count then, so a turn still waiting
+on its pre-turn checkpoint, or on the agent's previous turn, does not start once the count
+has moved. The `TurnRunner` treats the stop as that participant's end: its partial reply
+stays in the record and routes nothing, its peers' replies still go to whoever they mention,
+a later mention wakes it as it would any idle agent, and the exchange counts as cancelled
+(so its notification stays quiet) only when everyone in its last round was stopped. `cancel`
+stops every participant and ends the exchange; it is for the CLI's signals and for deleting
+the session. Workers keep running either way.
 
 The session's workers are the subagents its participants spawned, and they are background
 tasks: nothing waits on one. A foreground spawn is the exception, whose SpawnAgent call waits

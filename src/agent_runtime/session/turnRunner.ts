@@ -15,6 +15,10 @@ export interface Invocation {
   entries: Message[];
   // The participants these messages added to the session.
   introduced?: readonly Mention[];
+  // The participant's cancel count when this was accepted (see
+  // SessionAgent.cancelCount). It does not start once the count is another:
+  // the user stopped the participant meanwhile.
+  cancelCount: number;
 }
 
 // A message as a participant reads it, told who the message added to
@@ -74,12 +78,16 @@ export class TurnRunner {
   constructor(private readonly options: TurnRunnerOptions) {}
 
   // A user message gives the participants another eight rounds. Handoffs
-  // paused at the limit are delivered with the next prompt, not lost.
+  // paused at the limit are delivered with the next prompt, not lost, unless
+  // the participant they were for has been stopped since.
   userMessage(): Invocation[] {
     this.rounds = 0;
-    return this.paused.splice(0);
+    return this.paused.splice(0).filter(({ participant, cancelCount }) => participant.cancelCount === cancelCount);
   }
 
+  // Ends the exchange for every participant: the session was stopped. One
+  // participant is stopped with `SessionAgent.cancel`, which leaves the
+  // exchange to its peers.
   cancel(): void {
     this.generation++;
     this.paused = [];
@@ -90,7 +98,9 @@ export class TurnRunner {
     const previous = this.running.get(invocation.participant);
     const current = (async () => {
       if (previous) await previous.catch(() => {});
-      if (generation !== this.generation) throw new TurnCancelledError();
+      if (generation !== this.generation || invocation.participant.cancelCount !== invocation.cancelCount) {
+        throw new TurnCancelledError();
+      }
       await invocation.participant.respond(promptFor(invocation), options);
     })();
     this.running.set(invocation.participant, current);
@@ -115,6 +125,9 @@ export class TurnRunner {
     let pending = [...combined.values()];
     let firstFailure: unknown;
     let hasFailure = false;
+    // Set when a round ended with every participant in it stopped: nothing
+    // finished, so the user's stop is what ended the exchange.
+    let cutShort: unknown;
 
     // Several agents mentioning the same peer in one round are coalesced into
     // one invocation carrying all their messages. Participants remain free to
@@ -154,18 +167,22 @@ export class TurnRunner {
         }
       }));
 
-      // A cancelled round is the end of the turn: a peer that finished first
-      // must not start the next round of mentions.
-      const cancelled = settled.find(
+      // A cancelled session ends the exchange: a peer that finished first
+      // must not start the next round of mentions. A participant stopped on
+      // its own ends only its own turn, and its peers carry on.
+      const stopped = settled.filter(
         (result): result is PromiseRejectedResult => result.status === 'rejected' && isAbortError(result.reason),
       );
-      if (cancelled) throw cancelled.reason;
+      if (stopped.length > 0 && (generation !== this.generation || signal?.aborted)) throw stopped[0].reason;
+      if (stopped.length === settled.length) cutShort = stopped[0].reason;
 
       const next = new Map<string, Invocation>();
       for (let index = 0; index < settled.length; index++) {
         const result = settled[index];
         const source = pending[index].participant;
         if (result.status === 'rejected') {
+          // What a stopped participant said before the stop is not handed on.
+          if (isAbortError(result.reason)) continue;
           if (!hasFailure) {
             hasFailure = true;
             firstFailure = result.reason;
@@ -184,7 +201,7 @@ export class TurnRunner {
             if (invocation) {
               invocation.entries.push(result.value);
               invocation.introduced = [...(invocation.introduced ?? []), ...introduced];
-            } else next.set(key, { participant, entries: [result.value], introduced });
+            } else next.set(key, { participant, entries: [result.value], introduced, cancelCount: participant.cancelCount });
           }
         } catch (error) {
           // An invalid introduction must not discard other agents' handoffs.
@@ -195,5 +212,6 @@ export class TurnRunner {
     }
 
     if (hasFailure) throw firstFailure;
+    if (cutShort) throw cutShort;
   }
 }

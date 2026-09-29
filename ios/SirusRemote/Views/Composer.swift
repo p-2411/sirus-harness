@@ -138,7 +138,7 @@ struct Composer: View {
     private func stop() {
         stopped += 1
         Task {
-            do { try await client.cancel(sessionId: sessionId) }
+            do { try await client.cancel(sessionId: sessionId, participant: participant) }
             catch { notify(Note(text: error.localizedDescription, failed: true)) }
         }
     }

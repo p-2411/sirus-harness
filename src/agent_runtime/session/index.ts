@@ -47,7 +47,7 @@ import { generateSessionName } from './naming';
 import { keyOf, NAME_PATTERN_SOURCE, ParticipantRoster } from './roster';
 import type { Participant } from '../agent';
 import { Timeline, type Draft } from './timeline';
-import { TurnRunner, withIntroductions } from './turnRunner';
+import { TurnRunner, withIntroductions, type Invocation } from './turnRunner';
 
 export type SessionStatus = 'idle' | 'working' | 'error';
 
@@ -468,10 +468,15 @@ export class Session {
         idle.map(target => target.transcript),
         false,
       );
+      // Noted before the checkpoint is taken: a participant stopped while it
+      // is taken does not start.
+      const invocations = idle.map(participant => ({ participant, entries: [entry], introduced,
+        cancelCount: participant.cancelCount }));
       const steering = (queueBusy ? [] : busy).map(async target => {
+        const { cancelCount } = target;
         try {
           await this.starting.get(target);
-          if (generation !== this.sendGeneration) throw new TurnCancelledError();
+          if (generation !== this.sendGeneration || target.cancelCount !== cancelCount) throw new TurnCancelledError();
           const reply = target.activeReply;
           const tail = reply?.content.at(-1);
           const textTail = tail?.type === 'text' || tail?.type === 'thought';
@@ -499,7 +504,7 @@ export class Session {
         try {
           await this.checkpoints.capture(entry.seq, messageText || '[image]');
           if (generation !== this.sendGeneration) throw new TurnCancelledError();
-          const turn = this.turns.run([...paused, ...idle.map(participant => ({ participant, entries: [entry], introduced }))]);
+          const turn = this.turns.run([...paused, ...invocations]);
           finishStarting();
           await turn;
         } finally {
@@ -509,6 +514,7 @@ export class Session {
       const delivered = await Promise.allSettled([...steering, responding()]);
       const failed = delivered.find((result): result is PromiseRejectedResult => result.status === 'rejected');
       if (failed) throw failed.reason;
+      this.lastTurnCancelled = false;
       return this.timeline.entries();
     } catch (error) {
       if (!accepted && queuedMessage) this.blockedQueuedPromptId = queuedMessage.id;
@@ -641,6 +647,7 @@ export class Session {
       // Esc during the capture stops the turn before the owner is prompted.
       if (generation !== this.sendGeneration) throw new TurnCancelledError();
       await this.turns.run(invocations);
+      this.lastTurnCancelled = false;
     } catch (error) {
       this.recordTurnError(error);
     } finally {
@@ -650,14 +657,14 @@ export class Session {
 
   // The reports as entries in their owners' transcripts, one invocation per
   // owner: two workers of the same agent wake it once, with both reports.
-  private reportInvocations(runs: readonly SubagentRun[]): { participant: SessionAgent; entries: Message[] }[] {
-    const invocations = new Map<string, { participant: SessionAgent; entries: Message[] }>();
+  private reportInvocations(runs: readonly SubagentRun[]): Invocation[] {
+    const invocations = new Map<string, Invocation>();
     for (const run of runs) {
       const owner = this.roster.find(run.owner) ?? this.roster.default;
       const entry = this.reportEntry(run, owner);
       const existing = invocations.get(keyOf(owner.name));
       if (existing) existing.entries.push(entry);
-      else invocations.set(keyOf(owner.name), { participant: owner, entries: [entry] });
+      else invocations.set(keyOf(owner.name), { participant: owner, entries: [entry], cancelCount: owner.cancelCount });
     }
     return [...invocations.values()];
   }
@@ -704,13 +711,27 @@ export class Session {
     }
   }
 
-  // Stops this session's turns. Workers are background tasks and keep
-  // working: `cancelWorker`, CancelAgent and `dispose` stop those.
+  // Stops every participant's turns, and the exchange they are in. Workers
+  // are background tasks and keep working: `cancelWorker`, CancelAgent and
+  // `dispose` stop those. What the user's Esc means is `cancelParticipant`.
   cancel(): boolean {
     this.sendGeneration++;
     this.turns.cancel();
     const cancelled = this.roster.cancel();
     return cancelled || this.activeSends > 0;
+  }
+
+  // Stops one participant's turn, and whatever is waiting to start one for
+  // it: a send still taking its checkpoint, a steer. Its peers carry on, their
+  // replies still reach whoever they mention, and the session stays working
+  // until they are done. A peer that mentions the participant later wakes it
+  // as it would any idle one. Its workers keep working, as with `cancel`. A
+  // participant with no turn, and none about to start, has nothing to stop
+  // and is left as it is, whatever its peers are doing: false.
+  cancelParticipant(participantName: string): boolean {
+    if (!this.isParticipantWorking(participantName)) return false;
+    this.roster.require(participantName).cancel();
+    return true;
   }
 
   // Asks a participant's runtime (the selected one's unless named) to fold
@@ -935,6 +956,10 @@ export class Session {
         if (!next) break;
         if (next.id === this.blockedQueuedPromptId) break;
         if (!isAutoSendable(next.text) || next.images?.length) {
+          // Sending it now stops every participant, not only the ones it is
+          // addressed to: a command waits for the session to have no turn
+          // (`commandsWait`), and the queue drains only then, so stopping
+          // just its recipients would leave it queued behind their peers.
           if (!atSafePoint) this.cancel();
           break;
         }

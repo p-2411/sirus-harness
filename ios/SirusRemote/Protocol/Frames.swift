@@ -421,7 +421,9 @@ struct ClientFrame: Encodable, Sendable {
     static func complete(_ sessionId: String, _ participant: String, _ text: String, _ cursor: Int) -> Self {
         Self(type: "complete", sessionId: sessionId, participant: participant, text: text, cursor: cursor)
     }
-    static func cancel(_ sessionId: String) -> Self { Self(type: "cancel", sessionId: sessionId) }
+    static func cancel(_ sessionId: String, _ participant: String) -> Self {
+        Self(type: "cancel", sessionId: sessionId, participant: participant)
+    }
     static func approve(_ requestId: String, _ optionId: String) -> Self {
         Self(type: "approve", requestId: requestId, optionId: optionId)
     }

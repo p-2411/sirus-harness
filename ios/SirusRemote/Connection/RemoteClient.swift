@@ -87,7 +87,9 @@ import Observation
         try await request(.complete(sessionId, participant, text, cursor)).items
     }
 
-    func cancel(sessionId: String) async throws { _ = try await request(.cancel(sessionId)) }
+    func cancel(sessionId: String, participant: String) async throws {
+        _ = try await request(.cancel(sessionId, participant))
+    }
 
     func approve(requestId: String, optionId: String) async throws {
         _ = try await request(.approve(requestId, optionId))

@@ -788,9 +788,11 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
     const paths = new Set(images.map(image => image.path));
     replaceAttachments(view.attachments.filter(image => !paths.has(image.path)));
   };
+  // Esc and ctrl+c stop the agent on screen. Its peers keep working; an agent
+  // that is idle has nothing to stop, whoever else is busy.
   const interrupt = (): boolean => {
-    if (currSession.getStatus() !== 'working' && !commandAbort.current) return false;
-    currSession.cancel();
+    const stopped = currSession.cancelParticipant(selected);
+    if (!stopped && !commandAbort.current) return false;
     commandAbort.current?.abort(new TurnCancelledError());
     return true;
   };

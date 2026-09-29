@@ -154,6 +154,7 @@ export class SessionAgent {
   // The credential the runtime is on; a source that worked stays first.
   private source: Source | null = null;
   private turn: AbortController | null = null;
+  private cancels = 0;
   // When the runtime last reported anything, and how many of its approvals
   // and questions are waiting on the user: the turn is quiet, not stuck,
   // while one is.
@@ -506,8 +507,17 @@ export class SessionAgent {
     return usage && { tokens: usage.tokens, window: Math.max(usage.window, modelFacts(this.model).window ?? 0) };
   }
 
+  // How many times this agent has been stopped, whether or not a turn was
+  // running. Work accepted for it notes the count then: another one when the
+  // work comes to start means the agent was stopped in between, and the work
+  // is dropped rather than started.
+  get cancelCount(): number {
+    return this.cancels;
+  }
+
   // Stops the turn still running. True if there was one.
   cancel(reason: Error = new TurnCancelledError()): boolean {
+    this.cancels++;
     if (!this.turn) return false;
     this.turn.abort(reason);
     return true;

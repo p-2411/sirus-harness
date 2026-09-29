@@ -166,7 +166,9 @@ Client → server:
     // "create" | "file" | "directory", "label": "/model …", "description": "…",
     // "tag"?: "claude", "start": 4, "end": 7, "insert": "/model " } ], nearest
     // match last. A newer complete supersedes an older one still working.
-{ "type": "cancel", "id": "3", "sessionId": "…" }                              // what Esc does
+{ "type": "cancel", "id": "3", "sessionId": "…", "participant": "sirus" }      // what Esc does: stops that agent only
+    // Without "participant" (a phone build from before Stop named its agent)
+    // it stops the participant this socket has subscribed to in that session.
 { "type": "approve", "id": "4", "requestId": "…", "optionId": "…" }
 { "type": "answer", "id": "5", "requestId": "…",
   "answer": { "action": "accept", "content": { } } | { "action": "decline" } } // QuestionAnswer

@@ -53,9 +53,10 @@ interface Subscription {
 interface SocketData {
   ip: string;
   subscription: Subscription | null;
-  // Commands the phone started on this socket, by session, so Stop on the
-  // phone and a dropped connection can end them.
-  running: Set<{ sessionId: string; controller: AbortController }>;
+  // Commands the phone started on this socket, by session and by the agent
+  // whose conversation they were sent from, so Stop on the phone and a
+  // dropped connection can end them.
+  running: Set<{ sessionId: string; participant: string; controller: AbortController }>;
   // The `/` or `@` menu being worked out; a newer keystroke ends it.
   completing: AbortController | null;
 }
@@ -274,10 +275,10 @@ async function sendText(socket: Socket, session: Session, participant: string, t
   return feedback();
 }
 
-// A controller for work the phone started, ended by Stop on the phone or by
-// its socket closing.
-async function tracked<T>(socket: Socket, session: Session, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const entry = { sessionId: session.getId(), controller: new AbortController() };
+// A controller for work the phone started from one agent's conversation,
+// ended by Stop on the phone or by its socket closing.
+async function tracked<T>(socket: Socket, session: Session, participant: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const entry = { sessionId: session.getId(), participant, controller: new AbortController() };
   socket.data.running.add(entry);
   try {
     return await work(entry.controller.signal);
@@ -290,10 +291,10 @@ async function tracked<T>(socket: Socket, session: Session, work: (signal: Abort
 // TUI shows one for `/model` with nothing after it.
 async function runCommand(socket: Socket, session: Session, participant: string, command: PromptCommand): Promise<string | Picker | undefined> {
   const args = commandArgs(command.name, command.args, participant);
-  const menu = await tracked(socket, session, signal => Promise.resolve(commandMenu(command.name, args, session, signal)));
+  const menu = await tracked(socket, session, participant, signal => Promise.resolve(commandMenu(command.name, args, session, signal)));
   if (menu?.length) return { title: `/${command.name}`, entries: pickerEntries(menu) };
   let progress: string | undefined;
-  const outcome = await tracked(socket, session, signal => Promise.resolve(executeCommand(command.name, args, {
+  const outcome = await tracked(socket, session, participant, signal => Promise.resolve(executeCommand(command.name, args, {
     session, participant, signal, argumentText: command.argumentText,
     notify: text => { progress = text; },
     sendPrompt: text => session.sendMessage(session.messageForParticipant({ role: 'user', to: [participant], content: [{ type: 'text', text }] }, participant)).then(() => undefined),
@@ -307,7 +308,7 @@ async function sendPrompt(socket: Socket, session: Session, participant: string,
   const route = routeInput(session, text, participant);
   if (route.aside) {
     const { participant: target, text: invocation } = route.aside;
-    const output = await tracked(socket, session, signal => session.runCommandAside(target, invocation, signal));
+    const output = await tracked(socket, session, participant, signal => session.runCommandAside(target, invocation, signal));
     return output.text || `@${target} printed nothing for ${invocation}.`;
   }
   if (route.busy && !route.immediate) {
@@ -375,9 +376,13 @@ async function handle(socket: Socket, frame: Frame): Promise<void> {
       }
       case 'cancel': {
         const session = remoteSession(frame.sessionId);
-        session.cancel();
-        for (const { sessionId, controller } of socket.data.running) {
-          if (sessionId === session.getId()) controller.abort();
+        // Stop ends the agent the phone is showing and no other. A phone
+        // build from before Stop named its agent gets the one it has open.
+        const open = socket.data.subscription;
+        const participant = participantOf(session, frame.participant ?? (open?.session === session ? open.participant : undefined));
+        session.cancelParticipant(participant);
+        for (const entry of socket.data.running) {
+          if (entry.sessionId === session.getId() && entry.participant === participant) entry.controller.abort();
         }
         break;
       }
