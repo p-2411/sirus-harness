@@ -705,6 +705,13 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     else refuseElsewhere(session, action);
   }
 
+  // Waits out any open of the session under way. What is done to a session
+  // being opened goes by whose the open finds it to be, and would otherwise be
+  // undone by the open when it finishes.
+  async function openSettled(id: string) {
+    for (let underWay = opening.current.get(id); underWay; underWay = opening.current.get(id)) await underWay;
+  }
+
   // Renaming a session does not open it. One this window holds is renamed in
   // place. One nobody has is claimed for as long as it takes to read it,
   // rename it and save it, and let go of again, so that it is nobody's after
@@ -712,7 +719,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   // being opened is renamed once the open has decided whose it is.
   async function renameSession(listing: SessionListing, name: string) {
     const id = listing.getId();
-    for (let underWay = opening.current.get(id); underWay; underWay = opening.current.get(id)) await underWay;
+    await openSettled(id);
     const held = heldSession(id);
     if (held) {
       held.setName(name);
@@ -740,8 +747,11 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     change(current => ({ ...current, saved: current.saved.map(saved => saved.getId() === id ? item : saved) }));
   }
 
-  function deleteSession(listing: SessionListing) {
+  // One being opened is deleted once the open has decided whose it is, as a
+  // rename is.
+  async function deleteSession(listing: SessionListing) {
     const id = listing.getId();
+    await openSettled(id);
     const { draftSession } = currentWorkspace.current;
     const session = heldSession(id) ?? (draftSession.getId() === id ? draftSession : null);
     if (session?.isActive()) {

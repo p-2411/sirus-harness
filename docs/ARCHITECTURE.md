@@ -564,7 +564,7 @@ could open, and is claimed by its first save (`persist` claims before every save
 that never has anything to save leaves no claim. Renaming a session in the sidebar does not
 open it: a session nobody has is claimed only while it is read, renamed and saved, and let
 go of at once (`renameSession`), so it stays nobody's and nothing of it is built, run or
-served here; a rename asked for while the session is being opened waits for the open. When
+served here; a rename or a delete asked for while the session is being opened waits for the open (`openSettled`), which would otherwise hold the session again after it. When
 the window finds that a session on screen was changed or taken outside it, it lets go and
 opens it again; the notice says it was read again when the window holds it after that, and
 that it stopped saving it when another window does. The claims go after the window's final

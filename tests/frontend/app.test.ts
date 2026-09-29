@@ -1112,6 +1112,42 @@ describe('session ownership in a window', () => {
     }
   });
 
+  scenario('deletes a session being opened once the open is done, and it stays deleted', async () => {
+    const theirs = snapshotOf('theirs', 'Theirs');
+    saveSessionSnapshots([theirs], null);
+    const owner = await otherWindow(theirs.id, directory);
+    const refresh = holdRefresh();
+    const window = mountApp(directory, theirs.id);
+    try {
+      await window.flush();
+      expect(window.screen()).toContain('Open in another Sirus window');
+      // The view takes a while to go, and the open that takes the session
+      // over waits for it.
+      let viewGone!: () => void;
+      spyOn(built.get(theirs.id)![0]!, 'dispose').mockImplementation(() => new Promise<void>(resolve => { viewGone = resolve; }));
+      await crash(owner);
+      const look = refresh.look();
+      await until(() => holdsSession(theirs.id), 'the open to claim the session');
+      await window.press('\u0006');
+      await window.press('Theirs');
+      await window.press('\u0004'); // Ctrl+D
+      await window.press('y');
+      viewGone();
+      await look;
+      await until(() => loadSessionSnapshot(theirs.id) === null, 'the session to be deleted');
+      await window.press('\u0015'); // clear the search
+      await window.press('\u001b');
+      await until(() => !window.screen().includes('Manage sessions'), 'the sidebar to close');
+      expect(window.screen()).not.toContain('Theirs');
+      expect(window.screen()).not.toContain('removed by another window');
+      expect(holdsSession(theirs.id)).toBe(false);
+    } finally {
+      owner.kill();
+      window.close();
+      refresh.restore();
+    }
+  });
+
   // Shared by the scenarios below.
   const withReviewer = (id: string, name: string): SessionSnapshot => {
     const session = new Session({ id, name, directory, model: DEFAULT_MODEL,
