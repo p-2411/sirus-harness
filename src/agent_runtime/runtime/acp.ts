@@ -123,7 +123,17 @@ function listedModelsIn(options: readonly SessionConfigOption[]): ListedModel[] 
   return option.options
     .flatMap(item => ('options' in item ? item.options : [item]))
     .filter(choice => choice.value !== 'default')
-    .map(choice => ({ id: choice.value, description: choice.description || choice.name }));
+    .map(choice => ({ id: choice.value, description: vendorWords(choice) }));
+}
+
+// A model in the vendor's words: its name for the model, then what it says
+// the model is for. An alias such as `sonnet` says which release it is only
+// in the name ("Sonnet 5.5"), which Claude Code sends apart from the
+// description for a signed-in account and at the head of it without one.
+function vendorWords(choice: { value: string; name: string; description?: string | null }): string {
+  const description = choice.description ?? '';
+  if (!choice.name || choice.name === choice.value || description.startsWith(choice.name)) return description || choice.name;
+  return description ? `${choice.name} · ${description}` : choice.name;
 }
 
 function selectValues(option: SelectOption): string[] {
