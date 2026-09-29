@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { PERMISSION_MODES, THINKING_LEVELS, type PermissionMode, type ThinkingLevel } from '../agent_runtime/types';
 import { dataDirectory } from '../dataDirectory';
 import { PROFILE_NAME_PATTERN } from '../agent_runtime/types';
-import { readJson, setAside, writeJson } from './atomicJson';
+import { readJsonFile, setAside, writeJson } from './atomicJson';
 
 // One settings file for the whole app, read through on every access so a test
 // (or a second window) that changes SIRUS_DATA_DIR sees the new file at once.
@@ -200,6 +200,9 @@ interface StoredSettings {
   // The file is there but is no settings file this build knows: the JSON is
   // broken, or it carries another version. It reads as empty.
   unreadable: boolean;
+  // The file could not be read at all just now, which says nothing of what
+  // it holds: it reads as empty, and nothing is written over it.
+  unread: boolean;
 }
 
 // Each section is validated on its own, so one this build cannot read, a
@@ -208,9 +211,11 @@ interface StoredSettings {
 // reads as empty, exactly as it does before the first save.
 function readSettingsFile(directory: string): StoredSettings {
   const filePath = settingsPath(directory);
-  const raw = readJson(filePath);
+  const read = readJsonFile(filePath);
+  if (!read.ok && read.why === 'unreadable') return { raw: {}, sections: {}, unreadable: false, unread: true };
+  const raw = read.ok ? read.value : null;
   if (!isObject(raw) || raw.version !== 1) {
-    return { raw: {}, sections: {}, unreadable: existsSync(filePath) };
+    return { raw: {}, sections: {}, unreadable: existsSync(filePath), unread: false };
   }
   const sections: Record<string, unknown> = {};
   for (const [name, schema] of Object.entries(settingsFileSchema.shape)) {
@@ -218,7 +223,7 @@ function readSettingsFile(directory: string): StoredSettings {
     const parsed = schema.safeParse(raw[name]);
     if (parsed.success) sections[name] = parsed.data;
   }
-  return { raw, sections: sections as SettingsFile, unreadable: false };
+  return { raw, sections: sections as SettingsFile, unreadable: false, unread: false };
 }
 
 function valueOf<K extends keyof SettingsShape>(file: SettingsFile, key: K): SettingsShape[K] {
@@ -242,7 +247,8 @@ export function openSettings(directory: string = dataDirectory()): Settings {
   return {
     get: key => valueOf(readSettingsFile(directory).sections, key),
     set(changes) {
-      const { raw, sections, unreadable } = readSettingsFile(directory);
+      const { raw, sections, unreadable, unread } = readSettingsFile(directory);
+      if (unread) return false;
       if (unreadable && !setAside(settingsPath(directory))) return false;
       const changed = new Set((Object.keys(changes) as (keyof SettingsShape)[]).map(key => CODECS[key].section));
       // Start from the file as it stands so keys this build does not know

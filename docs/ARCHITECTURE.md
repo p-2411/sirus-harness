@@ -456,8 +456,14 @@ the selected one, and reads and writes plain `SessionSnapshot` values, normalisi
 written by older builds, tool calls and compaction records included; `Session.fromSnapshot`
 is the only way a `Session` is rebuilt. The single `sessions.json` older builds kept is
 migrated once, each session validated on its own and its file created with a hard link
-only where none exists yet. A session file this build cannot read is moved into `invalid/`
-with a notice, or left where it is when it cannot be moved, and is never written over.
+only where none exists yet. A session file this build cannot make sense of is moved into
+`invalid/` with a notice by the window that owns the session, the one that would write over
+it, or left where it is when it cannot be moved, and is never written over; a window that
+only lists or views it says so and leaves it, since its owner may be a newer build that
+reads it. A file that could not be read at all just now is left alone by every window: a
+read that failed (`readJsonFile` tells it from a file that is missing or malformed) says
+nothing of what the file holds, and the same goes for `index.json` and `settings.json`,
+which are not written over after a failed read.
 `app.tsx` schedules a save 500 ms after the first change, coalesces changes while that
 timer is pending, and saves synchronously on exit. Every write and every read of a session
 file has a revision (inode, mtime and size): `saveSessionSnapshot` returns the revision of
@@ -501,7 +507,15 @@ owner is one whose pid is gone, is a zombie, or started at another time than the
 a pid in use that cannot be described counts as running, because failing to look (`ps`
 missing, or given up on after a second) is not evidence of a crash, and for the same reason
 a claim file that cannot be read counts as held by a window nobody can check on (unless it
-is the very claim this window made, which it knows by its generation). What a look found is
+is the very claim this window made, which it knows by its generation). An `owners/` that is
+there and cannot be listed says nothing either: `claimSession` and `foreignOwner` answer
+`'unreadable'` and `foreignOwners` null, so the session is neither taken nor treated as
+free. Opening, renaming and deleting it are refused with a notice, a save waits for the
+session's next change, and `saveSessionSnapshot` and `deleteSessionSnapshot` refuse; the
+refresh skips a look at which `owners/` or `sessions/` could not be listed, with a notice,
+rather than taking it to mean that nobody owns anything or that every session was deleted.
+Whether a held session was removed outside the window is read from the disk each time,
+never remembered from an earlier look. What a look found is
 remembered by pid and start: an owner found gone stays gone, and the refresh checks one found
 running from then on with a signal alone, so it spawns `ps` once per claim rather than every
 1.5 s. A pid that answers a signal may by then be a zombie or another process, so claiming a

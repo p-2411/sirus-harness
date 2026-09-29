@@ -12,6 +12,7 @@ import {
   loadSessionSnapshot,
   loadSessionSnapshotWithRevision,
   loadSessionSnapshots,
+  saveSessionMetadata,
   saveSessionSnapshot,
   saveSessionSnapshots,
 } from '../../src/persistence/sessions';
@@ -229,7 +230,7 @@ describe('session persistence', () => {
     expect(restored!.messages[1]!.usage).toBeUndefined();
     // A window that is running the session has not ended the call: reading
     // its file to show it leaves the call going.
-    const live = loadSessionSnapshotWithRevision(snapshot.id, directory, undefined, [], true);
+    const live = loadSessionSnapshotWithRevision(snapshot.id, directory, undefined, [], 'view');
     expect(live!.snapshot.messages[1]!.content[0]).toMatchObject({ status: 'in_progress' });
   });
 
@@ -755,6 +756,20 @@ describe('subscription preference persistence', () => {
       expect(readFileSync(path.join(directory, aside[0]!), 'utf8')).toBe(unreadable);
     }
   });
+
+  test('leaves a settings file that could not be read just now where it is, and does not write over it', () => {
+    expect(openSettings(directory).set({ notifications: 'always' })).toBe(true);
+    const file = path.join(directory, 'settings.json');
+    const before = readFileSync(file, 'utf8');
+    chmodSync(file, 0o000);
+    try {
+      expect(openSettings(directory).set({ notifications: 'off' })).toBe(false);
+    } finally {
+      chmodSync(file, 0o600);
+    }
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    expect(readdirSync(directory).filter(name => name.startsWith('settings.json.unreadable-'))).toEqual([]);
+  });
 });
 
 describe('memory access preference persistence', () => {
@@ -847,8 +862,8 @@ describe('session ownership', () => {
     const other = await otherWindow('shared', directory);
     try {
       expect(claimSession('shared', directory)).toMatchObject({ pid: other.pid });
-      expect(foreignOwner('shared', directory)?.pid).toBe(other.pid);
-      expect(foreignOwners(directory).get('shared')?.pid).toBe(other.pid);
+      expect(foreignOwner('shared', directory)).toMatchObject({ pid: other.pid });
+      expect(foreignOwners(directory)!.get('shared')?.pid).toBe(other.pid);
       expect(holdsSession('shared', directory)).toBe(false);
       // Nothing this window holds in memory reaches the file, or removes it.
       expect(saveSessionSnapshot({ ...shared, name: 'Stale copy' }, directory)).toBeNull();
@@ -858,7 +873,7 @@ describe('session ownership', () => {
       await crash(other);
       expect(claims()).toEqual(['shared.1']);
       expect(foreignOwner('shared', directory)).toBeNull();
-      expect(foreignOwners(directory).size).toBe(0);
+      expect(foreignOwners(directory)!.size).toBe(0);
       expect(claimSession('shared', directory)).toBeNull();
       expect(claims()).toEqual(['shared.2']);
       expect(saveSessionSnapshot({ ...shared, name: 'Mine' }, directory)).not.toBeNull();
@@ -878,7 +893,7 @@ describe('session ownership', () => {
     const gone = Bun.spawn(['true']);
     await gone.exited;
     writeFileSync(path.join(owners, 'gone.1'), JSON.stringify({ pid: gone.pid, startedAt: 'Mon Jan  1 00:00:00 2001' }));
-    expect(foreignOwners(directory).size).toBe(0);
+    expect(foreignOwners(directory)!.size).toBe(0);
     expect(claimSession('reused', directory)).toBeNull();
     expect(claimSession('gone', directory)).toBeNull();
     expect(claims()).toEqual(['gone.2', 'reused.2']);
@@ -911,8 +926,8 @@ describe('session ownership', () => {
     process.env.TZ = 'America/Los_Angeles';
     const other = await otherWindow('zoned', directory, { ...process.env, TZ: 'Asia/Tokyo' });
     try {
-      expect(foreignOwner('zoned', directory)?.pid).toBe(other.pid);
-      expect(foreignOwners(directory).get('zoned')?.pid).toBe(other.pid);
+      expect(foreignOwner('zoned', directory)).toMatchObject({ pid: other.pid });
+      expect(foreignOwners(directory)!.get('zoned')?.pid).toBe(other.pid);
       expect(claimSession('zoned', directory)).toMatchObject({ pid: other.pid });
       expect(holdsSession('zoned', directory)).toBe(false);
     } finally {
@@ -940,7 +955,7 @@ describe('session ownership', () => {
     // Unable to read a claim is no sign that nobody has the session.
     writeFileSync(path.join(owners, 'garbled.1'), '{ not json');
     expect(foreignOwner('garbled', directory)).not.toBeNull();
-    expect(foreignOwners(directory).has('garbled')).toBe(true);
+    expect(foreignOwners(directory)!.has('garbled')).toBe(true);
     expect(claimSession('garbled', directory)).not.toBeNull();
     expect(holdsSession('garbled', directory)).toBe(false);
     expect(saveSessionSnapshot(session('garbled'), directory)).toBeNull();
@@ -982,16 +997,16 @@ describe('session ownership', () => {
     const describe = spyOn(processStart, 'describeProcesses');
     const looksAt = (pid: number) => describe.mock.calls.filter(([pids]) => pids.includes(pid)).length;
     try {
-      for (let look = 0; look < 5; look++) expect(foreignOwners(directory).get('watched')?.pid).toBe(other.pid);
+      for (let look = 0; look < 5; look++) expect(foreignOwners(directory)!.get('watched')?.pid).toBe(other.pid);
       expect(looksAt(other.pid)).toBe(1);
       // A pid that answers a signal may be a zombie or another process by
       // now, and taking the session or refusing a save goes by what it is.
       expect(claimSession('watched', directory)).toMatchObject({ pid: other.pid });
-      expect(foreignOwner('watched', directory)?.pid).toBe(other.pid);
+      expect(foreignOwner('watched', directory)).toMatchObject({ pid: other.pid });
       expect(looksAt(other.pid)).toBe(3);
       // Gone is seen without describing it, and stays gone.
       await crash(other);
-      expect(foreignOwners(directory).size).toBe(0);
+      expect(foreignOwners(directory)!.size).toBe(0);
       expect(claimSession('watched', directory)).toBeNull();
       expect(looksAt(other.pid)).toBe(3);
     } finally {
@@ -1003,13 +1018,13 @@ describe('session ownership', () => {
   test('an owner seen running that has since died and not been collected does not keep the session from a window that claims it', async () => {
     const owner = await unreapedWindow('undead', directory);
     try {
-      expect(foreignOwners(directory).get('undead')?.pid).toBe(owner.pid);
+      expect(foreignOwners(directory)!.get('undead')?.pid).toBe(owner.pid);
       await owner.die();
       expect(() => process.kill(owner.pid, 0)).not.toThrow();
       expect(foreignOwner('undead', directory)).toBeNull();
       expect(claimSession('undead', directory)).toBeNull();
       // What the claim found is what the refresh goes by from then on.
-      expect(foreignOwners(directory).size).toBe(0);
+      expect(foreignOwners(directory)!.size).toBe(0);
     } finally {
       owner.end();
     }
@@ -1024,8 +1039,8 @@ describe('session ownership', () => {
     const exists = spyOn(processStart, 'processExists').mockImplementationOnce(() => false);
     try {
       expect(foreignOwner('blank', directory)).toBeNull();
-      expect(foreignOwner('blank', directory)?.pid).toBe(other.pid);
-      expect(foreignOwners(directory).get('blank')?.pid).toBe(other.pid);
+      expect(foreignOwner('blank', directory)).toMatchObject({ pid: other.pid });
+      expect(foreignOwners(directory)!.get('blank')?.pid).toBe(other.pid);
       expect(claimSession('blank', directory)).toMatchObject({ pid: other.pid });
     } finally {
       exists.mockRestore();
@@ -1128,7 +1143,7 @@ describe('session ownership', () => {
     process.env.PATH = `${bin}:${paths}`;
     try {
       const started = Date.now();
-      expect(foreignOwner('slow', directory)?.pid).toBe(other.pid);
+      expect(foreignOwner('slow', directory)).toMatchObject({ pid: other.pid });
       expect(Date.now() - started).toBeLessThan(4_000);
     } finally {
       process.env.PATH = paths;
@@ -1144,7 +1159,7 @@ describe('session ownership', () => {
     const paths = process.env.PATH;
     process.env.PATH = `${bin}:${paths}`;
     try {
-      expect(foreignOwner('unsaid', directory)?.pid).toBe(other.pid);
+      expect(foreignOwner('unsaid', directory)).toMatchObject({ pid: other.pid });
       expect(claimSession('unsaid', directory)).toMatchObject({ pid: other.pid });
     } finally {
       process.env.PATH = paths;
@@ -1181,7 +1196,7 @@ describe('session ownership', () => {
     try {
       expect(() => process.kill(zombie.pid, 0)).not.toThrow();
       expect(foreignOwner('zombie', directory)).toBeNull();
-      expect(foreignOwners(directory).size).toBe(0);
+      expect(foreignOwners(directory)!.size).toBe(0);
       expect(claimSession('zombie', directory)).toBeNull();
     } finally {
       zombie.end();
@@ -1256,9 +1271,94 @@ describe('session ownership', () => {
     const third = session('third');
     saveSessionSnapshots([first, second, third], null, directory);
     expect(deleteSessionSnapshot('third', directory)).toBe(true);
-    const revisions = loadSessionRevisions(directory);
+    const revisions = loadSessionRevisions(directory)!;
     expect([...revisions.keys()].sort()).toEqual(['first', 'with space/and slash']);
     expect(revisions.get('first')).toBe(loadSessionRevision('first', directory)!);
     expect(revisions.get('with space/and slash')).toBe(loadSessionSnapshots(directory).revisions.get('with space/and slash')!);
+  });
+
+  test('keeps the order other windows saved when the list of sessions could not be read just now', () => {
+    saveSessionSnapshots([session('theirs'), session('mine')], null, directory);
+    const index = path.join(directory, 'sessions', 'index.json');
+    chmodSync(index, 0o000);
+    try {
+      expect(saveSessionMetadata(['mine'], null, directory)).toBe(false);
+    } finally {
+      chmodSync(index, 0o600);
+    }
+    expect(JSON.parse(readFileSync(index, 'utf8')).sessionIds).toEqual(['theirs', 'mine']);
+  });
+
+  test('a listing of the session files that fails says nothing, where no directory is no sessions', () => {
+    expect(loadSessionRevisions(directory)?.size).toBe(0);
+    saveSessionSnapshots([session('listed')], null, directory);
+    const sessions = path.join(directory, 'sessions');
+    // Files can be opened in it, but it cannot be listed.
+    chmodSync(sessions, 0o300);
+    try {
+      expect(loadSessionRevisions(directory)).toBeNull();
+    } finally {
+      chmodSync(sessions, 0o700);
+    }
+    expect([...loadSessionRevisions(directory)!.keys()]).toEqual(['listed']);
+  });
+
+  test('a window that cannot read the claims cannot tell who has a session, and neither takes it nor writes or deletes it', async () => {
+    const shared = session('shared');
+    expect(saveSessionSnapshot(shared, directory)).not.toBeNull();
+    const revision = loadSessionRevision('shared', directory);
+    const other = await otherWindow('shared', directory);
+    const owners = path.join(directory, 'owners');
+    // Claims can still be made in it, but it cannot be listed.
+    chmodSync(owners, 0o300);
+    try {
+      expect(claimSession('shared', directory)).toBe('unreadable');
+      expect(holdsSession('shared', directory)).toBe(false);
+      expect(foreignOwner('shared', directory)).toBe('unreadable');
+      expect(foreignOwners(directory)).toBeNull();
+      expect(saveSessionSnapshot({ ...shared, name: 'Stale copy' }, directory)).toBeNull();
+      expect(deleteSessionSnapshot('shared', directory)).toBe(false);
+      // Nor is a session nobody has claimed yet taken on a look that failed.
+      expect(claimSession('free', directory)).toBe('unreadable');
+    } finally {
+      chmodSync(owners, 0o700);
+      other.kill();
+    }
+    expect(loadSessionRevision('shared', directory)).toBe(revision);
+    expect(claims()).toEqual(['shared.1']);
+  });
+
+  test('only the window that owns a session sets aside a file it cannot read; one that lists or views it leaves it where it is', () => {
+    const sessions = path.join(directory, 'sessions');
+    mkdirSync(sessions, { recursive: true });
+    // What a newer build may write: a value this one does not know.
+    const newer = path.join(sessions, 'session-newer.json');
+    writeFileSync(newer, JSON.stringify({ ...session('newer'), permissionMode: 'from-a-newer-build' }));
+    // A file that is fine, and cannot be read just now.
+    const locked = path.join(sessions, 'session-locked.json');
+    writeFileSync(locked, JSON.stringify(session('locked')));
+    chmodSync(locked, 0o000);
+    try {
+      const listed = loadSessionSnapshots(directory);
+      expect(listed.snapshots).toEqual([]);
+      expect(listed.notices).toEqual(expect.arrayContaining([
+        expect.stringContaining('session-newer.json'), expect.stringContaining('session-locked.json'),
+      ]));
+      expect(loadSessionSnapshotWithRevision('newer', directory, directory, [], 'view')).toBeNull();
+      expect(existsSync(newer)).toBe(true);
+      expect(existsSync(locked)).toBe(true);
+      // A read that failed says nothing of the file, whoever read it.
+      expect(loadSessionSnapshotWithRevision('locked', directory, directory, [], 'owner')).toBeNull();
+      expect(existsSync(locked)).toBe(true);
+    } finally {
+      chmodSync(locked, 0o600);
+    }
+    expect(loadSessionSnapshot('locked', directory)?.id).toBe('locked');
+    // The window that would write over it moves it out of the way first.
+    const notices: string[] = [];
+    expect(loadSessionSnapshotWithRevision('newer', directory, directory, notices, 'owner')).toBeNull();
+    expect(existsSync(newer)).toBe(false);
+    expect(notices).toEqual([expect.stringContaining('preserved')]);
+    expect(readdirSync(path.join(directory, 'invalid'))).toHaveLength(1);
   });
 });

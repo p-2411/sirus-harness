@@ -160,12 +160,15 @@ interface ClaimFile {
 
 type Claim = ClaimFile & { owner: SessionOwner | null };
 
-function claimFiles(directory: string): ClaimFile[] {
+// Every claim file there is, or null when the directory could not be listed.
+// No directory is no claims; one that is there and could not be read says
+// nothing of who has what, as a claim file that cannot be read does not.
+function claimFiles(directory: string): ClaimFile[] | null {
   let names: string[];
   try {
     names = readdirSync(ownersDirectory(directory));
-  } catch {
-    return [];
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : null;
   }
   return names.flatMap(name => {
     const match = CLAIM_FILE.exec(name);
@@ -182,10 +185,12 @@ function claimFiles(directory: string): ClaimFile[] {
 }
 
 // The newest claim of each session that has one, or of one session; its owner
-// is null once released.
-function newestClaims(directory: string, only?: string): Map<string, Claim> {
+// is null once released. Null when the claims could not be read.
+function newestClaims(directory: string, only?: string): Map<string, Claim> | null {
+  const files = claimFiles(directory);
+  if (!files) return null;
   const newest = new Map<string, ClaimFile>();
-  for (const file of claimFiles(directory)) {
+  for (const file of files) {
     if (only !== undefined && file.id !== only) continue;
     if (file.generation > (newest.get(file.id)?.generation ?? 0)) newest.set(file.id, file);
   }
@@ -202,7 +207,7 @@ function removeClaim(file: string): void {
 }
 
 function removeClaims(directory: string, id: string, below = Infinity): void {
-  for (const file of claimFiles(directory)) if (file.id === id && file.generation < below) removeClaim(file.path);
+  for (const file of claimFiles(directory) ?? []) if (file.id === id && file.generation < below) removeClaim(file.path);
 }
 
 // The claims this window has made and not let go of, by data directory, with
@@ -273,22 +278,29 @@ export function onUnenforcedClaims(listener: (directory: string) => void, direct
   return () => { unenforcedListeners.delete(listener); };
 }
 
+// What a window can say of a session's owner when the claims could not be
+// read: nothing. It neither takes the session nor treats it as free.
+export type UnknownOwner = 'unreadable';
+
 // Takes the session for this window unless another window that is still
-// running has it. Null once it is this window's, otherwise the owner. A
-// session this window already holds is a claim made again, which is also how a
-// window finds out that it no longer does: the answer is then the window that
-// has it, and this one has let go in its own record too. A claim the disk will
-// not take is held in memory only, so a full or read-only disk leaves the
-// window working as it did before claims existed, and whoever listens
-// (`onUnenforcedClaims`) is told.
-export function claimSession(id: string, directory: string = dataDirectory()): SessionOwner | null {
+// running has it. Null once it is this window's, otherwise the owner, or
+// 'unreadable' when the claims could not be read, which leaves the session as
+// it was. A session this window already holds is a claim made again, which is
+// also how a window finds out that it no longer does: the answer is then the
+// window that has it, and this one has let go in its own record too. A claim
+// the disk will not take is held in memory only, so a full or read-only disk
+// leaves the window working as it did before claims existed, and whoever
+// listens (`onUnenforcedClaims`) is told.
+export function claimSession(id: string, directory: string = dataDirectory()): SessionOwner | UnknownOwner | null {
   // Read before the look, since it can spawn `ps` (see the top of this file).
   const me = thisWindow();
   let lost = -1;
   // The newest claim as it was when its owner was found gone.
   let free: Claim | undefined;
   for (;;) {
-    const newest = newestClaims(directory, id).get(id);
+    const claims = newestClaims(directory, id);
+    if (!claims) return 'unreadable';
+    const newest = claims.get(id);
     if (newest?.owner && !sameClaim(newest, free)) {
       if (isMine(newest, directory, me)) {
         hold(id, directory, newest.generation);
@@ -315,8 +327,13 @@ export function claimSession(id: string, directory: string = dataDirectory()): S
     }
     if (created === 'created') {
       // Made too late, after newer claims took the place of the one this
-      // window saw.
-      if ((newestClaims(directory, id).get(id)?.generation ?? 0) > generation) {
+      // window saw, or made where the window can no longer tell.
+      const after = newestClaims(directory, id);
+      if (!after) {
+        removeClaim(file);
+        return 'unreadable';
+      }
+      if ((after.get(id)?.generation ?? 0) > generation) {
         removeClaim(file);
         continue;
       }
@@ -333,7 +350,9 @@ export function claimSession(id: string, directory: string = dataDirectory()): S
 // there is nothing to let go of.
 export function releaseSession(id: string, directory: string = dataDirectory()): void {
   const me = thisWindow();
-  const newest = newestClaims(directory, id).get(id);
+  // Where the claims cannot be read nothing says which file is this window's
+  // claim, and it is left as it is, as it is when the release cannot be written.
+  const newest = newestClaims(directory, id)?.get(id);
   const mine = newest !== undefined && isMine(newest, directory, me);
   unhold(id, directory);
   // If the write fails the claim stays as it was, and other windows see this
@@ -346,21 +365,26 @@ export function releaseAllSessions(directory: string = dataDirectory()): void {
 }
 
 // The window that owns the session when it is another one that is still
-// running, else null: the session is this window's or free to be claimed. It
-// is the disk that says so, whatever this window believes it holds.
-export function foreignOwner(id: string, directory: string = dataDirectory()): SessionOwner | null {
+// running, 'unreadable' when the claims could not be read, else null: the
+// session is this window's or free to be claimed. It is the disk that says so,
+// whatever this window believes it holds.
+export function foreignOwner(id: string, directory: string = dataDirectory()): SessionOwner | UnknownOwner | null {
   const me = thisWindow();
-  const newest = newestClaims(directory, id).get(id);
+  const claims = newestClaims(directory, id);
+  if (!claims) return 'unreadable';
+  const newest = claims.get(id);
   return newest?.owner && !isMine(newest, directory, me) && stillRunning([newest.owner], 'gone').length > 0 ? newest.owner : null;
 }
 
 // Every session another window that is still running owns, in one look at the
 // directory and at most one at the processes, for the sidebar and the refresh
-// to read. An owner found running before is taken to be running while its pid
-// is in use (see `described`).
-export function foreignOwners(directory: string = dataDirectory()): Map<string, SessionOwner> {
+// to read, or null when the claims could not be read. An owner found running
+// before is taken to be running while its pid is in use (see `described`).
+export function foreignOwners(directory: string = dataDirectory()): Map<string, SessionOwner> | null {
   const me = thisWindow();
-  const claimed = [...newestClaims(directory)].flatMap(([id, claim]) =>
+  const claims = newestClaims(directory);
+  if (!claims) return null;
+  const claimed = [...claims].flatMap(([id, claim]) =>
     claim.owner && !isMine(claim, directory, me) ? [[id, claim.owner] as const] : []);
   const running = new Set(stillRunning(claimed.map(([, owner]) => owner), 'running and gone'));
   return new Map(claimed.filter(([, owner]) => running.has(owner)));

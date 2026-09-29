@@ -10,10 +10,27 @@ import { processExists } from './processStart';
 // read-only home never takes the app down.
 
 export function readJson(filePath: string): unknown | null {
+  const read = readJsonFile(filePath);
+  return read.ok ? read.value : null;
+}
+
+// What a file holds, or why nothing was taken from it. Only `malformed` says
+// anything of the file itself: one that is not there, or that could not be
+// read just now, may be fine at the next look, and must not be treated as
+// damaged.
+export type JsonRead = { ok: true; value: unknown } | { ok: false; why: 'missing' | 'unreadable' | 'malformed' };
+
+export function readJsonFile(filePath: string): JsonRead {
+  let text: string;
   try {
-    return JSON.parse(readFileSync(filePath, 'utf8')) as unknown;
+    text = readFileSync(filePath, 'utf8');
+  } catch (error) {
+    return { ok: false, why: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unreadable' };
+  }
+  try {
+    return { ok: true, value: JSON.parse(text) as unknown };
   } catch {
-    return null;
+    return { ok: false, why: 'malformed' };
   }
 }
 

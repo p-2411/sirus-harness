@@ -18,6 +18,7 @@ import {
 import { SessionRevisions } from "../persistence/sessionRevisions";
 import {
   claimSession, foreignOwners, forgetSession, onUnenforcedClaims, releaseAllSessions, releaseSession, type SessionOwner,
+  type UnknownOwner,
 } from "../persistence/sessionOwners";
 import { loadSessionDefaults, openSettings } from "../persistence/settings";
 import { errorMessage } from "../abort";
@@ -115,6 +116,13 @@ export const REFRESH_MS = 1500;
 // How long a message about something the window refused stays up.
 const NOTICE_MS = 5000;
 
+// What the window says when it could not read which window has a session, so
+// did not do what was asked: it neither takes the session nor takes it to be
+// free on a look that failed.
+function ownersUnreadable(session: SessionListing, action: string): string {
+  return `Sirus could not read which window has ${session.getName()} open, so it was not ${action}.`;
+}
+
 // Whether two looks at the sessions another window owns found the same ones
 // with the same owners, so that a look that changed nothing changes nothing on
 // screen.
@@ -134,7 +142,6 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   const savedSnapshots = useRef(new WeakMap<Session, string>());
   // The revision of the file each read-only view was built from.
   const viewRevisions = useRef(new WeakMap<Session, string>());
-  const removedIds = useRef(new Set<string>());
   // Sessions this window no longer saves: deleted, or found to be another's.
   const stopped = useRef(new WeakSet<Session>());
   // Session objects the window has disposed of, and the disposal still under
@@ -168,17 +175,18 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   // The file of a session another window owns, read live: what that window
   // has going mid-turn is shown as still going.
   const readView = (id: string, notices: string[]) =>
-    loadSessionSnapshotWithRevision(id, undefined, launchDirectory, notices, true);
+    loadSessionSnapshotWithRevision(id, undefined, launchDirectory, notices, 'view');
 
   // Claims the session and then reads its file, so that what the window goes
   // on from is what the file holds once no other window can write it. `owner`
-  // is the window that has it instead. `loaded` is null where the file is gone
-  // or cannot be read, and then the claim is not kept: its claims go with a
-  // session that is gone, and a file that cannot be read is not gone.
-  const takeSession = (id: string, notices: string[]): { owner: SessionOwner } | { loaded: LoadedSnapshot | null } => {
+  // is the window that has it instead, or 'unreadable' where the claims could
+  // not be read, which leaves the session as it was. `loaded` is null where the
+  // file is gone or cannot be read, and then the claim is not kept: its claims
+  // go with a session that is gone, and a file that cannot be read is not gone.
+  const takeSession = (id: string, notices: string[]): { owner: SessionOwner | UnknownOwner } | { loaded: LoadedSnapshot | null } => {
     const owner = claimSession(id);
     if (owner) return { owner };
-    const loaded = loadSessionSnapshotWithRevision(id, undefined, launchDirectory, notices);
+    const loaded = loadSessionSnapshotWithRevision(id, undefined, launchDirectory, notices, 'owner');
     if (!loaded) {
       if (loadSessionRevision(id) === null) forgetSession(id);
       else releaseSession(id);
@@ -188,7 +196,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
 
   // The sessions another window that is still running owns, for the sidebar's
   // mark; the refresh reads them from the disk.
-  const [elsewhere, setElsewhere] = useState(() => foreignOwners());
+  const [elsewhere, setElsewhere] = useState(() => foreignOwners() ?? new Map<string, SessionOwner>());
   const [workspace, setWorkspace] = useState(() => {
     const listing = loadSavedSessions(undefined, launchDirectory);
     const notices = [...listing.notices ?? []];
@@ -211,6 +219,8 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       const taken = takeSession(saved.getId(), notices);
       if ('loaded' in taken) {
         if (taken.loaded) initial = holding(initial, holdLoaded(taken.loaded), saved === resumed);
+      } else if (taken.owner === 'unreadable') {
+        notices.push(ownersUnreadable(saved, 'opened'));
       } else if (saved === resumed) {
         const loaded = readView(saved.getId(), notices);
         if (loaded) initial = { ...initial, selectedSession: viewLoaded(loaded) };
@@ -238,8 +248,9 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   // The session object this window holds for the id, if any.
   const heldSession = (id: string) =>
     currentWorkspace.current.sessions.find(session => session.getId() === id && !retired.current.has(session)) ?? null;
+  // A look at the claims that failed changes nothing.
   const refreshElsewhere = (next = foreignOwners()) => {
-    setElsewhere(previous => sameOwners(previous, next) ? previous : next);
+    setElsewhere(previous => !next || sameOwners(previous, next) ? previous : next);
   };
   const ownedElsewhere = useMemo(() => new Set(elsewhere.keys()), [elsewhere]);
   // What stays up until something replaces it, and what is said once and goes:
@@ -416,7 +427,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   // window read or last saved, so that nothing written outside it is replaced.
   const persist = (session: Session, checkFinal = false): boolean => {
     const id = session.getId();
-    if (stopped.current.has(session) || removedIds.current.has(id) || session.isEmpty()) return true;
+    if (stopped.current.has(session) || session.isEmpty()) return true;
     if (!checkFinal && savedVersions.current.get(session) === session.getVersion()) return true;
     const snapshot = session.toSnapshot();
     const serialized = JSON.stringify(snapshot);
@@ -426,12 +437,20 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       savedVersions.current.set(session, session.getVersion());
       return true;
     }
+    // The disk says whether the file is gone, every time: a look that could
+    // not tell must not leave the session unsaved for good.
     if (diskRevisions.current.knows(id) && loadSessionRevision(id) === null) {
-      removedIds.current.add(id);
       setStorageNotice(`${session.getName()} was removed by another window. The copy in memory will not recreate it.`);
       return true;
     }
-    if (claimSession(id) !== null) {
+    const owner = claimSession(id);
+    // Whether the window still owns it cannot be told, so the save waits for
+    // the session's next change.
+    if (owner === 'unreadable') {
+      setStorageNotice(`Could not save ${session.getName()}: Sirus could not read which window has it open. Your conversation is still in memory.`);
+      return false;
+    }
+    if (owner !== null) {
       lose(session, 'was taken over by another Sirus window');
       return false;
     }
@@ -533,6 +552,10 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     const id = listing.getId();
     const notices: string[] = [];
     const taken = takeSession(id, notices);
+    if ('owner' in taken && taken.owner === 'unreadable') {
+      flashNotice(ownersUnreadable(listing, 'opened'));
+      return null;
+    }
     const loaded = 'owner' in taken ? readView(id, notices) : taken.loaded;
     if (notices.length) setStorageNotice(notices.join('\n'));
     if (!loaded) {
@@ -582,6 +605,12 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       try {
         const owners = foreignOwners();
         const revisions = loadSessionRevisions();
+        // A look that failed says nothing of what other windows did: nothing
+        // is dropped, taken or marked on it.
+        if (!owners || !revisions) {
+          if (!disposed) setStorageNotice('Could not refresh sessions: the data directory could not be read.');
+          return;
+        }
         const notices: string[] = [];
         const previous = currentWorkspace.current;
         const held = new Set(previous.sessions.map(session => session.getId()));
@@ -606,13 +635,9 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
         if (notices.length) setStorageNotice(notices.join('\n'));
         // One this window holds whose file was removed outside it, as its own
         // save found, goes once it is off screen and nothing runs in it.
-        const removed = previous.sessions.filter(session => {
-          const id = session.getId();
-          return (removedIds.current.has(id) || (diskRevisions.current.knows(id) && !revisions.has(id)))
-            && session !== previous.selectedSession && !session.isActive();
-        });
+        const removed = previous.sessions.filter(session => diskRevisions.current.knows(session.getId())
+          && !revisions.has(session.getId()) && session !== previous.selectedSession && !session.isActive());
         for (const session of removed) {
-          removedIds.current.add(session.getId());
           stopped.current.add(session);
           retire(session);
           forgetSession(session.getId());
@@ -685,6 +710,13 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     flashNotice(`${session.getName()} is open in another Sirus window, so it cannot be ${action} here.`);
   }
 
+  // A claim that did not make the session this window's: another window has
+  // it, or which one does could not be read.
+  function refuseTaken(session: SessionListing, owner: SessionOwner | UnknownOwner, action: string) {
+    if (owner === 'unreadable') flashNotice(ownersUnreadable(session, action));
+    else refuseElsewhere(session, action);
+  }
+
   // Renaming a session does not open it. One this window holds is renamed in
   // place. One nobody has is claimed for as long as it takes to read it,
   // rename it and save it, and let go of again, so that it is nobody's after
@@ -702,7 +734,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     const taken = takeSession(id, notices);
     if (notices.length) setStorageNotice(notices.join('\n'));
     if ('owner' in taken) {
-      refuseElsewhere(listing, 'renamed');
+      refuseTaken(listing, taken.owner, 'renamed');
       return;
     }
     if (!taken.loaded) {
@@ -730,8 +762,9 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     }
     // Claiming is what makes the delete this window's: an owner that appears
     // between a look and the delete could otherwise lose its session.
-    if (!session && claimSession(id) !== null) {
-      refuseElsewhere(listing, 'deleted');
+    const owner = session ? null : claimSession(id);
+    if (owner) {
+      refuseTaken(listing, owner, 'deleted');
       return;
     }
     if (!deleteSessionSnapshot(id)) {
@@ -739,7 +772,6 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       setStorageNotice(`Could not delete ${listing.getName()}.`);
       return;
     }
-    removedIds.current.add(id);
     if (session) {
       stopped.current.add(session);
       retire(session);

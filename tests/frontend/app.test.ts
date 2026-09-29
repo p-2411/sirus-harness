@@ -1041,6 +1041,77 @@ describe('session ownership in a window', () => {
     }
   });
 
+  scenario('a look at the data directory that fails changes nothing, and says so', async () => {
+    const first = snapshotOf('first', 'First');
+    const second = snapshotOf('second', 'Second');
+    saveSessionSnapshots([first, second], null);
+    const refresh = holdRefresh();
+    const window = mountApp(directory, first.id);
+    try {
+      await window.flush();
+      // First is held off screen once Second is opened.
+      await window.press('\u0006');
+      await window.press('Second');
+      await window.press('\r');
+      await until(() => holdsSession(second.id), 'Second to open');
+      const sessions = join(directory, 'sessions');
+      // Files can be opened in it, but it cannot be listed.
+      chmodSync(sessions, 0o300);
+      try {
+        await refresh.look();
+        await window.flush();
+      } finally {
+        chmodSync(sessions, 0o700);
+      }
+      expect(window.screen()).toContain('Could not refresh sessions');
+      await refresh.look();
+      await window.flush();
+      expect(holdsSession(first.id)).toBe(true);
+      built.get(first.id)!.at(-1)!.setName('First, renamed');
+      await until(() => loadSessionSnapshot(first.id)?.name === 'First, renamed', 'the change to First to be saved');
+    } finally {
+      window.close();
+      refresh.restore();
+    }
+  });
+
+  scenario('neither renames, deletes nor saves a session when it cannot read which window has it', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    const free = snapshotOf('free', 'Free');
+    saveSessionSnapshots([mine, free], null);
+    const refresh = holdRefresh();
+    const window = mountApp(directory, mine.id);
+    // A running window that took Mine because it judged this one dead.
+    const other = await otherWindow('unrelated', directory);
+    const owners = join(directory, 'owners');
+    try {
+      await window.flush();
+      const revisions = [loadSessionRevision(mine.id), loadSessionRevision(free.id)];
+      writeFileSync(join(owners, 'mine.2'), readFileSync(join(owners, 'unrelated.1')));
+      // Claims can still be made in it, but it cannot be listed.
+      chmodSync(owners, 0o300);
+      try {
+        await renameInSidebar(window, 'Free', 'Renamed');
+        await until(() => window.screen().includes('Sirus could not read which window has Free open, so it was not renamed.'),
+          'the rename to be refused');
+        await window.press('\u0004'); // Ctrl+D
+        await window.press('y');
+        await until(() => window.screen().includes('so it was not deleted'), 'the delete to be refused');
+        await window.press('\u001b'); // back to the conversation
+        await until(() => !window.screen().includes('Manage sessions'), 'the sidebar to let go of the keys');
+        await window.press('x');
+        await until(() => window.screen().includes('Could not save Mine'), 'the save to wait');
+      } finally {
+        chmodSync(owners, 0o700);
+      }
+      expect([loadSessionRevision(mine.id), loadSessionRevision(free.id)]).toEqual(revisions);
+    } finally {
+      other.kill();
+      window.close();
+      refresh.restore();
+    }
+  });
+
   // Shared by the scenarios below.
   const withReviewer = (id: string, name: string): SessionSnapshot => {
     const session = new Session({ id, name, directory, model: DEFAULT_MODEL,
@@ -1304,7 +1375,7 @@ describe('session ownership in a window', () => {
       await window.press('\u001b[1;3B');
       await until(() => window.screen().includes('no longer available'), 'the session to be said to be gone');
       // It is no more gone for that than the window running it is.
-      expect(foreignOwner(theirs.id)?.pid).toBe(owner.pid);
+      expect(foreignOwner(theirs.id)).toMatchObject({ pid: owner.pid });
     } finally {
       owner.kill();
       window.close();
@@ -1373,7 +1444,7 @@ describe('session ownership in a window', () => {
       expect(loadSessionRevision(theirs.id)).toBe(revision);
       expect(holdsSession(theirs.id)).toBe(false);
       expect(window.screen()).not.toContain('dropped');
-      expect(foreignOwner(theirs.id)?.pid).toBe(owner.pid);
+      expect(foreignOwner(theirs.id)).toMatchObject({ pid: owner.pid });
     } finally {
       owner.kill();
       window.close();

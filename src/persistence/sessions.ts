@@ -22,7 +22,7 @@ import {
 } from '../agent_runtime/types';
 import type { SessionSnapshot } from '../agent_runtime/session';
 import type { WorkerRecord } from '../agent_runtime/tools/subagents';
-import { createJson, fileRevision, readJson, removeAbandonedTemporaries, writeJson, writeJsonRevision } from './atomicJson';
+import { createJson, fileRevision, readJson, readJsonFile, removeAbandonedTemporaries, writeJson, writeJsonRevision } from './atomicJson';
 import { foreignOwner, forgetSession } from './sessionOwners';
 
 // Each session file holds one conversation graph, validated on the way in and
@@ -510,15 +510,34 @@ function quarantine(file: string, directory: string, notices: string[]): void {
   }
 }
 
-function readSnapshot(file: string, directory: string, fallback: string, notices: string[], live = false): SessionSnapshot | null {
-  if (!existsSync(file) || existsSync(`${file}.deleted`)) return null;
-  const parsed = sessionSchema.safeParse(readJson(file));
-  if (!parsed.success || sessionPath(parsed.data.id, directory) !== file) {
-    quarantine(file, directory, notices);
+// Who reads a session's file, which decides what becomes of a file this build
+// cannot make sense of, and of the tool calls it holds open. The window that
+// owns the session is the one that would write over the file, and sets it
+// aside first (`quarantine`). A window that only lists it or views it says so
+// and leaves it where it is: its owner may be a newer build that reads it
+// fine. A view is of a session another window is running, so what it holds
+// mid-turn is still going and its open tool calls are left open (see
+// `toSnapshot`).
+export type SessionReader = 'owner' | 'view' | 'list';
+
+// A file that could not be read just now is left alone whoever reads it: the
+// read failing says nothing of what the file holds.
+function readSnapshot(file: string, directory: string, fallback: string, notices: string[], reader: SessionReader): SessionSnapshot | null {
+  if (existsSync(`${file}.deleted`)) return null;
+  const read = readJsonFile(file);
+  if (!read.ok && read.why === 'missing') return null;
+  if (!read.ok && read.why === 'unreadable') {
+    notices.push(`Could not read ${file}. It was left untouched.`);
+    return null;
+  }
+  const parsed = read.ok ? sessionSchema.safeParse(read.value) : null;
+  if (!parsed?.success || sessionPath(parsed.data.id, directory) !== file) {
+    if (reader === 'owner') quarantine(file, directory, notices);
+    else notices.push(`Could not load ${path.basename(file)}. It was left where it is.`);
     return null;
   }
   if (isDeleted(parsed.data.id, directory)) return null;
-  return toSnapshot(parsed.data, fallback, live);
+  return toSnapshot(parsed.data, fallback, reader === 'view');
 }
 
 // Migration publishes complete files without replacing any session another
@@ -582,24 +601,22 @@ function migrateSessions(directory: string, fallback: string, notices: string[])
 // Every read of a session's file pairs the snapshot with its revision here.
 // The revision is taken first: a file replaced in between then shows as
 // changed at the next look, where the other order would hide that change.
-function readSnapshotAt(file: string, directory: string, fallback: string, notices: string[], live = false): LoadedSnapshot | null {
+function readSnapshotAt(file: string, directory: string, fallback: string, notices: string[], reader: SessionReader): LoadedSnapshot | null {
   const revision = fileRevision(file);
   if (revision === null) return null;
-  const snapshot = readSnapshot(file, directory, fallback, notices, live);
+  const snapshot = readSnapshot(file, directory, fallback, notices, reader);
   return snapshot && snapshot.messages.length > 0 ? { snapshot, revision } : null;
 }
 
-// `live` is for a session another window is running: what it holds mid-turn is
-// still going, so its open tool calls are left open (see `toSnapshot`).
 export function loadSessionSnapshotWithRevision(
   id: string,
   directory: string = dataDirectory(),
   fallbackSessionDirectory: string = process.cwd(),
   notices: string[] = [],
-  live = false,
+  reader: SessionReader = 'list',
 ): LoadedSnapshot | null {
   migrateSessions(directory, fallbackSessionDirectory, notices);
-  return readSnapshotAt(sessionPath(id, directory), directory, fallbackSessionDirectory, notices, live);
+  return readSnapshotAt(sessionPath(id, directory), directory, fallbackSessionDirectory, notices, reader);
 }
 
 export function loadSessionSnapshot(
@@ -625,7 +642,7 @@ export function loadSessionSnapshots(
   try {
     for (const filename of readdirSync(path.join(directory, 'sessions'))) {
       if (!filename.endsWith('.json') || filename === 'index.json') continue;
-      const loaded = readSnapshotAt(path.join(directory, 'sessions', filename), directory, fallbackSessionDirectory, notices);
+      const loaded = readSnapshotAt(path.join(directory, 'sessions', filename), directory, fallbackSessionDirectory, notices, 'list');
       if (!loaded) continue;
       snapshots.push(loaded.snapshot);
       revisions.set(loaded.snapshot.id, loaded.revision);
@@ -671,14 +688,16 @@ export function loadSavedSession(
 
 // The revision of every session file in the directory, by session id, from
 // the directory alone: no file is opened. This is what the refresh looks at
-// every 1.5 s, so that only the files that changed are read and parsed.
-export function loadSessionRevisions(directory: string = dataDirectory()): Map<string, string> {
+// every 1.5 s, so that only the files that changed are read and parsed. Null
+// when the directory is there and could not be listed, which says nothing of
+// which sessions it holds; no directory is no sessions.
+export function loadSessionRevisions(directory: string = dataDirectory()): Map<string, string> | null {
   const revisions = new Map<string, string>();
   let names: string[];
   try {
     names = readdirSync(path.join(directory, 'sessions'));
-  } catch {
-    return revisions;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? revisions : null;
   }
   const listed = new Set(names);
   for (const name of names) {
@@ -710,7 +729,7 @@ export function saveSessionSnapshot(snapshot: SessionSnapshot, directory: string
   const file = sessionPath(snapshot.id, directory);
   if (foreignOwner(snapshot.id, directory)) return null;
   if (unreadablePaths.has(file) || isDeleted(snapshot.id, directory) || !sessionSchema.safeParse(snapshot).success) return null;
-  if (existsSync(file) && !readSnapshot(file, directory, snapshot.directory, [])) return null;
+  if (existsSync(file) && !readSnapshot(file, directory, snapshot.directory, [], 'owner')) return null;
   if (snapshot.messages.length === 0) return null;
   const revision = writeJsonRevision(file, snapshot);
   if (revision === null) return null;
@@ -723,7 +742,7 @@ export function saveSessionSnapshot(snapshot: SessionSnapshot, directory: string
 export function deleteSessionSnapshot(id: string, directory: string = dataDirectory()): boolean {
   const file = sessionPath(id, directory);
   if (foreignOwner(id, directory) || unreadablePaths.has(file)) return false;
-  if (!isDeleted(id, directory) && existsSync(file) && !readSnapshot(file, directory, process.cwd(), [])) return false;
+  if (!isDeleted(id, directory) && existsSync(file) && !readSnapshot(file, directory, process.cwd(), [], 'owner')) return false;
   if (!isDeleted(id, directory) && !writeJson(deletedPath(id, directory), { deletedAt: Date.now() })) return false;
   try {
     unlinkSync(file);
@@ -740,7 +759,11 @@ export function saveSessionMetadata(
   directory: string = dataDirectory(),
 ): boolean {
   const file = path.join(directory, 'sessions', 'index.json');
-  const previous = metadataSchema.safeParse(readJson(file));
+  // The order other windows saved goes into this write, so a file that could
+  // not be read just now is not written over.
+  const read = readJsonFile(file);
+  if (!read.ok && read.why === 'unreadable') return false;
+  const previous = metadataSchema.safeParse(read.ok ? read.value : null);
   const ids = [...new Set([...sessionIds, ...(previous.success ? previous.data.sessionIds : [])])]
     .filter(id => !isDeleted(id, directory));
   return writeJson(file, {
