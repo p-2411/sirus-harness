@@ -102,9 +102,9 @@ interface AgentView {
 }
 const SUCCESS_FEEDBACK_MS = 2500;
 const agentViews = new WeakMap<Session, Map<string, AgentView>>();
-// A session rebuilt from its file, as a copy that follows another window's
-// saves is, keeps where each agent's history was scrolled to and the rest of
-// what the reader had open.
+// A session built again from its file, as a read-only view is when its owner
+// saves or when the window takes it over, keeps where each agent's history
+// was scrolled to and the rest of what the reader had open.
 export function keepView(from: Session, to: Session): void {
   const views = agentViews.get(from);
   if (views) agentViews.set(to, views);

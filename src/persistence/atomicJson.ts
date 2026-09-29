@@ -5,8 +5,9 @@ import { dataDirectory } from '../dataDirectory';
 import { processExists } from './processStart';
 
 // Every file Sirus owns is read and written through here: a missing or
-// unreadable file is `null` rather than a throw, and a write lands whole or
-// not at all. Failure is a `false`, never an exception, so a full disk or a
+// unreadable file is `null` rather than a throw (`readJsonFile` says which of
+// the two it was, and whether the file was malformed), and a write lands whole
+// or not at all. Failure is a `false`, never an exception, so a full disk or a
 // read-only home never takes the app down.
 
 export function readJson(filePath: string): unknown | null {

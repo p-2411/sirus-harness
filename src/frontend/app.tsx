@@ -44,18 +44,20 @@ export function nextSessionName(sessions: readonly SessionListing[]): string {
   return `Session ${sessionCount}`;
 }
 
-// A window works on the sessions it owns and lists the rest (see "Session
-// ownership" in docs/ARCHITECTURE.md). It holds a whole `Session` only for a
-// session it has claimed, and keeps it until it exits; every other saved
-// session is only what its file says of it, and the one on screen among those
-// is a read-only view built from its file, which is never saved.
+// A window works on the sessions it holds and lists the rest (see "Session
+// ownership" in docs/ARCHITECTURE.md). It holds a whole `Session` for a
+// session it has claimed, and for one begun here that its first save will
+// claim, and keeps it until it exits; every other saved session is only what
+// its file says of it, and the one on screen among those is a read-only view
+// built from its file, which is never saved.
 export function createWorkspace(
   saved: readonly SavedSession[],
   launchDirectory: string,
   preferredSirusModel: string | null = openSettings().get('sirusModel'),
 ) {
   return {
-    // The sessions this window owns: it runs, saves and deletes these.
+    // The sessions this window holds: the ones it owns, and ones begun here
+    // that are claimed by their first save. It runs, saves and deletes these.
     sessions: [] as Session[],
     // Every other saved session, as its file lists it.
     saved: [...saved],

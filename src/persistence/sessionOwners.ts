@@ -78,8 +78,8 @@ function sameWindow(left: SessionOwner, right: SessionOwner): boolean {
 // gone stays gone: a process that has ended never runs again, and whatever has
 // its pid next is another one. One found running is, for the refresh, known by
 // its pid from then on, which a signal checks at no cost, while `ps` is a
-// process spawned on the thread that reads input, and the refresh asks every
-// 1.5 s. A pid that answers a signal may by now be a zombie or another
+// process to spawn, and the refresh asks every 1.5 s (in the background, see
+// `foreignOwnersInBackground`). A pid that answers a signal may by now be a zombie or another
 // process, though, so taking a session or refusing a save describes the owner
 // again, and what that finds is what the refresh goes by from then on. A look
 // that could not describe the owner is not remembered, and neither is an owner
@@ -345,7 +345,7 @@ export type UnknownOwner = 'unreadable';
 // window that has it, and this one has let go in its own record too. A claim
 // the disk will not take is held in memory only, so a full or read-only disk
 // leaves the window working as it did before claims existed, and whoever
-// listens (`onUnenforcedClaims`) is told.
+// listens (`watchClaimsKept`) is told.
 export function claimSession(id: string, directory: string = dataDirectory()): SessionOwner | UnknownOwner | null {
   // Read before the look, since it can spawn `ps` (see the top of this file).
   const me = thisWindow();
