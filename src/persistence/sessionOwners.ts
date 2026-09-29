@@ -50,14 +50,15 @@ export interface SessionOwner {
   startedAt: string;
 }
 
-type Window = SessionOwner & { pid: number };
+// An owner whose process can be checked on: its pid is known.
+type WindowProcess = SessionOwner & { pid: number };
 
 // Where the start cannot be read it is empty, and a claim is checked by its
 // pid alone. Only a start that was read is remembered: a look that failed says
 // nothing about the next one, and the window would go on making claims that
 // are checked by pid alone for as long as it runs.
-let self: Window | null = null;
-function thisWindow(): Window {
+let self: WindowProcess | null = null;
+function thisWindow(): WindowProcess {
   if (self) return self;
   const startedAt = describeProcesses([process.pid]).get(process.pid)?.started;
   if (startedAt === undefined) return { pid: process.pid, startedAt: '' };
@@ -86,15 +87,15 @@ function sameWindow(left: SessionOwner, right: SessionOwner): boolean {
 // ever has the number.
 const described = new Map<string, 'running' | 'gone'>();
 
-function checkable(owner: SessionOwner): owner is Window {
+function checkable(owner: SessionOwner): owner is WindowProcess {
   return owner.pid !== null;
 }
 
-function verdictOn(owner: Window): 'running' | 'gone' | undefined {
+function verdictOn(owner: WindowProcess): 'running' | 'gone' | undefined {
   return owner.startedAt === '' ? undefined : described.get(`${owner.pid}\0${owner.startedAt}`);
 }
 
-function remember(owner: Window, verdict: 'running' | 'gone'): void {
+function remember(owner: WindowProcess, verdict: 'running' | 'gone'): void {
   if (owner.startedAt !== '') described.set(`${owner.pid}\0${owner.startedAt}`, verdict);
 }
 
@@ -115,7 +116,7 @@ function stillRunning(owners: readonly SessionOwner[], recall: 'gone' | 'running
 // that the refresh can describe them without holding up the window.
 function lookAtOwners(owners: readonly SessionOwner[], recall: 'gone' | 'running and gone') {
   const running = new Set<SessionOwner>();
-  const unknown: Window[] = [];
+  const unknown: WindowProcess[] = [];
   for (const owner of owners) {
     if (!checkable(owner)) running.add(owner);
     else if (verdictOn(owner) === 'gone') continue;
@@ -137,7 +138,7 @@ function lookAtOwners(owners: readonly SessionOwner[], recall: 'gone' | 'running
   };
 }
 
-function ownerIn(value: unknown): Window | null {
+function ownerIn(value: unknown): WindowProcess | null {
   if (typeof value !== 'object' || value === null) return null;
   const { pid, startedAt } = value as { pid?: unknown; startedAt?: unknown };
   return typeof pid === 'number' && Number.isInteger(pid) && pid > 0 && typeof startedAt === 'string'
@@ -278,7 +279,7 @@ export function heldSessions(directory: string = dataDirectory()): string[] {
 
 // Whether the newest claim is this window's, `me`: its own by what it says,
 // or, where it cannot be read, the very claim this window made.
-function isMine(claim: Claim, directory: string, me: Window): boolean {
+function isMine(claim: Claim, directory: string, me: WindowProcess): boolean {
   if (!claim.owner) return false;
   return claim.owner.pid === null
     ? held.get(heldKey(claim.id, directory)) === claim.generation
@@ -314,6 +315,17 @@ export function watchClaimsKept(listener: (kept: boolean) => void, directory: st
   if (unenforced.has(directory)) listener(false);
   claimWatchers.set(listener, directory);
   return () => { claimWatchers.delete(listener); };
+}
+
+// What is said of a session another running window has, and of one whose
+// owner could not be read, wherever something was not done to it: in a
+// window's notices and by `--print`.
+export function openElsewhere(name: string): string {
+  return `${name} is open in another Sirus window`;
+}
+
+export function ownerUnknown(name: string): string {
+  return `Sirus could not read which window has ${name} open`;
 }
 
 // What a window says while claims cannot be kept in the directory.

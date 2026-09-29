@@ -23,7 +23,7 @@ import {
 import type { SessionSnapshot } from '../agent_runtime/session';
 import type { WorkerRecord } from '../agent_runtime/tools/subagents';
 import { createJson, fileRevision, readJson, readJsonFile, removeAbandonedTemporaries, writeJson, writeJsonRevision } from './atomicJson';
-import { claimSession, foreignOwner, forgetSession, releaseSession, type SessionOwner, type UnknownOwner } from './sessionOwners';
+import { claimSession, foreignOwner, forgetSession, ownerUnknown, releaseSession, type SessionOwner, type UnknownOwner } from './sessionOwners';
 
 // Each session file holds one conversation graph, validated on the way in and
 // normalised to one shape. Storage knows the snapshot record, never the
@@ -490,8 +490,14 @@ function sessionPath(id: string, directory: string): string {
 // A deletion survives other windows' stale snapshots and legacy migration.
 // Publish it before unlinking the record; saves check it on both sides of
 // their atomic rename, so either ordering leaves the session deleted.
+// Its name is the session file's own with `.deleted` after it, so a listing
+// of the directory tells a deleted session by its file's name alone.
+function tombstoneOf(file: string): string {
+  return `${file}.deleted`;
+}
+
 function deletedPath(id: string, directory: string): string {
-  return `${sessionPath(id, directory)}.deleted`;
+  return tombstoneOf(sessionPath(id, directory));
 }
 
 function isDeleted(id: string, directory: string): boolean {
@@ -523,7 +529,7 @@ export type SessionReader = 'owner' | 'view' | 'list';
 // A file that could not be read just now is left alone whoever reads it: the
 // read failing says nothing of what the file holds.
 function readSnapshot(file: string, directory: string, fallback: string, notices: string[], reader: SessionReader): SessionSnapshot | null {
-  if (existsSync(`${file}.deleted`)) return null;
+  if (existsSync(tombstoneOf(file))) return null;
   const read = readJsonFile(file);
   if (!read.ok && read.why === 'missing') return null;
   if (!read.ok && read.why === 'unreadable') {
@@ -734,7 +740,7 @@ export function loadSessionRevisions(directory: string = dataDirectory()): Map<s
   const listed = new Set(names);
   for (const name of names) {
     const id = sessionIdIn(name);
-    if (id === null || listed.has(`${name}.deleted`)) continue;
+    if (id === null || listed.has(tombstoneOf(name))) continue;
     const revision = fileRevision(path.join(directory, 'sessions', name));
     if (revision !== null) revisions.set(id, revision);
   }
@@ -766,7 +772,7 @@ export type SaveResult = { revision: string } | { refused: SaveRefusal };
 // What follows "Could not save <name>: " for each refusal.
 const REFUSALS: Record<SaveRefusal, string> = {
   'owned elsewhere': 'another Sirus window has it open',
-  'owners unreadable': 'Sirus could not read which window has it open',
+  'owners unreadable': ownerUnknown('it'),
   deleted: 'it was deleted',
   'file unreadable': 'its file could not be read just now',
   'file damaged': 'its file could not be read, and is not written over',

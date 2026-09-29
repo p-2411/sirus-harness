@@ -18,9 +18,10 @@ import {
   SavedSession,
   type LoadedSnapshot,
 } from "../persistence/sessions";
-import { SessionRevisions } from "../persistence/sessionRevisions";
+import { SessionSaves } from "../persistence/sessionSaves";
 import {
-  claimSession, claimsNotKeptNotice, foreignOwners, foreignOwnersInBackground, forgetSession, releaseAllSessions, releaseSession,
+  claimSession, claimsNotKeptNotice, foreignOwners, foreignOwnersInBackground, forgetSession, openElsewhere, ownerUnknown,
+  releaseAllSessions, releaseSession,
   watchClaimsKept, type SessionOwner,
   type UnknownOwner,
 } from "../persistence/sessionOwners";
@@ -66,6 +67,18 @@ export function createWorkspace(
 }
 
 export type Workspace = ReturnType<typeof createWorkspace>;
+
+// The workspace with nothing of the session left in it: not held, not listed,
+// not on screen. A list it was not in stays the same list.
+function without(workspace: Workspace, id: string): Workspace {
+  const drop = <T extends SessionListing>(items: T[]) => items.some(item => item.getId() === id) ? items.filter(item => item.getId() !== id) : items;
+  return {
+    ...workspace,
+    sessions: drop(workspace.sessions),
+    saved: drop(workspace.saved),
+    selectedSession: workspace.selectedSession?.getId() === id ? null : workspace.selectedSession,
+  };
+}
 
 function listed(workspace: Workspace): SessionListing[] {
   return [...workspace.sessions, ...workspace.saved];
@@ -120,11 +133,15 @@ export const REFRESH_MS = 1500;
 // How long a message about something the window refused stays up.
 const NOTICE_MS = 5000;
 
+// How a session this window held and another window claimed is said to have
+// been lost, whether its save or the refresh found out.
+const TAKEN_OVER = 'was taken over by another Sirus window';
+
 // What the window says when it could not read which window has a session, so
 // did not do what was asked: it neither takes the session nor takes it to be
 // free on a look that failed.
 function ownersUnreadable(session: SessionListing, action: string): string {
-  return `Sirus could not read which window has ${session.getName()} open, so it was not ${action}.`;
+  return `${ownerUnknown(session.getName())}, so it was not ${action}.`;
 }
 
 function couldNotSave(session: SessionListing, refusal: SaveRefusal): string {
@@ -162,17 +179,14 @@ function keepingUnchanged(next: SessionSnapshot, earlier: SessionSnapshot): Sess
 }
 
 export default function App({ launchDirectory = process.cwd(), startup }: { launchDirectory?: string; startup?: CliOptions }) {
-  // What this window last saved or read of the file of each session it holds.
-  // Whether anything else wrote one is answered by this alone.
-  const diskRevisions = useRef(new SessionRevisions());
-  const savedVersions = useRef(new WeakMap<Session, number>());
-  const savedSnapshots = useRef(new WeakMap<Session, string>());
+  // What this window last saved or read of each session it holds, and how it
+  // saves them (see `sessionSaves.ts`).
+  const saves = useRef(new SessionSaves());
   // What each read-only view was built from, and the revision of its file then.
   const views = useRef(new WeakMap<Session, LoadedSnapshot>());
-  // Sessions this window no longer saves: deleted, or found to be another's.
-  const stopped = useRef(new WeakSet<Session>());
   // Session objects the window has disposed of, and the disposal still under
-  // way for each id (see `retire`).
+  // way for each id (see `retire`). A retired session is never saved again:
+  // it was deleted, found to be another's, or the window is closing.
   const retired = useRef(new WeakSet<Session>());
   const retiring = useRef(new Map<string, Promise<void>>());
   // Sessions being claimed and read, not yet in the workspace, and the open
@@ -182,16 +196,11 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   // reads again only once that moves: it has said why once already.
   const unlisted = useRef(new Map<string, string>());
   const initialNotices = useRef<string[]>([]);
-  const markSaved = (session: Session) => {
-    savedVersions.current.set(session, session.getVersion());
-    savedSnapshots.current.set(session, JSON.stringify(session.toSnapshot()));
-  };
 
   // A session to hold, built from its file as read after it was claimed.
   const holdLoaded = (loaded: LoadedSnapshot): Session => {
     const session = Session.fromSnapshot(loaded.snapshot);
-    markSaved(session);
-    diskRevisions.current.record(loaded.snapshot.id, loaded.revision);
+    saves.current.hold(session, loaded.revision);
     return session;
   };
 
@@ -297,7 +306,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   // A session on screen that this window does not hold is a view of another
   // window's, and can only be read.
   const readOnly = selectedSession !== null && !sessions.includes(selectedSession);
-  const listings = useMemo(() => [...sessions, ...saved], [sessions, saved]);
+  const listings = useMemo(() => listed(workspace), [sessions, saved]);
   const { stdout } = useStdout();
   const [terminalHeight, setTerminalHeight] = useState(() => stdout.rows ?? 24);
   const [updateAvailable, setUpdateAvailable] = useState(false);
@@ -422,8 +431,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   // reads its file as it is now. What the person is told is what came of that:
   // a session this window holds again after the open is saved again.
   const lose = (session: Session, why: string) => {
-    if (stopped.current.has(session)) return;
-    stopped.current.add(session);
+    if (retired.current.has(session)) return;
     const name = session.getName();
     const stoppedSaving = `${name} ${why}, so this window has stopped saving it.`;
     setStorageNotice(stoppedSaving);
@@ -439,59 +447,15 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     });
   };
 
-  // Saves a session this window holds if it changed since it was last saved,
-  // and says whether its file now matches it. Only the owner writes, and it
-  // makes sure it still is before each save: it claims the session again,
-  // which is how a window finds out that another has taken it (see
-  // `claimSession`) and how a session begun here is claimed in the first
-  // place, once it has something to save. The file must be at the revision the
-  // window read or last saved, so that nothing written outside it is replaced.
-  const persist = (session: Session, checkFinal = false): boolean => {
-    const id = session.getId();
-    if (stopped.current.has(session) || session.isEmpty()) return true;
-    if (!checkFinal && savedVersions.current.get(session) === session.getVersion()) return true;
-    const snapshot = session.toSnapshot();
-    const serialized = JSON.stringify(snapshot);
-    // A stream mutates its entry before the throttled change notification.
-    // Check the actual final contents without rewriting unchanged sessions.
-    if (savedSnapshots.current.get(session) === serialized) {
-      savedVersions.current.set(session, session.getVersion());
-      return true;
-    }
-    // The disk says whether the file is gone, every time: a look that could
-    // not tell must not leave the session unsaved for good.
-    if (diskRevisions.current.knows(id) && loadSessionRevision(id) === null) {
-      setStorageNotice(removedElsewhere(session));
-      return true;
-    }
-    const owner = claimSession(id);
-    // Whether the window still owns it cannot be told, so the save waits for
-    // the session's next change.
-    if (owner === 'unreadable') {
-      setStorageNotice(couldNotSave(session, 'owners unreadable'));
-      return false;
-    }
-    if (owner !== null) {
-      lose(session, 'was taken over by another Sirus window');
-      return false;
-    }
-    const onDisk = loadSessionRevision(id);
-    if (onDisk !== null && diskRevisions.current.changedElsewhere(id, onDisk)) {
-      lose(session, 'was changed outside this window');
-      return false;
-    }
-    const saved = saveSessionSnapshot(snapshot);
-    if ('revision' in saved) {
-      savedVersions.current.set(session, session.getVersion());
-      savedSnapshots.current.set(session, serialized);
-      diskRevisions.current.record(id, saved.revision);
-      return true;
-    }
-    // What lasts is dealt with as the checks above deal with it; what may
-    // pass is said, and the save is made again at the session's next change.
-    if (saved.refused === 'owned elsewhere') lose(session, 'was taken over by another Sirus window');
-    else setStorageNotice(saved.refused === 'deleted' ? removedElsewhere(session) : couldNotSave(session, saved.refused));
-    return false;
+  // Saves a session this window holds if it changed (see `SessionSaves`), and
+  // says what came of it where there is something to say.
+  const persist = (session: Session, final = false) => {
+    if (retired.current.has(session)) return;
+    const outcome = saves.current.save(session, final);
+    if (outcome === 'removed') setStorageNotice(removedElsewhere(session));
+    else if (outcome === 'taken') lose(session, TAKEN_OVER);
+    else if (outcome === 'changed') lose(session, 'was changed outside this window');
+    else if (typeof outcome === 'object') setStorageNotice(couldNotSave(session, outcome.refused));
   };
 
   useEffect(() => {
@@ -541,6 +505,9 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     saveSessionMetadata(JSON.parse(heldIds) as string[], null);
   }, [heldIds]);
 
+  // When the window closes. React runs this after the save effect above has
+  // made its last saves, which must come first: a retired session is not
+  // saved.
   useEffect(() => () => {
     const { sessions, draftSession, selectedSession } = currentWorkspace.current;
     for (const session of new Set([...sessions, draftSession, ...selectedSession ? [selectedSession] : []])) retire(session);
@@ -559,10 +526,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   const dropMissing = (listing: SessionListing) => {
     const id = listing.getId();
     setStorageNotice(`${listing.getName()} is no longer available on disk.`);
-    change(current => ({
-      ...current, saved: current.saved.filter(item => item.getId() !== id),
-      selectedSession: current.selectedSession?.getId() === id ? null : current.selectedSession,
-    }));
+    change(current => without(current, id));
   };
 
   // Opens a session this window does not hold, to put it on screen. It is
@@ -677,7 +641,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
         // it did because it judged this one gone.
         for (const session of previous.sessions) {
           if (owners.has(session.getId())) {
-            lose(session, 'was taken over by another Sirus window');
+            lose(session, TAKEN_OVER);
           }
         }
         // The list keeps its order: a file that changed is read again in its
@@ -705,10 +669,9 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
         if (notices.length) setStorageNotice(notices.join('\n'));
         // One this window holds whose file was removed outside it, as its own
         // save found, goes once it is off screen and nothing runs in it.
-        const removed = previous.sessions.filter(session => diskRevisions.current.knows(session.getId())
+        const removed = previous.sessions.filter(session => saves.current.knows(session.getId())
           && !revisions.has(session.getId()) && session !== previous.selectedSession && !session.isActive());
         for (const session of removed) {
-          stopped.current.add(session);
           retire(session);
           forgetSession(session.getId());
         }
@@ -749,7 +712,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     if (!startup?.prompt || promptStarted.current || resumeQuery !== null) return;
     promptStarted.current = true;
     if (readOnly) {
-      flashNotice(`${activeSession.getName()} is open in another Sirus window, so the prompt was not sent.`);
+      flashNotice(`${openElsewhere(activeSession.getName())}, so the prompt was not sent.`);
       return;
     }
     const turn = activeSession.sendMessage({ role: 'user', content: [{ type: 'text', text: startup.prompt }] });
@@ -777,14 +740,14 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     change(current => startSession(current, session, launchDirectory));
   }
 
-  function openSession(snapshot: SessionSnapshot) {
+  function holdFork(snapshot: SessionSnapshot) {
     change(current => holding(current, Session.fromSnapshot(snapshot), true));
   }
 
   // What another window owns is that window's to change: say whose it is and
   // leave it alone.
   function refuseElsewhere(session: SessionListing, action: string) {
-    flashNotice(`${session.getName()} is open in another Sirus window, so it cannot be ${action} here.`);
+    flashNotice(`${openElsewhere(session.getName())}, so it cannot be ${action} here.`);
   }
 
   // A claim that did not make the session this window's: another window has
@@ -860,14 +823,10 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       return;
     }
     if (session) {
-      stopped.current.add(session);
       retire(session);
     }
     change(current => ({
-      ...current,
-      sessions: current.sessions.filter(candidate => candidate.getId() !== id),
-      saved: current.saved.filter(candidate => candidate.getId() !== id),
-      selectedSession: current.selectedSession?.getId() === id ? null : current.selectedSession,
+      ...without(current, id),
       draftSession: current.draftSession.getId() === id ? createDraft(listed(current), launchDirectory) : current.draftSession,
     }));
   }
@@ -893,7 +852,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
         key={activeSession.getId()}
         currSession={activeSession}
         onNewSession={newSession}
-        onOpenSession={openSession}
+        onOpenSession={holdFork}
         onResumeSession={query => setResumeQuery(query ?? '')}
         onDeleteSession={() => deleteSession(activeSession)}
         sidebarWidth={sidebarWidth}

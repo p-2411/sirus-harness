@@ -155,8 +155,8 @@ export async function runPrint(
     stopWatchingClaims();
     if ('failed' in taken) throw new Error(taken.failed === 'gone' ? `${chosen.name} is no longer on disk.` : `${chosen.name} could not be read.`);
     throw new Error(taken.owner === 'unreadable'
-      ? `Sirus could not read which window has ${chosen.name} open. Try again, or resume another session.`
-      : `${chosen.name} is open in another Sirus window. Close it there, or resume another session.`);
+      ? `${owners.ownerUnknown(chosen.name)}. Try again, or resume another session.`
+      : `${owners.openElsewhere(chosen.name)}. Close it there, or resume another session.`);
   }
   const snapshot = taken && 'loaded' in taken ? taken.loaded.snapshot : null;
   const defaults = loadSessionDefaults();
