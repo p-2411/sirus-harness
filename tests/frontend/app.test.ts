@@ -7,7 +7,7 @@ import * as childProcess from 'node:child_process';
 import stripAnsi from 'strip-ansi';
 import stringWidth from 'string-width';
 import * as updater from '../../src/updater';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { Session } from '../../src/agent_runtime/session';
@@ -822,10 +822,11 @@ describe('session ownership in a window', () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
-  scenario('claims a session renamed in the sidebar while nobody had it, and keeps it', async () => {
+  scenario('renames a session nobody has open and leaves it nobody\'s, with nothing of it here to change', async () => {
     const first = snapshotOf('rename-first', 'First');
     const second = snapshotOf('rename-second', 'Second');
     saveSessionSnapshots([first, second], null);
+    const refresh = holdRefresh();
     const window = mountApp(directory, first.id);
     try {
       await window.flush();
@@ -837,12 +838,18 @@ describe('session ownership in a window', () => {
       await window.press('Renamed');
       await window.press('\r');
       await until(() => loadSessionSnapshot(second.id)?.name === 'Renamed', 'the rename to reach the disk');
-      // Changing it made it this window's, off screen, until the window exits.
-      expect(holdsSession(second.id)).toBe(true);
-      expect(claimFromAnotherWindow(second.id, directory)).toMatchObject({ pid: process.pid });
+      // Renaming it did not open it: no claim is left, so any window may take
+      // it, and nothing was built from its file that this window could change.
+      expect(holdsSession(second.id)).toBe(false);
+      expect(claimFromAnotherWindow(second.id, directory)).toBeNull();
+      expect(built.get(second.id)).toBeUndefined();
       expect(loadSessionSnapshot(first.id)?.name).toBe('First');
+      // The list shows the new name at once, not at the next look.
+      await window.press('\u0015'); // clear the search
+      expect(window.screen()).toContain('Renamed');
     } finally {
       window.close();
+      refresh.restore();
     }
   });
 
@@ -859,7 +866,7 @@ describe('session ownership in a window', () => {
       await renameInSidebar(window, 'Shared', 'Renamed here');
       await until(() => loadSessionSnapshot(shared.id)?.name === 'Renamed here', 'the rename to reach the disk');
       expect(loadSessionSnapshot(shared.id)?.inputContent).toBe('Their draft');
-      expect(holdsSession(shared.id)).toBe(true);
+      expect(holdsSession(shared.id)).toBe(false);
       expect(window.screen()).not.toContain('dropped');
     } finally {
       window.close();
@@ -1151,10 +1158,10 @@ describe('session ownership in a window', () => {
       await window.flush();
       await renameInSidebar(window, 'Crashed', 'Renamed');
       await until(() => loadSessionSnapshot(crashed.id)?.name === 'Renamed', 'the rename to reach the disk');
-      // Read once it was claimed, as nobody's running session.
-      expect(built.get(crashed.id)).toHaveLength(1);
+      // Read once it was claimed, as nobody's running session, and let go of.
       expect(savedCall()).toBe('failed');
-      expect(holdsSession(crashed.id)).toBe(true);
+      expect(holdsSession(crashed.id)).toBe(false);
+      expect(built.get(crashed.id)).toBeUndefined();
     } finally {
       owner.kill();
       window.close();
@@ -1224,7 +1231,7 @@ describe('session ownership in a window', () => {
     }
   });
 
-  scenario('serves /rc for a session it renamed while nobody had it, since it owns it from then on', async () => {
+  scenario('does not serve /rc for a session it renamed while nobody had it, since renaming it did not open it', async () => {
     const mine = snapshotOf('mine', 'Mine');
     const served = snapshotOf('served', 'Served', { remote: true });
     saveSessionSnapshots([mine, served], null);
@@ -1242,9 +1249,12 @@ describe('session ownership in a window', () => {
       await window.flush();
       await renameInSidebar(window, 'Served', 'Renamed');
       await until(() => loadSessionSnapshot(served.id)?.name === 'Renamed', 'the rename to reach the disk');
-      expect(holdsSession(served.id)).toBe(true);
+      expect(holdsSession(served.id)).toBe(false);
+      expect(built.get(served.id)).toBeUndefined();
       await window.flush();
-      expect(served_()).toContain(served.id);
+      expect(served_()).not.toContain(served.id);
+      // /rc stays on in its file for whichever window opens it next.
+      expect(loadSessionSnapshot(served.id)?.remote).toBe(true);
     } finally {
       owner.kill();
       window.close();
@@ -1266,16 +1276,12 @@ describe('session ownership in a window', () => {
       // The one an earlier run left serving /rc is kept awake for.
       expect(holdsSession(ours.id)).toBe(true);
       expect(awake.counts).toEqual({ started: 1, stopped: 0 });
-      // A rename of a session nobody held makes it this window's too.
-      await renameInSidebar(window, 'Free', 'Renamed');
-      await until(() => loadSessionSnapshot(free.id)?.name === 'Renamed', 'the rename to reach the disk');
-      expect(holdsSession(free.id)).toBe(true);
-      await window.flush();
-      expect(awake.counts).toEqual({ started: 1, stopped: 0 });
-      // Another session on screen, and the Mac is still not let go of in between.
-      await window.press('\u0015'); // clear the search
-      await window.press('Renamed');
+      // Another session opened and on screen, and the Mac is still not let go
+      // of in between.
+      await window.press('\u0006');
+      await window.press('Free');
       await window.press('\r');
+      await until(() => holdsSession(free.id), 'Free to be opened');
       await window.flush();
       expect(awake.counts).toEqual({ started: 1, stopped: 0 });
     } finally {
@@ -1458,6 +1464,102 @@ describe('session ownership in a window', () => {
       owner.kill();
       window.close();
       refresh.restore();
+    }
+  });
+
+  scenario('renames a session it is opening once the open is done, rather than dropping the rename', async () => {
+    const alpha = snapshotOf('alpha', 'Alpha');
+    const bravo = snapshotOf('bravo', 'Bravo');
+    saveSessionSnapshots([alpha, bravo], null);
+    const owner = await otherWindow(alpha.id, directory);
+    const refresh = holdRefresh();
+    const window = mountApp(directory, bravo.id);
+    try {
+      await window.flush();
+      await window.press('\u0006');
+      await window.press('Alpha');
+      await window.press('\r');
+      await until(() => window.screen().includes('Open in another Sirus window'), 'Alpha to show read-only');
+      // The view is slow to go, and the open that takes the session over
+      // waits for it.
+      const view = built.get(alpha.id)![0]!;
+      const dispose = view.dispose.bind(view);
+      let letGo: (() => void) | null = null;
+      const gone = new Promise<void>(resolve => { letGo = resolve; });
+      spyOn(view, 'dispose').mockImplementation(async () => { await gone; await dispose(); });
+      await quit(owner);
+      const look = refresh.look();
+      await until(() => letGo !== null, 'the open to wait for the view');
+      await renameInSidebar(window, 'Alpha', 'Renamed here');
+      letGo!();
+      await look;
+      await until(() => loadSessionSnapshot(alpha.id)?.name === 'Renamed here', 'the rename to reach the disk');
+      expect(holdsSession(alpha.id)).toBe(true);
+      expect(built.get(alpha.id)!.at(-1)!.getName()).toBe('Renamed here');
+    } finally {
+      owner.kill();
+      window.close();
+      refresh.restore();
+    }
+  });
+
+  scenario('reads again a session on screen that was changed outside it, and says that rather than that it stopped saving', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    saveSessionSnapshots([mine], null);
+    const window = mountApp(directory, mine.id);
+    try {
+      await window.flush();
+      expect(holdsSession(mine.id)).toBe(true);
+      // Something other than this window writes the file.
+      expect(saveSessionSnapshot({ ...mine, inputContent: 'Written outside' })).not.toBeNull();
+      await window.press('x');
+      await until(() => built.get(mine.id)!.length === 2 && holdsSession(mine.id), 'the session to be read again');
+      await until(() => window.screen().includes('Mine was read again'), 'the notice to say so');
+      expect(window.screen()).not.toContain('stopped saving');
+      // And this window goes on saving it, from what was written outside.
+      await window.press('y');
+      await until(() => loadSessionSnapshot(mine.id)?.inputContent?.includes('y') === true, 'the change made here to be saved');
+      expect(loadSessionSnapshot(mine.id)?.inputContent?.replace('y', '')).toBe('Written outside');
+    } finally {
+      window.close();
+    }
+  });
+
+  scenario('says so where the data directory will not keep claims, and works on as before', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    saveSessionSnapshots([mine], null);
+    const owners = join(directory, 'owners');
+    mkdirSync(owners, { recursive: true });
+    chmodSync(owners, 0o500);
+    const window = mountApp(directory, mine.id);
+    try {
+      await window.flush();
+      await window.flush();
+      expect(holdsSession(mine.id)).toBe(true);
+      expect(window.screen()).toContain('Sirus cannot keep track');
+      await window.press('x');
+      await until(() => loadSessionSnapshot(mine.id)?.inputContent === 'x', 'the change made here to be saved');
+    } finally {
+      chmodSync(owners, 0o700);
+      window.close();
+    }
+  });
+
+  scenario('forks an empty draft without leaving a claim behind', async () => {
+    const claims = () => existsSync(join(directory, 'owners')) ? readdirSync(join(directory, 'owners')) : [];
+    const window = mountApp(directory);
+    let open = true;
+    try {
+      await window.flush();
+      await window.press('/fork');
+      await window.press('\r');
+      await until(() => window.screen().includes('(fork)'), 'the fork to open');
+      expect(claims()).toEqual([]);
+      window.close();
+      open = false;
+      expect(claims()).toEqual([]);
+    } finally {
+      if (open) window.close();
     }
   });
 });

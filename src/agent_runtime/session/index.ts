@@ -191,6 +191,20 @@ export function startingModel(preference: string | null): Pick<SessionOptions, '
   };
 }
 
+// A name the user gives a session, as the session keeps it: on one line, with
+// its spaces collapsed. An empty one is refused.
+function givenName(name: string): string {
+  const trimmed = name.replace(/\s+/g, ' ').trim();
+  if (!trimmed) throw new Error('A session name cannot be empty');
+  return trimmed;
+}
+
+// A saved session renamed without being opened, as `setName` renames an open
+// one: the name the user gave replaces any it would have been given.
+export function renamedSnapshot(snapshot: SessionSnapshot, name: string): SessionSnapshot {
+  return { ...snapshot, name: givenName(name), autoNamePending: false };
+}
+
 // One conversation: its identity and settings, and the collaborators that own
 // its participants and their transcripts, the timeline over them, its
 // checkpoints and its queue. Everything the UI and the commands touch goes
@@ -947,8 +961,7 @@ export class Session {
   }
 
   setName(name: string): void {
-    const trimmed = name.replace(/\s+/g, ' ').trim();
-    if (!trimmed) throw new Error('A session name cannot be empty');
+    const trimmed = givenName(name);
     this.stopNaming();
     const wasAutoNamePending = this.autoNamePending;
     this.autoNamePending = false;

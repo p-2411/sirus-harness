@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs';
 import os from 'os';
 import path from 'path';
 import { Session } from '../../src/agent_runtime/session';
@@ -27,6 +27,8 @@ import {
   releaseAllSessions,
   releaseSession,
 } from '../../src/persistence/sessionOwners';
+import * as sessionOwners from '../../src/persistence/sessionOwners';
+import * as processStart from '../../src/persistence/processStart';
 import { parseProcStat } from '../../src/persistence/processStart';
 import { crash, otherWindow, zombieWindow } from '../support/window';
 
@@ -818,7 +820,7 @@ describe('session ownership', () => {
     expect(readdirSync(directory)).toEqual(['once.json']);
   });
 
-  test('claims a session for one window, lets it go, and never reuses a generation', () => {
+  test('claims a session for one window, lets it go, and never claims a generation twice', () => {
     expect(claimSession('a.b', directory)).toBeNull();
     // A window that has the session claims it again without a conflict.
     expect(claimSession('a.b', directory)).toBeNull();
@@ -827,11 +829,11 @@ describe('session ownership', () => {
     expect(heldSessions(directory)).toEqual(['a.b']);
     releaseSession('a.b', directory);
     expect(holdsSession('a.b', directory)).toBe(false);
-    // Letting go is the next generation, so 1 stays taken.
-    expect(claims()).toEqual(['a.b.1', 'a.b.2']);
+    // Letting go replaces the claim, so 1 stays taken and one file is left.
+    expect(claims()).toEqual(['a.b.1']);
     expect(foreignOwner('a.b', directory)).toBeNull();
     expect(claimSession('a.b', directory)).toBeNull();
-    expect(claims()).toEqual(['a.b.3']);
+    expect(claims()).toEqual(['a.b.2']);
     forgetSession('a.b', directory);
     expect(claims()).toEqual([]);
     expect(holdsSession('a.b', directory)).toBe(false);
@@ -923,11 +925,75 @@ describe('session ownership', () => {
     const owners = path.join(directory, 'owners');
     expect(claimSession('used', directory)).toBeNull();
     releaseSession('used', directory);
+    expect(claims()).toEqual(['used.1']);
     expect(createJson(path.join(owners, 'used.1'), { pid: process.pid, startedAt: '' })).toBe('exists');
     // Only one file is the newest, whichever windows tried.
     expect(foreignOwner('used', directory)).toBeNull();
     expect(claimSession('used', directory)).toBeNull();
     expect(claims().filter(name => name.startsWith('used.'))).toHaveLength(1);
+  });
+
+  test('counts a claim it cannot read as held, and knows its own claim as its own even so', () => {
+    const owners = path.join(directory, 'owners');
+    mkdirSync(owners, { recursive: true });
+    // Unable to read a claim is no sign that nobody has the session.
+    writeFileSync(path.join(owners, 'garbled.1'), '{ not json');
+    expect(foreignOwner('garbled', directory)).not.toBeNull();
+    expect(foreignOwners(directory).has('garbled')).toBe(true);
+    expect(claimSession('garbled', directory)).not.toBeNull();
+    expect(holdsSession('garbled', directory)).toBe(false);
+    expect(saveSessionSnapshot(session('garbled'), directory)).toBeNull();
+    // The claim this window made, unreadable for a moment, is still its own.
+    expect(claimSession('mine', directory)).toBeNull();
+    writeFileSync(path.join(owners, 'mine.1'), '');
+    expect(foreignOwner('mine', directory)).toBeNull();
+    expect(claimSession('mine', directory)).toBeNull();
+    expect(holdsSession('mine', directory)).toBe(true);
+    expect(claims()).toEqual(['garbled.1', 'mine.1']);
+    releaseSession('mine', directory);
+    expect(foreignOwner('mine', directory)).toBeNull();
+    expect(claims()).toEqual(['garbled.1', 'mine.1']);
+  });
+
+  test('says once, and at once to a listener that comes later, that the disk will not keep claims, and holds sessions in memory', () => {
+    const owners = path.join(directory, 'owners');
+    mkdirSync(owners, { recursive: true });
+    chmodSync(owners, 0o500);
+    try {
+      let told = 0;
+      const stop = sessionOwners.onUnenforcedClaims(() => told++, directory);
+      expect(claimSession('first', directory)).toBeNull();
+      expect(claimSession('second', directory)).toBeNull();
+      expect(holdsSession('first', directory)).toBe(true);
+      expect(holdsSession('second', directory)).toBe(true);
+      expect(told).toBe(1);
+      stop();
+      let late = 0;
+      sessionOwners.onUnenforcedClaims(() => late++, directory)();
+      expect(late).toBe(1);
+    } finally {
+      chmodSync(owners, 0o700);
+    }
+  });
+
+  test('describes a live owner once, while its claim stays as it is, and a dead one never again', async () => {
+    const other = await otherWindow('watched', directory);
+    const describe = spyOn(processStart, 'describeProcesses');
+    const looksAt = (pid: number) => describe.mock.calls.filter(([pids]) => pids.includes(pid)).length;
+    try {
+      for (let look = 0; look < 5; look++) expect(foreignOwners(directory).get('watched')?.pid).toBe(other.pid);
+      expect(claimSession('watched', directory)).toMatchObject({ pid: other.pid });
+      expect(foreignOwner('watched', directory)?.pid).toBe(other.pid);
+      expect(looksAt(other.pid)).toBe(1);
+      // Gone is seen without describing it, and stays gone.
+      await crash(other);
+      expect(foreignOwners(directory).size).toBe(0);
+      expect(claimSession('watched', directory)).toBeNull();
+      expect(looksAt(other.pid)).toBe(1);
+    } finally {
+      describe.mockRestore();
+      other.kill();
+    }
   });
 
   test('reads a Linux process start from the tick count in /proc, past a command name with spaces and parentheses', () => {

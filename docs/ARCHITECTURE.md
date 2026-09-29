@@ -493,16 +493,25 @@ file (`createJson`, the same create-if-absent step migration uses). Of any numbe
 doing that at once exactly one gets the file, and the rest look again and find its claim; a
 session is claimed at most once at a time whether it was free, released or left by a dead
 owner, because taking a dead owner's claim is a new generation, never a removal that two
-windows could both do. Letting go is a claim of its own that names nobody, created the same
-way at the next generation, so a generation is never used twice and the newest claim is
-always one file: a window that looked before the release finds the generation it wanted
-taken and looks again. A dead owner is one whose pid is gone, is a zombie, or started at
-another time than the claim says; a pid in use that cannot be described counts as running,
-because failing to look (`ps` missing, or given up on after a second) is not evidence of a
-crash. Deleting a session removes its claim files, and the older claims of a session are
-removed when a newer one is made; the temporary file of a process that died between
-writing and linking is swept by the next claim (`removeAbandonedTemporaries`, which
-recognises it by the pid in its name, as it does the ones session saves leave).
+windows could both do. Letting go writes over the window's own claim, in one step (a
+rename), with a file that names nobody, so the generation stays taken and the newest claim
+is always one file: a window that looked before the claim was made and wants its generation
+finds it taken and looks again, and a session nobody has leaves one file behind. A dead
+owner is one whose pid is gone, is a zombie, or started at another time than the claim says;
+a pid in use that cannot be described counts as running, because failing to look (`ps`
+missing, or given up on after a second) is not evidence of a crash, and for the same reason
+a claim file that cannot be read counts as held by a window nobody can check on (unless it
+is the very claim this window made, which it knows by its generation). What a look found is
+remembered by pid and start: an owner found gone stays gone, and one found running is
+checked from then on with a signal alone, so the refresh spawns `ps` once per claim rather
+than every 1.5 s. Deleting a session removes its claim files, and the older claims of a
+session are removed when a newer one is made; the temporary file of a process that died
+between writing and linking is swept by the next claim (`removeAbandonedTemporaries`, which
+recognises it by the pid in its name, as it does the ones session saves leave). Where
+`owners/` will not take a claim (no hard links, or not writable), a window holds what it
+claims in memory only, as before ownership existed, and says so once in a notice that stays
+(`onUnenforcedClaims`); the revision check before each save is then all that keeps one
+window from saving over another's changes.
 
 What the protocol cannot rule out is a window that stopped for so long between looking and
 creating that two claims came and were tidied away meanwhile, or one that another window
@@ -515,17 +524,25 @@ by a window that is not running (a pid that the system handed to a new process t
 in the same second, say) is freed by deleting its files, `owners/<session id>.*`, from the
 data directory; the id is percent-encoded in the names, and nothing else needs touching.
 
-`app.tsx` holds a whole `Session` only for the sessions the window owns. A session belongs to
-the window that opens it, and that window keeps it until it exits: switching to another
+`app.tsx` holds a whole `Session` only for the sessions the window owns. A session belongs
+to the window that opens it, and that window keeps it until it exits: switching to another
 session or leaving one idle does not let go of it. A window opens a session when it is
-selected, started from the draft, forked, resumed at startup (`--continue`, `--resume`, and
-the sessions a previous run left serving `/rc`), renamed in the sidebar while nobody has it,
-or taken over (below). Opening is always the same three steps, in `open`: claim, then read
-the file, then build the `Session` from what was read; no object read before the claim is
-ever made editable, so what the window goes on from is what the previous owner last saved.
-The claims go after the window's final saves on exit, and a window that is killed leaves
-them for the others to see as dead. `sessionOwners` keeps the record of the claims the window
-has made, for letting go of them on exit; the workspace keeps the sessions it holds.
+selected, resumed at startup (`--continue`, `--resume`, and the sessions a previous run left
+serving `/rc`), or taken over (below). Opening is always the same three steps, in `open`:
+claim, then read the file, then build the `Session` from what was read; no object read
+before the claim is ever made editable, so what the window goes on from is what the previous
+owner last saved. A session started from the draft or forked has no file another window
+could open, and is claimed by its first save (`persist` claims before every save), so one
+that never has anything to save leaves no claim. Renaming a session in the sidebar does not
+open it: a session nobody has is claimed only while it is read, renamed and saved, and let
+go of at once (`renameSession`), so it stays nobody's and nothing of it is built, run or
+served here; a rename asked for while the session is being opened waits for the open. When
+the window finds that a session on screen was changed or taken outside it, it lets go and
+opens it again; the notice says it was read again when the window holds it after that, and
+that it stopped saving it when another window does. The claims go after the window's final
+saves on exit, and a window that is killed leaves them for the others to see as dead.
+`sessionOwners` keeps the record of the claims the window has made, for letting go of them
+on exit; the workspace keeps the sessions it holds.
 
 Every other saved session is a `SavedSession` in the sidebar and the resume picker: its name,
 directory and last activity as its file has them, and the revision they were read at. The
