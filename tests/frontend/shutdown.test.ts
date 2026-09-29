@@ -47,7 +47,7 @@ test.skipIf(process.platform === 'win32').each(['idle', 'adapter startup', 'hear
         claude: [{ id: 'first', type: 'api', key: 'test-key' }, { id: 'fallback', type: 'api', key: 'fallback-key' }],
       } });
       spyOn(updater, 'checkSirusUpdate').mockResolvedValue({ updateAvailable: false, currentVersion: '1', latestVersion: '1' });
-      spyOn(launch, 'launchFor').mockImplementation(options => ({
+      spyOn(launch, 'launchFor').mockImplementation(async options => ({
         command: process.execPath,
         args: ['-e', ${JSON.stringify(`
           import { writeFileSync } from 'node:fs';

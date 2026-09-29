@@ -246,14 +246,14 @@ describe('credential environments', () => {
     expect(first.CODEX_HOME).not.toContain('sk-proj');
   });
 
-  test('the launch logs Codex in with a key only inside a home Sirus made for it', () => {
+  test('the launch logs Codex in with a key only inside a home Sirus made for it', async () => {
     const keyed = sourceEnvironment('gpt', { id: 'k', kind: 'api', key: 'sk-proj-run-5678' });
-    expect(launchFor(runtimeOptions({ env: keyed })).authenticate).toEqual({ methodId: 'api-key' });
+    expect((await launchFor(runtimeOptions({ env: keyed }))).authenticate).toEqual({ methodId: 'api-key' });
     // The shell's own key with no home of Sirus's: a login would land in the
     // user's Codex home and replace their ChatGPT sign-in.
     const shell = { OPENAI_API_KEY: 'sk-proj-shell-0000' };
-    expect(launchFor(runtimeOptions({ env: shell })).authenticate).toBeUndefined();
-    expect(launchFor(runtimeOptions({ env: { ...shell, CODEX_HOME: path.join(os.homedir(), '.codex') } })).authenticate)
+    expect((await launchFor(runtimeOptions({ env: shell }))).authenticate).toBeUndefined();
+    expect((await launchFor(runtimeOptions({ env: { ...shell, CODEX_HOME: path.join(os.homedir(), '.codex') } }))).authenticate)
       .toBeUndefined();
   });
 
@@ -284,12 +284,12 @@ test('worker launch policies disable native delegation and apply definition tool
     permissionMode: 'bypass' as const, tools: ['Read', 'Grep'], readOnly: true,
     onPermission: async () => ({ outcome: { outcome: 'cancelled' as const } }), onUpdate: () => {},
   };
-  const claude = launchFor(options);
+  const claude = await launchFor(options);
   const session = claude.session(options);
   const sdk = (session.meta?.claudeCode as { options: { tools: string[]; disallowedTools: string[] } }).options;
   expect(sdk.tools).toEqual(['Read', 'Grep']);
   expect(sdk.disallowedTools).toEqual(expect.arrayContaining(['Agent', 'SendMessage', 'ListAgents', 'mcp__*']));
-  const codex = launchFor({ ...options, vendor: 'gpt', model: 'gpt-5.6-luna' });
+  const codex = await launchFor({ ...options, vendor: 'gpt', model: 'gpt-5.6-luna' });
   expect(codex.env.INITIAL_AGENT_MODE).toBe('read-only');
   expect(JSON.parse(codex.env.CODEX_CONFIG!).features.multi_agent).toBe(false);
   // Sirus's own config switches on an unstable feature; Codex must not warn
@@ -602,7 +602,7 @@ describe('shared vendor skills', () => {
     expect(targets(codexSkillDirectories(nested))).toEqual(expectedTargets(claudeRoot, claudeNested));
   });
 
-  test('keeps one Codex bridge per process across forks and reads default homes under credential profiles', () => {
+  test('keeps one Codex bridge per process across forks and reads default homes under credential profiles', async () => {
     const claudeSource = skill(path.join(claudeHome, 'skills'), 'claude-personal');
     const codexSource = skill(agentsSkills, 'codex-personal');
     const nativeSource = skill(path.join(codexHome, 'skills'), 'native-personal');
@@ -614,7 +614,7 @@ describe('shared vendor skills', () => {
       env: sourceEnvironment('gpt', { id: 'work', kind: 'subscription', profile: 'work' }),
       onPermission: async () => ({ outcome: { outcome: 'cancelled' } }), onUpdate: () => {},
     };
-    const launch = launchFor(options);
+    const launch = await launchFor(options);
     const spec = { directory: project, systemPrompt: 'Test prompt.', mcpServer: null };
     const parent = launch.session(spec);
     expect(parent.additionalDirectories).toHaveLength(1);
@@ -626,15 +626,15 @@ describe('shared vendor skills', () => {
     const profileSkills = path.join(launch.env.CODEX_HOME!, 'skills');
     expect(targets([profileSkills])).toEqual(expectedTargets(nativeSource));
     expect(existsSync(path.join(profileSkills, 'disabled-profile'))).toBe(false);
-    expect(launchFor({ ...options, bare: true }).session(spec).additionalDirectories).toBeUndefined();
+    expect((await launchFor({ ...options, bare: true })).session(spec).additionalDirectories).toBeUndefined();
 
-    const claude = launchFor({
+    const claude = await launchFor({
       ...options, vendor: 'claude', model: 'claude-sonnet-5',
       env: sourceEnvironment('claude', { id: 'work', kind: 'subscription', profile: 'work' }),
     });
     const meta = claude.session(spec).meta as { claudeCode: { options: { plugins: { path: string }[] } } };
     expect(targets(meta.claudeCode.options.plugins.map(plugin => plugin.path))).toEqual(expectedTargets(codexSource, nativeSource));
-    const bare = launchFor({ ...options, vendor: 'claude', bare: true }).session(spec).meta;
+    const bare = (await launchFor({ ...options, vendor: 'claude', bare: true })).session(spec).meta;
     expect(bare).toMatchObject({ claudeCode: { options: { tools: [], settingSources: [] } } });
     expect((bare?.claudeCode as { options: Record<string, unknown> }).options.plugins).toBeUndefined();
   });

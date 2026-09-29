@@ -7,6 +7,7 @@ import {
 import { abortable, throwIfAborted } from '../../../abort';
 import { SIRUS_CLIENT_ID } from '../../../version';
 import { subscriptionEnvironment } from '../profiles';
+import { resolveClaudeCode } from './claude-code';
 
 // How much of a Claude subscription is left. Conversations run over ACP,
 // which carries no allowance figures, so this is the one file that still
@@ -14,7 +15,7 @@ import { subscriptionEnvironment } from '../profiles';
 // never receives a prompt and is closed as soon as it has answered.
 // `@anthropic-ai/claude-agent-sdk` stays a pinned dependency for this file
 // and for the Claude Code binary its platform package ships, which
-// `../login.ts` runs as `claude auth login`.
+// `./claude-code.ts` falls back to.
 
 type ClaudeUsageQuery = Pick<Query, 'close' | 'initializationResult'> & Partial<Pick<
   Query, 'usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET'
@@ -74,9 +75,11 @@ export function createClaudeSubscriptionUsageReader({
   };
 }
 
-export function readClaudeSubscriptionUsage(signal?: AbortSignal, profile = 'default'): Promise<SDKControlGetUsageResponse> {
+export async function readClaudeSubscriptionUsage(signal?: AbortSignal, profile = 'default'): Promise<SDKControlGetUsageResponse> {
+  // The SDK starts its own copy of Claude Code unless told which to run.
+  const { path: pathToClaudeCodeExecutable } = await resolveClaudeCode();
   return createClaudeSubscriptionUsageReader({
-    createQuery: query,
+    createQuery: ({ prompt, options }) => query({ prompt, options: { ...options, pathToClaudeCodeExecutable } }),
     environment: () => subscriptionEnvironment('claude', profile),
   })(signal);
 }

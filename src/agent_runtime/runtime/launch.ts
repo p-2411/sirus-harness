@@ -4,6 +4,7 @@ import os from 'os';
 import path from 'path';
 import type { McpServer } from '@agentclientprotocol/sdk';
 import { dataDirectory } from '../../dataDirectory';
+import { resolveClaudeCode } from '../providers/anthropic/claude-code';
 import { VENDOR_INFO, type Vendor } from '../providers/catalog';
 import { codexBinaryPath } from '../providers/openai/codex-account';
 import type { PermissionMode } from '../types';
@@ -129,13 +130,16 @@ function agentsPointer(directory: string): string {
   return `\n\n# Project instructions\nThis project keeps its agent instructions in ${files}, not in CLAUDE.md. Read ${agentsFiles.length === 1 ? 'that file' : 'those files'} before you start work here and follow ${agentsFiles.length === 1 ? 'it' : 'them'} as you would CLAUDE.md.`;
 }
 
-function claudeLaunch(options: RuntimeOptions, mode: PermissionMode): Launch {
+async function claudeLaunch(options: RuntimeOptions, mode: PermissionMode): Promise<Launch> {
+  // The adapter runs the Claude Code it is told to; left alone it would run
+  // the one the Agent SDK ships, whatever the user has installed.
+  const claudeCode = await resolveClaudeCode();
   return {
     command: process.execPath,
     args: [adapterScript('@agentclientprotocol/claude-agent-acp')],
     // The adapter spreads its own environment into the CLI's, so the
     // credential and CLAUDE_CONFIG_DIR reach Claude Code as they are.
-    env: { ...options.env },
+    env: { ...options.env, CLAUDE_CODE_EXECUTABLE: claudeCode.path },
     mode,
     session: spec => ({
       meta: options.bare
@@ -295,11 +299,13 @@ function isSirusProfile(directory: string | undefined): boolean {
   return directory !== undefined && path.resolve(directory).startsWith(path.resolve(dataDirectory()) + path.sep);
 }
 
-const LAUNCHES: Record<Vendor, (options: RuntimeOptions, mode: PermissionMode) => Launch> = {
+const LAUNCHES: Record<Vendor, (options: RuntimeOptions, mode: PermissionMode) => Launch | Promise<Launch>> = {
   claude: claudeLaunch,
   gpt: codexLaunch,
 };
 
-export function launchFor(options: RuntimeOptions): Launch {
+// Asynchronous because a vendor may have to ask the machine something first:
+// which Claude Code is installed.
+export async function launchFor(options: RuntimeOptions): Promise<Launch> {
   return LAUNCHES[options.vendor](options, options.bare || options.readOnly ? 'ask' : options.permissionMode);
 }

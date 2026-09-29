@@ -5,6 +5,13 @@
 // and Sirus's own ACP client on the releases the Claude adapter pins, updates
 // both lockfiles, then runs the typecheck and the tests.
 // `bun run update-harnesses`.
+//
+// The Claude Code the SDK carries is the one Sirus falls back on, not the one
+// it always runs: it runs the user's installed Claude Code when that is the
+// same release as the SDK's or a newer one (`src/agent_runtime/providers/
+// anthropic/claude-code.ts`), so a bump here raises the release an installed
+// copy has to reach to be used. Codex has no such rule: it runs the copy its
+// adapter ships.
 import { $ } from 'bun';
 import { mkdirSync, mkdtempSync, rmSync } from 'fs';
 import os from 'os';

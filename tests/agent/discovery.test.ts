@@ -34,7 +34,7 @@ test('cold discovery reads both vendors without choosing a model or sending a pr
   process.env.ANTHROPIC_API = 'test-claude';
   process.env.OPENAI_SECRET = 'test-gpt';
   const requests = join(directory, 'requests.jsonl');
-  const spec = spyOn(launch, 'launchFor').mockImplementation(options => ({
+  const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
     command: process.execPath,
     args: ['-e', `
       import { createInterface } from 'node:readline';
@@ -100,7 +100,7 @@ test('disconnected and failing vendors never contribute built-in choices', async
 test('an empty model list lets discovery try the next credential', async () => {
   providerFor('claude').sources.addApiKey('first-key');
   process.env.ANTHROPIC_API = 'second-key';
-  const spec = spyOn(launch, 'launchFor').mockImplementation(options => ({
+  const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
     command: process.execPath,
     args: ['-e', `
       import { createInterface } from 'node:readline';
@@ -127,7 +127,7 @@ test('an empty model list lets discovery try the next credential', async () => {
 
 test('concurrent discovery shares an in-flight credential probe', async () => {
   process.env.ANTHROPIC_API = 'one-key';
-  const spec = spyOn(launch, 'launchFor').mockImplementation(options => ({
+  const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
     command: process.execPath,
     args: ['-e', `
       import { createInterface } from 'node:readline';

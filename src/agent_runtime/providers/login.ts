@@ -1,9 +1,7 @@
 import { randomUUID } from 'crypto';
 import { spawn } from 'child_process';
-import { existsSync } from 'fs';
-import { createRequire } from 'module';
-import path from 'path';
 import { abortReason, throwIfAborted } from '../../abort';
+import { resolveClaudeCode } from './anthropic/claude-code';
 import { VENDOR_INFO, type Vendor } from './catalog';
 import { loginCodex, readCodexAccount, type CodexAccount } from './openai/codex-account';
 import { subscriptionEnvironment } from './profiles';
@@ -30,32 +28,18 @@ interface ClaudeAuthStatus {
   subscriptionType?: string;
 }
 
-// The Agent SDK's platform package ships the Claude Code binary. Logging in
-// through it lands in the store the ACP adapter's Claude Code reads, so the
-// login and the runtimes share one credential.
-export function claudeBinaryPath(): string {
-  try {
-    const require = createRequire(import.meta.url);
-    const packageJson = require.resolve(
-      `@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/package.json`,
-    );
-    const binary = path.join(path.dirname(packageJson), process.platform === 'win32' ? 'claude.exe' : 'claude');
-    if (existsSync(binary)) return binary;
-  } catch {
-    // no platform package; use PATH below
-  }
-  return 'claude';
-}
-
-function runClaude(
+async function runClaude(
   args: string[],
   onOutput?: (line: string) => void,
   signal?: AbortSignal,
   profile = 'default',
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   throwIfAborted(signal);
+  // The Claude Code the runtimes run, so a login lands in the store they read.
+  const claude = await resolveClaudeCode();
+  throwIfAborted(signal);
   return new Promise((resolve, reject) => {
-    const child = spawn(claudeBinaryPath(), args, { stdio: ['pipe', 'pipe', 'pipe'], env: subscriptionEnvironment('claude', profile) });
+    const child = spawn(claude.path, args, { stdio: ['pipe', 'pipe', 'pipe'], env: subscriptionEnvironment('claude', profile) });
     let stdout = '';
     let stderr = '';
     let settled = false;

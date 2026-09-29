@@ -281,7 +281,8 @@ interface SessionState {
 export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Launch): Promise<Runtime> {
   throwIfAborted(options.signal);
   if (options.resume) options = { ...options, directory: options.resume.directory };
-  const launch = testLaunch ?? launchFor(options);
+  const launch = testLaunch ?? await launchFor(options);
+  throwIfAborted(options.signal);
   const vendorName = VENDOR_INFO[options.vendor].displayName;
   const child = spawn(launch.command, launch.args, { stdio: ['pipe', 'pipe', 'pipe'], env: launch.env });
 

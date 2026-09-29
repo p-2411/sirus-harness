@@ -67,7 +67,7 @@ test('ACP opts into notices and routes early notices to the session being opened
       } else if (request.id !== undefined) reply({});
     }
   `;
-  const spec = spyOn(launch, 'launchFor').mockImplementation(options => ({
+  const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
     command: process.execPath,
     args: ['-e', adapter],
     env: options.env,
@@ -135,7 +135,7 @@ test.each([
       } else if (request.id !== undefined) reply({});
     }
   `;
-  const spec = spyOn(launch, 'launchFor').mockImplementation(options => ({
+  const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
     command: process.execPath, args: ['-e', adapter], env: { ...options.env, CALLS: String(calls) }, mode: options.permissionMode,
     session: () => ({ mcpServers: [] }), forkNeedsResume: false, turnTokens,
   }));
@@ -191,7 +191,7 @@ test('ACP leaves a session with no thinking level at its model’s default, and 
       } else if (request.id !== undefined) reply({});
     }
   `;
-  const spec = spyOn(launch, 'launchFor').mockImplementation(options => ({
+  const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
     command: process.execPath, args: ['-e', adapter], env: { ...options.env }, mode: options.permissionMode,
     session: () => ({ mcpServers: [] }), forkNeedsResume: false,
   }));
@@ -270,7 +270,7 @@ test.each([
       }
     }
   `;
-  const spec = spyOn(launch, 'launchFor').mockImplementation(options => {
+  const spec = spyOn(launch, 'launchFor').mockImplementation(async options => {
     expect(options.directory).toBe('/recorded/project');
     return {
       command: process.execPath, args: ['-e', adapter], env: options.env,
@@ -348,7 +348,7 @@ test('ACP keeps messages apart, marks a declined call, and reports what the turn
       } else if (request.id !== undefined) reply({});
     }
   `;
-  const spec = spyOn(launch, 'launchFor').mockImplementation(options => ({
+  const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
     command: process.execPath, args: ['-e', adapter], env: options.env,
     mode: options.permissionMode, session: () => ({ mcpServers: [] }), forkNeedsResume: false,
   }));
@@ -395,7 +395,7 @@ test('ACP resume failure rejects creation so the caller can seed a fresh runtime
       else send({ id: request.id, error: { code: -32603, message: 'Internal error', data: { message: 'Session missing' } } });
     }
   `;
-  const spec = spyOn(launch, 'launchFor').mockImplementation(options => ({
+  const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
     command: process.execPath, args: ['-e', adapter], env: options.env,
     mode: options.permissionMode, session: () => ({ mcpServers: [] }), forkNeedsResume: true,
   }));
@@ -443,7 +443,7 @@ test.each(['answer', 'withdraw', 'turn-cancel', 'disconnect'] as const)('ACP que
       else if (request.id !== undefined) reply({});
     }
   `;
-  const spec = spyOn(launch, 'launchFor').mockImplementation(options => ({
+  const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
     command: process.execPath, args: ['-e', adapter], env: options.env,
     mode: options.permissionMode, session: () => ({ mcpServers: [] }), forkNeedsResume: false,
   }));
@@ -3050,7 +3050,7 @@ test.each(['gpt', 'claude'] as const)('ACP %s advertises async tasks and stops c
       } else if (request.id !== undefined) reply({});
     }
   `;
-  const spec = spyOn(launch, 'launchFor').mockImplementation(options => ({
+  const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
     command: process.execPath, args: ['-e', adapter], env: options.env,
     mode: options.permissionMode, session: () => ({ mcpServers: [] }), forkNeedsResume: false,
   }));
@@ -3187,7 +3187,7 @@ test.each(['initialize', 'session/new'])('cancelling ACP startup terminates an a
       }
     }
   `;
-  const spec = spyOn(launch, 'launchFor').mockImplementation(options => ({
+  const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
     command: process.execPath, args: ['-e', adapter], env: { ...options.env, HANG_PHASE: phase, PID_FILE: pidFile },
     mode: options.permissionMode, session: () => ({ mcpServers: [] }), forkNeedsResume: false,
   }));

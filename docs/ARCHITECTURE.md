@@ -191,6 +191,9 @@ denylist (`CLAUDE_TOOLS_OFF`, passed as `disallowedTools`) and Sirus's addendum 
 the Claude Code preset prompt in `_meta`, Codex through `@agentclientprotocol/codex-acp` with
 the addendum inline as `developer_instructions` in `CODEX_CONFIG`, which also switches
 Codex's own subagents off (`multi_agent`) and `request_user_input` on in every mode.
+`launchFor` is asynchronous because Claude's launch first asks which Claude Code to run
+(`providers/anthropic/claude-code.ts`, below) and hands the adapter its answer as
+`CLAUDE_CODE_EXECUTABLE`.
 `Launch.session` builds what one session carries, whether it is opened by `session/new`,
 `session/fork` or `session/resume`, so the vendor's extras are written once and each
 session names the participant it was opened for; `forkNeedsResume` says whether the
@@ -310,6 +313,19 @@ Reduced to credentials: nothing here knows a wire protocol or runs a turn.
   on, which is the row the sidebar shows.
 - `index.ts`: the registry. `providerFor`, `allProviders`, `servesModel`,
   `servableModelIds`, `requireKnownModel`.
+- `anthropic/claude-code.ts`: the one place that decides which Claude Code Sirus runs. The
+  Agent SDK ships a copy and records its release (`claudeCodeVersion`), so Sirus works with
+  none installed; but an installed Claude Code updates itself past that, and the models it
+  offers come with its release. So the choice is: `CLAUDE_CODE_EXECUTABLE` if the user set
+  it, else the first installed Claude Code (on the PATH, `~/.local/bin/claude`,
+  `~/.claude/local/claude`) whose `--version` is the same as the SDK's or newer, else the
+  SDK's own copy, which is never run to find out its release and is never taken for an
+  installed one. What each installed copy reported is kept for the life of the process
+  under its real path, modification time and size, and launches that start together
+  share one `--version`. The launch spec (`CLAUDE_CODE_EXECUTABLE` for the adapter),
+  `login.ts`, `anthropic/claude-account.ts` (`pathToClaudeCodeExecutable`) and the
+  doctor all take the answer from here, so the Claude Code that signs in is the one that
+  runs. Codex has no such rule yet.
 - `login.ts`, `usage.ts`, and the two account helpers: sign-in and allowance, which ACP
   carries nothing of. `anthropic/claude-account.ts` asks the Agent SDK for usage on a query
   that never receives a prompt, the one place that still imports it.

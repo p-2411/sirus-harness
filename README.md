@@ -177,6 +177,8 @@ When an agent needs a decision from you, it can ask instead of guessing: Claude 
 
 Put your existing Claude and ChatGPT subscriptions to work in Sirus. Connect as many subscription accounts as you want, use an Anthropic or OpenAI API key, or mix subscriptions and keys. Add each account through `/login`; Sirus keeps them available together.
 
+Sirus ships a copy of Claude Code, so it works without one installed. When you have Claude Code installed as well (on your `PATH`, at `~/.local/bin/claude`, or at `~/.claude/local/claude`) and it is the same release as Sirus's or a newer one, Sirus runs yours instead. What your Claude Code offers, new models included, then appears as soon as it updates itself, and `/login` signs in through the copy that runs. Set `CLAUDE_CODE_EXECUTABLE` to run a specific Claude Code whatever its release. `/doctor` says which copy Sirus runs and why. Codex always runs the copy Sirus ships.
+
 Sirus can fall back to another configured source for the same provider when a request fails. If that source is an API key, its API usage is billed by that provider.
 
 Use `/usage` to see reported subscription allowance and how full each participant's context window is. `/logout` lets you choose a saved account or key to remove.

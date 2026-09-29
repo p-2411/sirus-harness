@@ -1,12 +1,13 @@
 import { execFile } from 'child_process';
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'fs';
 import { createRequire } from 'module';
+import os from 'os';
 import path from 'path';
 import manifest from '../package.json';
 import { throwIfAborted } from './abort';
 import { dataDirectory } from './dataDirectory';
+import { resolveClaudeCode, type ClaudeCode } from './agent_runtime/providers/anthropic/claude-code';
 import { VENDOR_INFO, type Vendor } from './agent_runtime/providers/catalog';
-import { claudeBinaryPath } from './agent_runtime/providers/login';
 import { codexBinaryPath } from './agent_runtime/providers/openai/codex-account';
 import { createSourceStore } from './agent_runtime/providers/sources';
 
@@ -54,6 +55,20 @@ function checkDataDirectory(): DoctorCheck {
   }
 }
 
+// Which Claude Code Sirus runs and why, beside the release it reported.
+function claudeCodeDetail(version: string, code: ClaudeCode): string {
+  const home = os.homedir();
+  const shown = (file: string) => file.startsWith(home + path.sep) ? `~${file.slice(home.length)}` : file;
+  const notes = code.passedOver.map(copy => copy.version
+    ? `installed ${copy.version} at ${shown(copy.path)} is older`
+    : `${shown(copy.path)} did not report a version`);
+  if (code.source === 'bundled') {
+    return `${version} bundled (${notes.length ? notes.join('; ') : 'no installed Claude Code found'})`;
+  }
+  const where = code.source === 'environment' ? `set by CLAUDE_CODE_EXECUTABLE at ${shown(code.path)}` : `installed at ${shown(code.path)}`;
+  return `${version}, ${where} (${[`bundled ${code.bundledVersion ?? 'none'}`, ...notes].join('; ')})`;
+}
+
 export async function runDoctor(directory = process.cwd(), signal?: AbortSignal, run: DoctorRunner = runCommand): Promise<DoctorCheck[]> {
   throwIfAborted(signal);
   const version = async (name: string, command: string): Promise<DoctorCheck> => {
@@ -99,7 +114,9 @@ export async function runDoctor(directory = process.cwd(), signal?: AbortSignal,
     }
     return checks;
   };
-  const claude = claudeBinaryPath();
+  // With no Claude Code to be found, the checks below say so by failing to run one.
+  const claudeCode = await resolveClaudeCode().catch(() => null);
+  const claude = claudeCode?.path ?? 'claude';
   // Without the pinned binary, whatever `codex` is on PATH, as the account
   // requests run it.
   const codex = codexBinaryPath() ?? 'codex';
@@ -108,6 +125,7 @@ export async function runDoctor(directory = process.cwd(), signal?: AbortSignal,
     login('claude', claude), login('gpt', codex), version('Git', 'git'),
   ]);
   throwIfAborted(signal);
+  if (claudeCode && claudeVersion.status === 'ok') claudeVersion.detail = claudeCodeDetail(claudeVersion.detail, claudeCode);
   if (bun.status === 'ok' && Bun.semver.satisfies(bun.detail, manifest.engines.bun) === false) {
     bun.status = 'error';
     bun.detail += ` (requires ${manifest.engines.bun}; update Bun)`;
