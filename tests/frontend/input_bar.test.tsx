@@ -768,11 +768,14 @@ describe('question card', () => {
     const view = card([choice()]);
     try {
       await view.flush();
-      expect(view.output()).toMatch(/› 1[.)] Fast\s+A small change with a quick check\./);
+      expect(view.output()).toMatch(/› 1[.)] Fast +A small change with a quick check\./);
       expect(view.output()).toMatch(/2[.)]\s+Careful/);
       expect(view.output()).not.toContain('A detailed review before making changes.');
+      // The description sits beside the option it describes, not at the
+      // top of the list.
       await view.type('\u001b[B');
-      expect(view.output()).toMatch(/1[.)] Fast\s+A detailed review before making changes\./);
+      expect(view.output()).toMatch(/› 2[.)] Careful +A detailed review before making changes\./);
+      expect(view.output()).toMatch(/1[.)] Fast *│?$/m);
       expect(view.output()).not.toContain('A small change with a quick check.');
       await view.click('Careful');
       expect(view.answers).toEqual([{ action: 'accept', content: { approach: 'careful' } }]);

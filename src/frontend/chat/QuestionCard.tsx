@@ -77,24 +77,35 @@ export function questionTitle(request: QuestionRequest): TitlePart[] {
   ];
 }
 
-function QuestionRow({ label, active, prefix, onChoose, focusRef, children }: {
+// A row's children say more about it: under its label, or beside it when
+// the row is given a label width.
+function QuestionRow({ label, active, prefix, onChoose, focusRef, labelWidth, children }: {
   label: string;
   active: boolean;
   prefix?: string;
   onChoose: () => void;
   focusRef?: RefObject<DOMElement | null>;
+  labelWidth?: number;
   children?: ReactNode;
 }) {
   const ref = useRef<DOMElement>(null);
   const hovered = useClickable(ref, onChoose);
+  const title = <Text color={active || hovered ? theme.highlight : theme.text} bold={active} wrap="wrap">{prefix}{label}</Text>;
   return (
     <Box ref={focusRef} flexShrink={0} width="100%">
       <Box ref={ref} width="100%">
         <Box width={2} flexShrink={0}><Text color={active ? theme.accent : theme.textSubtle}>{active ? '› ' : '  '}</Text></Box>
-        <Box flexDirection="column" flexGrow={1} flexBasis={0} minWidth={0}>
-          <Text color={active || hovered ? theme.highlight : theme.text} bold={active} wrap="wrap">{prefix}{label}</Text>
-          {children}
-        </Box>
+        {labelWidth === undefined ? (
+          <Box flexDirection="column" flexGrow={1} flexBasis={0} minWidth={0}>
+            {title}
+            {children}
+          </Box>
+        ) : (
+          <>
+            <Box width={labelWidth} flexShrink={0}>{title}</Box>
+            <Box marginLeft={2} flexGrow={1} flexBasis={0} minWidth={0} flexDirection="column">{children}</Box>
+          </>
+        )}
       </Box>
     </Box>
   );
@@ -316,15 +327,16 @@ export function QuestionCard({ request, waiting, onAnswer, agentArrows = false }
         : multiple ? '↑↓ move · space toggle · tab continue · esc declines'
           : '↑↓ move · enter select · esc declines';
 
-  // Only the highlighted option says more: beside the list when the card has
-  // room for two columns, under the option when it does not. On "Other…" that
-  // is where the user's own answer is typed.
+  // Only the highlighted option says more: beside it when the card has room
+  // for two columns, under it when it does not. On "Other…" that is where the
+  // user's own answer is typed. Side by side, every label wraps at one width,
+  // so the details start in the same column whichever row is highlighted.
   const width = measured || (stdout.columns ?? 80) - 6;
   const sideBySide = width >= SIDE_BY_SIDE_WIDTH && rows.some(row => row.description);
   const prefixOf = (row: Row, rowIndex: number) => row.action === 'continue' || row.action === 'skip' ? ''
     : `${rowIndex + 1}. ${multiple && !row.action ? draft.picked.includes(row.value as string) ? '[x] ' : '[ ] ' : ''}`;
-  const listWidth = Math.min(Math.floor(width * 0.45),
-    Math.max(20, 2 + Math.max(0, ...rows.map((row, rowIndex) => stringWidth(prefixOf(row, rowIndex) + row.label)))));
+  const labelWidth = sideBySide ? Math.min(Math.floor(width * 0.45) - 2,
+    Math.max(18, ...rows.map((row, rowIndex) => stringWidth(prefixOf(row, rowIndex) + row.label)))) : undefined;
   const highlighted = rows[draft.selected];
   const detail = highlighted?.description || typingOther ? (
     <Box flexDirection="column">
@@ -337,8 +349,8 @@ export function QuestionCard({ request, waiting, onAnswer, agentArrows = false }
       {rows.map((row, rowIndex) => (
         <QuestionRow key={rowIndex} focusRef={draft.selected === rowIndex ? focusRef : undefined}
           active={draft.selected === rowIndex} label={row.label} prefix={prefixOf(row, rowIndex)}
-          onChoose={() => choose(row, rowIndex)}>
-          {!sideBySide && draft.selected === rowIndex && detail}
+          labelWidth={labelWidth} onChoose={() => choose(row, rowIndex)}>
+          {draft.selected === rowIndex && detail}
         </QuestionRow>
       ))}
     </Choices>
@@ -370,11 +382,6 @@ export function QuestionCard({ request, waiting, onAnswer, agentArrows = false }
       ) : entryField ? (
         <Box paddingLeft={2}>
           <Entry editor={draft.editor} secret={field.kind === 'text' && field.secret} />
-        </Box>
-      ) : sideBySide ? (
-        <Box>
-          <Box width={listWidth} flexShrink={0} flexDirection="column">{choices}</Box>
-          <Box marginLeft={2} flexGrow={1} flexBasis={0} minWidth={0} flexDirection="column">{detail}</Box>
         </Box>
       ) : choices}
       {error && <Text color={theme.danger}>  {error}</Text>}
