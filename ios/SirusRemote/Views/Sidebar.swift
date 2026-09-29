@@ -78,14 +78,14 @@ struct Sidebar: View {
         .sensoryFeedback(.impact(weight: .light), trigger: expanded)
         // Forgetting the Mac leaves only setup, and connecting again needs
         // its name or QR code, so it asks first.
-        .confirmationDialog("Change Mac?", isPresented: $confirmingForget, titleVisibility: .visible) {
-            Button("Forget \(store.host)", role: .destructive) {
+        .confirmationDialog(store.isDemo ? "Exit demo?" : "Change Mac?", isPresented: $confirmingForget, titleVisibility: .visible) {
+            Button(store.isDemo ? "Exit Demo" : "Forget \(store.host)", role: .destructive) {
                 setExpanded(false)
                 store.forget()
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("To connect again, scan the code `/rc` shows on your Mac or enter its name.")
+            Text(store.isDemo ? "Return to setup to connect to your Mac." : "To connect again, scan the code `/rc` shows on your Mac or enter its name.")
         }
         .onChange(of: store.sessions, initial: true) { _, sessions in
             // As in the TUI's sidebar: a session is unread once an agent
@@ -107,9 +107,15 @@ struct Sidebar: View {
                 if expanded {
                     Spacer(minLength: 0)
                     Menu {
-                        Button("Look Again", systemImage: "arrow.clockwise") { Task { await store.rescan() } }
-                        Button("Change Mac…", systemImage: "desktopcomputer", role: .destructive) {
-                            confirmingForget = true
+                        if store.isDemo {
+                            Button("Exit Demo", systemImage: "rectangle.portrait.and.arrow.right") {
+                                confirmingForget = true
+                            }
+                        } else {
+                            Button("Look Again", systemImage: "arrow.clockwise") { Task { await store.rescan() } }
+                            Button("Change Mac…", systemImage: "desktopcomputer", role: .destructive) {
+                                confirmingForget = true
+                            }
                         }
                     } label: {
                         Image(systemName: "ellipsis")
@@ -239,9 +245,25 @@ struct Sidebar: View {
                 }
             }
             Hairline().padding(.horizontal, 18)
-            LinkLine(store: store)
+            if store.isDemo {
+                Button { setExpanded(false); store.exitDemo() } label: {
+                    HStack {
+                        Text("Demo")
+                        Spacer()
+                        Text("Exit Demo")
+                        Image(systemName: "arrow.right")
+                    }
+                    .font(.mono(12))
+                    .foregroundStyle(Palette.silver)
+                    .frame(height: 52)
+                }
+                .buttonStyle(.plain)
                 .padding(.horizontal, 18)
-                .frame(height: 52)
+            } else {
+                LinkLine(store: store)
+                    .padding(.horizontal, 18)
+                    .frame(height: 52)
+            }
         }
     }
 

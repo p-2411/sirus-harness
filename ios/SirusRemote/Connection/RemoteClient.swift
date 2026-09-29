@@ -8,6 +8,7 @@ import Observation
     enum Link: Equatable { case connecting, live, offline }
 
     let endpoint: Endpoint
+    private let demo: DemoSource?
     private(set) var link = Link.connecting
     private(set) var sessions: [RemoteSession] = []
     private(set) var focus: Focus?
@@ -32,10 +33,18 @@ import Observation
     @ObservationIgnored private var sequence = 0
     @ObservationIgnored private var pending: [String: CheckedContinuation<ResultFrame, Error>] = [:]
 
-    init(endpoint: Endpoint) { self.endpoint = endpoint }
+    init(endpoint: Endpoint, demo: DemoSource? = nil) {
+        self.endpoint = endpoint
+        self.demo = demo
+    }
 
     func start() {
         running = true
+        if let demo {
+            link = .live
+            accept(demo.start())
+            return
+        }
         if socket == nil || link == .offline { connect() }
     }
 
@@ -117,18 +126,7 @@ import Observation
                 @unknown default: continue
                 }
                 if link != .live { becameLive() }
-                switch ServerFrame.decode(data) {
-                case .sessions(let frame):
-                    if sessions != frame.sessions { sessions = frame.sessions }
-                    if focus != frame.focus { focus = frame.focus }
-                    onSessions?(self)
-                case .view(let frame): apply(frame)
-                case .result(let result):
-                    guard let continuation = pending.removeValue(forKey: result.id) else { break }
-                    if result.ok { continuation.resume(returning: result) }
-                    else { continuation.resume(throwing: RemoteError(result.error ?? "Sirus could not do that.")) }
-                case nil: break
-                }
+                accept(data)
             }
         } catch {
             guard socket === task else { return }
@@ -136,6 +134,21 @@ import Observation
             link = .offline
             failPending(RemoteError("Lost the connection to Sirus."))
             scheduleRetry()
+        }
+    }
+
+    private func accept(_ data: Data) {
+        switch ServerFrame.decode(data) {
+        case .sessions(let frame):
+            if sessions != frame.sessions { sessions = frame.sessions }
+            if focus != frame.focus { focus = frame.focus }
+            onSessions?(self)
+        case .view(let frame): apply(frame)
+        case .result(let result):
+            guard let continuation = pending.removeValue(forKey: result.id) else { return }
+            if result.ok { continuation.resume(returning: result) }
+            else { continuation.resume(throwing: RemoteError(result.error ?? "Sirus could not do that.")) }
+        case nil: break
         }
     }
 
@@ -185,6 +198,18 @@ import Observation
     }
 
     private func request(_ frame: ClientFrame) async throws -> ResultFrame {
+        if let demo {
+            guard link == .live else { throw RemoteError("Demo is closed.") }
+            sequence += 1
+            var frame = frame
+            frame.id = String(sequence)
+            let data = demo.reply(to: frame) { [weak self] data in self?.accept(data) }
+            guard case .result(let result) = ServerFrame.decode(data) else {
+                throw RemoteError("Demo could not answer.")
+            }
+            if !result.ok { throw RemoteError(result.error ?? "Demo could not answer.") }
+            return result
+        }
         guard let socket, link == .live else { throw RemoteError("Not connected to Sirus.") }
         sequence += 1
         var frame = frame

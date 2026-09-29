@@ -116,7 +116,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         center.setNotificationCategories(Push.categories())
-        Push.register(asking: false)
+        if !UserDefaults.standard.bool(forKey: "demo") { Push.register(asking: false) }
         return true
     }
 

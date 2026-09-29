@@ -7,6 +7,7 @@ import Observation
 // viewed are all it stores; there is nothing secret to keep.
 @MainActor @Observable final class RemoteStore {
     private(set) var host = UserDefaults.standard.string(forKey: "host") ?? ""
+    private(set) var isDemo = false
     private(set) var clients: [RemoteClient] = []
     // Looks for Sirus under way; they can overlap, as a rescan and a link.
     private var scans = 0
@@ -83,6 +84,7 @@ import Observation
     // the Mac this app talks to.
     @discardableResult
     func connect(to raw: String) async -> Bool {
+        if isDemo { exitDemo() }
         guard let host = HostScanner.normalize(raw) else {
             problem = .invalid
             return false
@@ -116,11 +118,12 @@ import Observation
     // Looks again for processes that started or stopped listening, keeping
     // the sockets that are still good.
     func rescan() async {
-        guard !host.isEmpty, !scanning else { return }
+        guard !isDemo, !host.isEmpty, !scanning else { return }
         await connect(to: host)
     }
 
     func forget() {
+        if isDemo { exitDemo(); return }
         clients.forEach { $0.stop() }
         clients = []
         previousHost = host
@@ -132,9 +135,9 @@ import Observation
 
     func foreground() {
         active = true
-        watchNetwork()
+        if !isDemo { watchNetwork() }
         clients.forEach { $0.start() }
-        Task { await rescan() }
+        if !isDemo { Task { await rescan() } }
     }
 
     func background() {
@@ -146,8 +149,39 @@ import Observation
 
     func open(_ sessionId: String, participant: String? = nil) {
         if let participant { participants[sessionId] = participant }
-        UserDefaults.standard.set(sessionId, forKey: "lastSession")
+        if !isDemo { UserDefaults.standard.set(sessionId, forKey: "lastSession") }
         openSession = sessionId
+    }
+
+    func startDemo(scene: String = "conversation") {
+        connects += 1
+        clients.forEach { $0.stop() }
+        let client = RemoteClient(endpoint: Endpoint(host: "demo", port: 0), demo: DemoSource(scene: scene))
+        client.onSessions = { [weak self] _ in self?.openAtLaunch() }
+        isDemo = true
+        host = "Demo"
+        problem = nil
+        previousHost = nil
+        openSession = nil
+        openedAtLaunch = false
+        participants = [:]
+        drafts = [:]
+        clients = [client]
+        client.start()
+    }
+
+    func exitDemo() {
+        guard isDemo else { return }
+        clients.forEach { $0.stop() }
+        clients = []
+        isDemo = false
+        host = ""
+        openSession = nil
+        problem = nil
+        previousHost = nil
+        participants = [:]
+        drafts = [:]
+        openedAtLaunch = false
     }
 
     func choose(_ participant: String, in sessionId: String) {
@@ -163,6 +197,7 @@ import Observation
     // A notification tap: the push says which Mac, so a phone that has not
     // been set up, or was pointed elsewhere, still lands in the session.
     func open(fromPush sessionId: String, participant: String?, host pushHost: String?) {
+        guard !isDemo else { return }
         participants[sessionId] = participant ?? participants[sessionId]
         if let pushHost, let normal = HostScanner.normalize(pushHost), normal != host {
             Task {
@@ -174,6 +209,7 @@ import Observation
     }
 
     func register(token: String, environment: String) {
+        guard !isDemo else { return }
         device = (token, environment)
         for client in clients where client.link == .live {
             Task { try? await client.registerDevice(token: token, environment: environment) }
@@ -221,7 +257,7 @@ import Observation
     }
 
     private func watchNetwork() {
-        guard monitor == nil, !clients.isEmpty else { return }
+        guard !isDemo, monitor == nil, !clients.isEmpty else { return }
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }

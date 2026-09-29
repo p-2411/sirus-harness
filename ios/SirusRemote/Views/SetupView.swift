@@ -52,7 +52,6 @@ struct SetupView: View {
                     .lineSpacing(4)
                     .foregroundStyle(Palette.muted)
                     .padding(.top, 28)
-                    .transition(.opacity)
             }
             Spacer(minLength: 24)
             Text("OR ENTER YOUR MAC'S TAILSCALE NAME")
@@ -100,6 +99,19 @@ struct SetupView: View {
                 .frame(minHeight: 44, alignment: .topLeading)
                 .padding(.top, 14)
                 .padding(.horizontal, 20)
+            Button { store.startDemo() } label: {
+                HStack(spacing: 8) {
+                    Text("Try a demo")
+                    Image(systemName: "arrow.up.right")
+                }
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Palette.silver)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 44)
+            }
+            .buttonStyle(.glass)
+            .accessibilityHint("Explore sample sessions without connecting to a Mac")
+            .padding(.bottom, 4)
         }
         .padding(.horizontal, 24)
         .padding(.bottom, 12)

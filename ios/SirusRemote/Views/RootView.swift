@@ -88,7 +88,14 @@ struct RootView: View {
         } message: { target in
             Text("Sirus Remote is connected to \(store.host). After switching, your messages and approvals go to \(target).")
         }
-        .task { store.foreground() }
+        .task {
+            #if DEBUG
+            if UserDefaults.standard.bool(forKey: "demo") {
+                store.startDemo(scene: UserDefaults.standard.string(forKey: "demoScene") ?? "conversation")
+            }
+            #endif
+            store.foreground()
+        }
         .onChange(of: phase) { _, phase in
             switch phase {
             case .active: store.foreground()

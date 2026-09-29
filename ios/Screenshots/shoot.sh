@@ -1,7 +1,8 @@
 #!/bin/bash
 # Screenshots of the phone app in each state worth checking, on the
 # smallest and the largest iPhone it supports. Each scene starts the
-# stand-in Sirus (mock-sirus.ts) with its SCENE, launches a fresh install
+# stand-in Sirus (mock-sirus.ts) with its SCENE, except for demo, which uses
+# the app's own frames. Each launches a fresh install
 # with the launch arguments that set the scene up, and captures the
 # screen. Needs macOS with Xcode and Bun; .github/workflows/ios-screens.yml
 # runs it.
@@ -141,6 +142,13 @@ run() {
     shot "$udid" "$label-setup"
   fi
 
+  # The App Store demo uses only frames made inside the app.
+  if wanted demo; then
+    launch "$udid" -demo YES -sidebarExpanded YES
+    sleep 6
+    shot "$udid" "$label-demo"
+  fi
+
   # Setup after a failed connect to a Mac that isn't there. (A sirus://
   # link would do the same, but the system asks before opening it and the
   # question stays up over every later scene.)
@@ -207,7 +215,7 @@ any_wanted() {
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 
 small=$(create_device "Screens small" "iPhone SE (3rd generation)" "iPhone 13 mini" "iPhone 16e")
-large=$(create_device "Screens large" "iPhone 17 Pro Max" "iPhone 16 Pro Max" "iPhone 16 Plus")
+large=$(create_device "Screens large" "iPhone 18 Pro Max" "iPhone 17 Pro Max" "iPhone 16 Pro Max" "iPhone 16 Plus")
 trap 'stop_mock; xcrun simctl shutdown all >/dev/null 2>&1 || true' EXIT
 
 boot "$small"
