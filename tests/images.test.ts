@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import * as childProcess from 'child_process';
 import { execFileSync } from 'child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from 'fs';
 import os from 'os';
@@ -34,19 +35,23 @@ function attach(): ImageBlock {
 
 describe('image storage', () => {
   test.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('normal paste reads clipboard text when no image format is present', async () => {
-    const previousPath = process.env.PATH;
-    // Stub native clipboard tools so the test never reads the user's clipboard.
-    writeFileSync(path.join(directory, 'osascript'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
-    for (const command of ['pbpaste', 'wl-paste', 'xclip']) {
-      writeFileSync(path.join(directory, command), '#!/bin/sh\ncase "$*" in *image/png*) exit 1;; esac\nprintf "copied text\\nsecond line"\n', { mode: 0o700 });
-    }
-    process.env.PATH = directory;
+    // The native clipboard tools answer as they do with text on the
+    // clipboard, so the test never reads the user's: the image read fails
+    // and the text read gives the text. They are stood in for where they are
+    // run rather than by pointing PATH at scripts, which every test after
+    // this one would find still set if a busy machine ran it out of time.
+    const tools = spyOn(childProcess, 'execFile').mockImplementation(((command: string, args: readonly string[], _options: unknown,
+      callback: (error: Error | null, stdout: Buffer) => void) => {
+      const image = command === 'osascript' || args.some(arg => arg.includes('image/png'));
+      queueMicrotask(() => image ? callback(new Error(`${command} exited with status 1`), Buffer.alloc(0))
+        : callback(null, Buffer.from('copied text\nsecond line')));
+      return {};
+    }) as unknown as typeof childProcess.execFile);
     try {
       expect(await readClipboard()).toBe('copied text\nsecond line');
       expect(existsSync(imagesDirectory())).toBe(false);
     } finally {
-      if (previousPath === undefined) delete process.env.PATH;
-      else process.env.PATH = previousPath;
+      tools.mockRestore();
     }
   });
 
