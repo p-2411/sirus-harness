@@ -39,13 +39,25 @@ test.skipIf(process.platform === 'win32').each(['idle', 'adapter startup', 'hear
     }) : undefined;
     const entry = join(directory, 'entry.ts');
     writeFileSync(entry, `
-      import { spyOn } from 'bun:test';
+      import { setSystemTime, spyOn } from 'bun:test';
+      import * as ink from ${JSON.stringify(Bun.resolveSync('ink', root))};
       import * as updater from ${JSON.stringify(join(root, 'src/updater'))};
       import * as launch from ${JSON.stringify(join(root, 'src/agent_runtime/runtime/launch'))};
       import { openSettings } from ${JSON.stringify(join(root, 'src/persistence/settings'))};
       if (${scenario === 'adapter startup'}) openSettings().set({ providerSources: {
         claude: [{ id: 'first', type: 'api', key: 'test-key' }, { id: 'fallback', type: 'api', key: 'fallback-key' }],
       } });
+      // The second Ctrl+C quits only within a second of the first, and a busy
+      // machine can take longer than that to show the hint the test answers.
+      // The clock stands still, so the two presses are always that close.
+      setSystemTime(new Date(2026, 8, 30, 12));
+      // Ink asks the terminal whether it has the kitty keyboard protocol and
+      // listens up to 200 ms for an answer this one never gives; keys typed
+      // meanwhile are put back when it stops and read a second time. The
+      // terminal here is a legacy one that Ink does not ask.
+      const render = ink.render;
+      spyOn(ink, 'render').mockImplementation((node, options) =>
+        render(node, { ...(options as object), kittyKeyboard: { mode: 'disabled' } }));
       spyOn(updater, 'checkSirusUpdate').mockResolvedValue({ kind: 'current', running: '1.0.0', installed: '1.0.0', latest: '1.0.0' });
       spyOn(launch, 'launchFor').mockImplementation(async options => ({
         command: process.execPath,

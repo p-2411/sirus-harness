@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import os from 'os';
 import path from 'path';
@@ -1567,6 +1567,9 @@ describe('input queue and interrupt precedence', () => {
   test('Ctrl+C interrupts first, then clears for recall, and only a consecutive empty press exits', async () => {
     const session = new Session({ name: 'Control C' });
     const bar = renderQueueInput(session);
+    // Two presses count only within a second of each other; the clock stands
+    // still so a busy machine can't spread them further apart.
+    setSystemTime(new Date(2026, 8, 30, 12));
     try {
       await bar.flush();
       await bar.press('keep this draft');
@@ -1584,6 +1587,7 @@ describe('input queue and interrupt precedence', () => {
       await bar.press('\u0003');
       expect(bar.events).toEqual(['interrupt', 'exit-hint', 'exit-hint', 'exit']);
     } finally {
+      setSystemTime();
       bar.unmount();
       await session.dispose();
     }

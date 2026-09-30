@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { createElement } from 'react';
 import { render } from 'ink';
 import { PassThrough } from 'node:stream';
@@ -79,6 +79,9 @@ describe('app workspace startup', () => {
       await new Promise(resolve => setImmediate(resolve));
       await app.waitUntilRenderFlush();
     };
+    // The second press counts only within a second of the first; the clock
+    // stands still so a busy machine can't spread the presses further apart.
+    setSystemTime(new Date(2026, 8, 30, 12));
     try {
       await flush();
       // Plain typing, other shortcuts, and releasing Ctrl+C must not quit.
@@ -95,6 +98,7 @@ describe('app workspace startup', () => {
       expect(exited).toBe(true);
       await exit;
     } finally {
+      setSystemTime();
       app.unmount();
       stdin.destroy();
       stdout.destroy();
@@ -1315,6 +1319,9 @@ describe('session ownership in a window', () => {
     try {
       await window.flush();
       expect(window.screen()).toContain('Open in another Sirus window');
+      // Two presses count only within a second of each other; the clock
+      // stands still so a busy machine can't spread them further apart.
+      setSystemTime(new Date(2026, 8, 30, 12));
       await window.press('\u0003');
       expect(window.screen()).toContain('ctrl+c again to exit');
       expect(window.exited()).toBe(false);
@@ -1323,8 +1330,10 @@ describe('session ownership in a window', () => {
       await window.press('\u0003');
       expect(window.exited()).toBe(false);
       await window.press('\u0003');
+      setSystemTime();
       await until(() => window.exited(), 'the window to quit');
     } finally {
+      setSystemTime();
       owner.kill();
       window.close();
     }
