@@ -7,7 +7,7 @@ import { describeRequester, pendingApprovals, type Requester } from '../agent_ru
 import { pendingQuestions } from '../agent_runtime/permissions/questions';
 import { PERMISSION_MODE_NAMES } from '../agent_runtime/permissions/policy';
 import { VENDOR_INFO, vendorOf } from '../agent_runtime/providers/catalog';
-import { turnPhase } from '../frontend/chat/Chat';
+import { statusPhrase } from '../frontend/chat/Chat';
 import { visibleContent } from '../frontend/chat/ChatMessage';
 import { historyParts } from '../frontend/chat/history';
 import { approvalDetail } from '../frontend/chat/ApprovalPrompt';
@@ -197,10 +197,13 @@ function statusOf(session: Session, participant: string, messages: readonly Mess
   if (!session.isParticipantWorking(participant)) return null;
   const waiting = (requests: readonly { requester: Requester }[]) =>
     requests.some(request => requestOwner(session, request.requester) === participant);
-  const thought = waiting(pendingApprovals(session.getId())) ? 'waiting for your approval'
-    : waiting(pendingQuestions(session.getId())) ? 'waiting for your answer'
-    : session.isCompacting(participant) ? 'compacting context'
-    : turnPhase(messages, session.getActiveReply(participant), session.getDirectory());
+  const thought = statusPhrase({
+    awaitingApproval: waiting(pendingApprovals(session.getId())),
+    awaitingAnswer: waiting(pendingQuestions(session.getId())),
+    compacting: session.isCompacting(participant),
+    running: session.getTask(participant),
+    messages, reply: session.getActiveReply(participant), directory: session.getDirectory(),
+  });
   return { participant, thought, startedAt: session.getTurnStartedAt(participant) };
 }
 

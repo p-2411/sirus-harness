@@ -202,6 +202,25 @@ export function turnPhase(messages: readonly Message[], reply: Message | null, d
   return 'thinking';
 }
 
+// What the status line says an agent is doing, the terminal's and the
+// phone's alike: waiting on the user, folding its context, running a command,
+// or what its turn is up to.
+export function statusPhrase({ awaitingApproval, awaitingAnswer, compacting, running, messages, reply, directory }: {
+  awaitingApproval: boolean;
+  awaitingAnswer: boolean;
+  compacting: boolean;
+  running: string | null;
+  messages: readonly Message[];
+  reply: Message | null;
+  directory?: string;
+}): string {
+  return awaitingApproval ? 'waiting for your approval'
+    : awaitingAnswer ? 'waiting for your answer'
+    : compacting ? 'compacting context'
+    : running ? `running ${running}`
+    : turnPhase(messages, reply, directory);
+}
+
 // A turn whose runtime has said nothing for this long says so, since a
 // vendor that has stalled looks the same as one that is thinking.
 const QUIET_NOTICE_MS = 60_000;
@@ -238,11 +257,7 @@ export function TurnStatus({ messages, reply, directory, awaitingApproval, await
   const toggleThought = useCallback(() => setExpandedThought(expanded ? null : thoughtKey), [expanded, thoughtKey]);
   const phaseRef = useRef<DOMElement>(null);
   useClickable(phaseRef, toggleThought);
-  const phase = awaitingApproval ? 'waiting for your approval'
-    : awaitingAnswer ? 'waiting for your answer'
-    : compacting ? 'compacting context'
-    : running ? `running ${running}`
-      : turnPhase(messages, reply, directory);
+  const phase = statusPhrase({ awaitingApproval, awaitingAnswer, compacting, running, messages, reply, directory });
   const quiet = waitingOnUser || compacting ? 0 : quietFor();
   return (
     <Box flexDirection="column" paddingX={3} marginBottom={1}>
