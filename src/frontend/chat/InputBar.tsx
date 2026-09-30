@@ -53,10 +53,13 @@ export interface InputDraftState {
   pasteNumber: number;
   cursor?: number;
   images: DraftImageState;
+  // Drafts taken out of the input unsent, by Esc or by a startup prompt put
+  // in their place, each kept for ↑ among the prompts sent before it.
+  cleared: { text: string; after: number }[];
 }
 
 export function createInputDraftState(): InputDraftState {
-  return { pastes: new Map(), pasteNumber: 0, images: createDraftImageState() };
+  return { pastes: new Map(), pasteNumber: 0, images: createDraftImageState(), cleared: [] };
 }
 
 interface InputBarProps {
@@ -192,7 +195,6 @@ export function InputBar({
 
   // ── The draft ──────────────────────────────────────────────────────────
   const editHistory = useRef(createInputHistory());
-  const clearedPrompts = useRef<{ text: string; after: number }[]>([]);
   const lastEscape = useRef(0);
   const exitConfirmation = useExitConfirmation();
   const [cursor, setCursor] = useState(memory.cursor ?? input.length);
@@ -269,7 +271,7 @@ export function InputBar({
     recallHistory.push(prompt);
     recalled.add(prompt);
   }
-  for (const [offset, prompt] of clearedPrompts.current.entries()) {
+  for (const [offset, prompt] of memory.cleared.entries()) {
     recallHistory.splice(Math.min(prompt.after + offset, recallHistory.length), 0, prompt.text);
   }
   const [recall, setRecall] = useState<{ index: number; draft: InputState } | null>(null);
@@ -474,7 +476,7 @@ export function InputBar({
       }
       if (input || attachments.length > 0) {
         const text = draftMessage().text;
-        if (text) clearedPrompts.current.push({ text, after: history.length });
+        if (text) memory.cleared.push({ text, after: history.length });
         for (const image of attachments) onRemoveAttachment?.(image);
         setInputContent('');
         setCursor(0);
@@ -547,7 +549,7 @@ export function InputBar({
         if (now - lastEscape.current < 500) {
           lastEscape.current = 0;
           if (input) {
-            clearedPrompts.current.push({ text: draftMessage().text, after: history.length });
+            memory.cleared.push({ text: draftMessage().text, after: history.length });
             setRecall(null);
             edit({ type: 'clear' });
           } else onRewind?.();

@@ -835,12 +835,18 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
   // The command line's prompt goes the way a typed one does: it is the draft
   // in the input when it is sent, and stays there unless sending takes it, so
   // a command in it that fails leaves it to be corrected, and a turn that is
-  // refused puts it back.
+  // refused puts it back. A draft the session was saved with is the user's
+  // own and outlives the prompt: it is back in the input once the prompt is
+  // taken, and while the prompt waits there it is one ↑ away, as a draft
+  // Esc clears is. Being in the input, it also keeps a refused turn from
+  // putting the prompt back over it.
   useEffect(() => {
     if (!initialPrompt || !active) return;
     onInitialPromptTaken?.();
+    const saved = currSession.getInputContent(selected);
     currSession.setInputContent(initialPrompt, selected);
-    if (send(initialPrompt)) currSession.setInputContent('', selected);
+    if (send(initialPrompt)) currSession.setInputContent(saved, selected);
+    else if (saved) view.draft.cleared.push({ text: saved, after: history.length });
   }, [initialPrompt, active]);
 
   // Queued commands need the active Chat and a ready input. Text can drain

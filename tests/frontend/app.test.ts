@@ -1107,6 +1107,66 @@ describe('session ownership in a window', () => {
     }
   });
 
+  // A resumed session's unsent draft outlives a startup prompt: it is back in
+  // the input once the prompt is taken.
+  scenario('keeps a resumed session\'s saved draft once its startup prompt is taken', async () => {
+    const mine = snapshotOf('mine', 'Mine', { inputContent: 'half typed note' });
+    saveSessionSnapshots([mine], null);
+    const refresh = holdRefresh();
+    const window = mountApp(directory, 'mine', '/rename Renamed');
+    try {
+      await until(() => window.screen().includes('Renamed'), 'the rename to show');
+      await window.flush();
+      expect(built.get(mine.id)?.at(-1)?.getInputContent()).toBe('half typed note');
+      expect(window.screen()).toContain('half typed note');
+    } finally {
+      window.close();
+      refresh.restore();
+    }
+  });
+
+  // A turn refused puts the prompt back only into an empty input, so the
+  // saved draft, back in the input, is not written over.
+  scenario('keeps a resumed session\'s saved draft when the turn its startup prompt starts is refused', async () => {
+    const mine = snapshotOf('mine', 'Mine', { inputContent: 'half typed note' });
+    const other = snapshotOf('other', 'Other');
+    saveSessionSnapshots([mine, other], null);
+    const refresh = holdRefresh();
+    try {
+      for (const [session, draft] of [[mine, 'half typed note'], [other, 'fix the parser']] as const) {
+        const window = mountApp(directory, session.id, 'fix the parser');
+        try {
+          await until(() => window.screen().includes('is not signed in'), 'the turn to be refused');
+          await window.flush();
+          expect(built.get(session.id)?.at(-1)?.getInputContent()).toBe(draft);
+        } finally {
+          window.close();
+        }
+      }
+    } finally {
+      refresh.restore();
+    }
+  });
+
+  // A startup prompt left in the input to be corrected pushes the saved
+  // draft out of it the way Esc does: one ↑ away.
+  scenario('keeps a resumed session\'s saved draft one ↑ away when its startup prompt stays in the input', async () => {
+    const mine = snapshotOf('mine', 'Mine', { inputContent: 'half typed note' });
+    saveSessionSnapshots([mine], null);
+    const refresh = holdRefresh();
+    const window = mountApp(directory, 'mine', '/thinking @nobody high fix the parser');
+    try {
+      await until(() => window.screen().includes('Participant nobody not found'), 'the command to fail');
+      await window.flush();
+      expect(built.get(mine.id)?.at(-1)?.getInputContent()).toBe('/thinking @nobody high fix the parser');
+      await window.press('\u001b[A');
+      expect(built.get(mine.id)?.at(-1)?.getInputContent()).toBe('half typed note');
+    } finally {
+      window.close();
+      refresh.restore();
+    }
+  });
+
   scenario('renames a session nobody has open and leaves it nobody\'s, with nothing of it here to change', async () => {
     const first = snapshotOf('rename-first', 'First');
     const second = snapshotOf('rename-second', 'Second');

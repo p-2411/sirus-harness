@@ -447,25 +447,26 @@ participant's name, or `workerRequester(id)` for a worker, which gets the subage
 and no delegation port. A session joins the server in `Session.mcpServerEntry`, when a
 runtime first asks for its entry, rather than when it is made, so a draft nobody sent to is
 never held in the server's map. Claude Code and Codex read the tool list once, when a
-runtime starts, and the server never says it changed, so what is listed depends only on
-the caller's audience: the memory tools are listed whether memory is on or off, and the
-server refuses each memory call while it is off. `/memory on` and `off` take effect on the
-next call, the system prompt carries the memory instructions either way, and the switch
-changes nothing a runtime was started with, so no agent loses its vendor session to it. `agents.ts` holds the delegation tools, SpawnAgent,
-CheckAgent, SendMessage, WaitAgent, CancelAgent and ListAgents, whose `audience` hides them from a
-worker, so a subagent cannot spawn one. `tools/calls.ts` reads a vendor's report of a call
-back into the Sirus tool it ran and its arguments (Claude's `mcp__sirus__SaveMemory` with the
-arguments as they are, codex-acp's `mcp.sirus.SaveMemory` with them wrapped in the server and
-tool), and the SpawnAgent row, a call's label and a worker's report all ask it. The runs themselves live in `tools/subagents/`:
-`index.ts` (the `WorkerRecord` the snapshot keeps, and the process-wide index of runs the
-chat, the strip, the notifications and the rewind interlock read), `run.ts` (lifecycle:
-start, check, steer, cancel, and the report handed to the owner at the end), `report.ts`
-(everything a run says about itself, to the model that asked and in that report),
-`worktree.ts` (the checkout a spawn with `isolation: "worktree"` gets under the data
-directory, cut from the project's HEAD onto `sirus/<id>`, removed with its branch when the
-run ends having changed nothing, and kept with its branch otherwise). Branch cleanup
-deletes the ref only if it still points at the original commit. Only a directory outside
-a repository falls back to running in place; an unborn repository or a Git inspection or
+runtime starts, and the server never says it changed, so what is listed depends only on the
+caller's audience: the memory tools are listed whether memory is on or off, and the server
+refuses each memory call while it is off. `/memory on` and `off` take effect on the next
+call, the system prompt carries the memory instructions either way, and the switch changes
+nothing a runtime was started with, so no agent loses its vendor session to it. `agents.ts`
+holds the delegation tools, SpawnAgent, CheckAgent, SendMessage, WaitAgent, CancelAgent and
+ListAgents, whose `audience` hides them from a worker, so a subagent cannot spawn one.
+`tools/calls.ts` reads a vendor's report of a call back into the Sirus tool it ran and its
+arguments (Claude's `mcp__sirus__SaveMemory` with the arguments as they are, codex-acp's
+`mcp.sirus.SaveMemory` with them wrapped in the server and tool), and the SpawnAgent row, a
+call's label and a worker's report all ask it. The runs themselves live in
+`tools/subagents/`: `index.ts` (the `WorkerRecord` the snapshot keeps, and the process-wide
+index of runs the chat, the strip, the notifications and the rewind interlock read),
+`run.ts` (lifecycle: start, check, steer, cancel, and the report handed to the owner at the
+end), `report.ts` (everything a run says about itself, to the model that asked and in that
+report), `worktree.ts` (the checkout a spawn with `isolation: "worktree"` gets under the
+data directory, cut from the project's HEAD onto `sirus/<id>`, removed with its branch when
+the run ends having changed nothing, and kept with its branch otherwise). Branch cleanup
+deletes the ref only if it still points at the original commit. Only a directory outside a
+repository falls back to running in place; an unborn repository or a Git inspection or
 creation error fails the spawn. Rewind interlocks identify directories by their real path
 so sessions and in-place workers reached through symlinks still share the same guard.
 
