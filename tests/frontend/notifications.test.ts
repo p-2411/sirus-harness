@@ -77,6 +77,21 @@ describe('notification settings and delivery', () => {
     expect(shouldNotify()).toBe(false);
   });
 
+  // Every window reads one settings file, so `/notify` in another window
+  // counts here from then on.
+  test('follows a mode another window sets', () => {
+    recordFocusEvent('out');
+    expect(shouldNotify()).toBe(true);
+    const settings = join(import.meta.dir, '../../src/persistence/settings.ts');
+    const other = Bun.spawnSync([process.execPath, '-e', `
+      const { openSettings } = await import(${JSON.stringify(settings)});
+      if (!openSettings().set({ notifications: 'off' })) process.exit(1);
+    `], { env: { ...process.env, SIRUS_DATA_DIR: directory }, stderr: 'pipe' });
+    expect(other.exitCode).toBe(0);
+    expect(notificationMode()).toBe('off');
+    expect(shouldNotify()).toBe(false);
+  });
+
   test('persists the selected mode and preserves other settings', () => {
     setMemoryAccessEnabled(false);
     setNotificationMode('always');

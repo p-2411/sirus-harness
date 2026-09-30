@@ -29,16 +29,14 @@ export function parseNotificationMode(value: unknown): NotificationPreference | 
   return NOTIFICATION_PREFERENCES.includes(value as NotificationPreference) ? value as NotificationPreference : null;
 }
 
-let mode: NotificationPreference | null = null;
-
+// Read from the settings file each time, as every setting is, so `/notify`
+// in another window counts in this one too.
 export function notificationMode(): NotificationPreference {
-  mode ??= openSettings().get('notifications');
-  return mode;
+  return openSettings().get('notifications');
 }
 
 export function setNotificationMode(next: NotificationPreference): void {
   if (!openSettings().set({ notifications: next })) throw new Error('Could not save notification settings.');
-  mode = next;
 }
 
 // Whether a notification would be shown right now. In background mode a
