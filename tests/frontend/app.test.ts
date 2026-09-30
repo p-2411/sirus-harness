@@ -949,14 +949,14 @@ describe('app workspace startup', () => {
 
 // The window as a person at the terminal sees it, with the sessions in the
 // data directory as they are when it starts.
-function mountApp(directory: string, resume: string | null = null) {
+function mountApp(directory: string, resume: string | null = null, prompt: string | null = null) {
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
   const stdout = Object.assign(new PassThrough(), { columns: 120, rows: 40 });
   let screen = '';
   stdout.on('data', chunk => { const frame = stripAnsi(chunk.toString()); if (frame.trim()) screen = frame; });
   const startup: CliOptions = {
     directory, help: false, version: false, continueSession: false, resume,
-    prompt: null, print: false, model: null, permissionMode: null,
+    prompt, print: false, model: null, permissionMode: null,
   };
   const app = render(createElement(App, { launchDirectory: directory, startup }), {
     stdin: stdin as unknown as NodeJS.ReadStream, stdout: stdout as unknown as NodeJS.WriteStream,
@@ -1052,6 +1052,44 @@ describe('session ownership in a window', () => {
     if (previousDirectory === undefined) delete process.env.SIRUS_DATA_DIR;
     else process.env.SIRUS_DATA_DIR = previousDirectory;
     rmSync(directory, { recursive: true, force: true });
+  });
+
+  // --resume reads a query as --print does: an id by its start, not by any
+  // run of its characters. What matches no one session opens the picker.
+  scenario('resumes by the start of an id, as --print does, and asks when the query only falls inside one', async () => {
+    const first = snapshotOf('resume-abc-1', 'First');
+    saveSessionSnapshots([first], null);
+    const refresh = holdRefresh();
+    const inside = mountApp(directory, 'abc');
+    try {
+      await inside.flush();
+      expect(holdsSession(first.id)).toBe(false);
+      expect(inside.screen()).toContain('Search name, id or directory: abc');
+    } finally {
+      inside.close();
+    }
+    const start = mountApp(directory, 'resume-a');
+    try {
+      await start.flush();
+      expect(holdsSession(first.id)).toBe(true);
+    } finally {
+      start.close();
+      refresh.restore();
+    }
+  });
+
+  // The prompt given on the command line is read as a typed one is: its
+  // commands run, and only what is left goes to the agents.
+  scenario('runs the commands in a startup prompt the way a typed prompt runs them', async () => {
+    const refresh = holdRefresh();
+    const window = mountApp(directory, null, '/rename Named at start');
+    try {
+      await until(() => window.screen().includes('Named at start'), 'the rename to show');
+      expect(window.screen()).not.toContain('not signed in');
+    } finally {
+      window.close();
+      refresh.restore();
+    }
   });
 
   scenario('renames a session nobody has open and leaves it nobody\'s, with nothing of it here to change', async () => {

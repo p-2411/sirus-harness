@@ -1,11 +1,14 @@
 import type { Session } from '../../agent_runtime/session';
 import type { ImageBlock, MessageBlock } from '../../agent_runtime/types';
-import { isImmediateCommand, promptContent, splitPrompt, vendorCommandFor, type PromptCommand } from '../../commands/registry';
+import { commandMenu, executeCommand, isImmediateCommand, promptContent, splitPrompt, vendorCommandFor, type PromptCommand } from '../../commands/registry';
+import type { CommandMenuEntry } from '../../commands/types';
 import { isThinkingArgument } from '../../commands/agents/behavior';
 
 // What a line of input to one agent's conversation does, decided the same way
-// whether it was typed in the terminal (Chat.tsx `send`) or sent from the
-// phone (`src/remote`). Each caller then runs, queues or delivers it itself.
+// whether it was typed in the terminal (Chat.tsx `send`), sent from the
+// phone (`src/remote`) or given to `sirus -p`. The terminal runs, queues or
+// delivers it itself; the other two, with no input bar, run it through
+// `sendTyped` below.
 
 // A draft read into Sirus's own commands, wherever they are written, and
 // what is left of it for the agents (see splitPrompt).
@@ -86,4 +89,63 @@ export function commandArgs(command: string, args: readonly string[], recipient:
   return ['model', 'thinking', 'effort', 'fast'].includes(command)
     && (args.length === 0 || (unnamed && !args[0].startsWith('@') && args[0] !== 'subagent'))
     ? [`@${recipient}`, ...args] : args;
+}
+
+// What a line run by `sendTyped` did.
+export interface TypedOutcome {
+  // What its commands, and a vendor command that only reports, said.
+  said: string[];
+  // A command that opens its picker instead of running: the rest of the line
+  // waits for the choice, as the terminal leaves it in the input.
+  picker?: { command: string; entries: CommandMenuEntry[] };
+  draft?: string;
+  // The turn its prompt started, when it started one.
+  turn?: Promise<unknown>;
+}
+
+// Runs work under the caller's cancellation: the phone's Stop, Ctrl+C for -p.
+export type Tracked = <T>(work: (signal: AbortSignal) => Promise<T>) => Promise<T>;
+
+// A line taken as if typed into the participant's conversation in the
+// terminal, where there is no input bar to hold it: the same commands,
+// wherever they are written, and the same routing and queueing.
+export async function sendTyped(session: Session, participant: string, text: string, tracked: Tracked): Promise<TypedOutcome> {
+  const draft = splitDraft(session, text, participant);
+  if (commandsWait(session, draft)) {
+    queueDraft(draft, [], (queued, images, content) => queueInput(session, queued, participant, images, content));
+    return { said: [] };
+  }
+  const said: string[] = [];
+  for (const command of draft.commands) {
+    const args = commandArgs(command.name, command.args, participant);
+    const entries = await tracked(signal => Promise.resolve(commandMenu(command.name, args, session, signal, participant)));
+    if (entries?.length) return { said, picker: { command: command.name, entries }, ...(draft.prompt ? { draft: draft.prompt } : {}) };
+    let progress: string | undefined;
+    const outcome = await tracked(signal => Promise.resolve(executeCommand(command.name, args, {
+      session, participant, signal, argumentText: command.argumentText,
+      notify: text => { progress = text; },
+      sendPrompt: text => session.sendMessage(session.messageForParticipant({ role: 'user', to: [participant], content: [{ type: 'text', text }] }, participant)).then(() => undefined),
+    })));
+    if (outcome?.kind === 'error') throw new Error(outcome.text);
+    const output = outcome ? outcome.text : progress;
+    if (output) said.push(output);
+  }
+  if (!draft.prompt) return { said };
+  const route = routeInput(session, draft.prompt, participant);
+  if (route.aside) {
+    const { participant: target, text: invocation } = route.aside;
+    const output = await tracked(signal => session.runCommandAside(target, invocation, signal));
+    return { said: [...said, output.text || `@${target} printed nothing for ${invocation}.`] };
+  }
+  if (route.busy && !route.immediate) {
+    queueInput(session, draft.prompt, participant);
+    return { said };
+  }
+  // A refusal comes before the entry is added, synchronously, so it is the
+  // rejection already waiting when the turn is looked at; a turn that fails
+  // later says so in the conversation.
+  const turn = session.sendMessage(route.message);
+  turn.catch(() => undefined);
+  await Promise.race([turn, Promise.resolve()]);
+  return { said, turn };
 }

@@ -4,8 +4,7 @@ import type { ServerWebSocket } from 'bun';
 import type { Session } from '../agent_runtime/session';
 import { pendingApprovals, resolveApproval, subscribePermissions } from '../agent_runtime/permissions/approvals';
 import { pendingQuestions, resolveQuestion, subscribeQuestions, type QuestionAnswer } from '../agent_runtime/permissions/questions';
-import { commandMenu, executeCommand, type PromptCommand } from '../commands/registry';
-import { commandArgs, commandsWait, queueDraft, queueInput, routeInput, splitDraft } from '../frontend/chat/send';
+import { sendTyped } from '../frontend/chat/send';
 import { APNS_ENVIRONMENTS, openSettings } from '../persistence/settings';
 import { subscribeSubagents } from '../agent_runtime/tools/subagents';
 import { SIRUS_VERSION } from '../version';
@@ -250,29 +249,15 @@ subscribeSubagents(() => {
 type Frame = Record<string, unknown>;
 
 // Text from the phone, taken as if typed into that participant's
-// conversation in the terminal: the same commands, wherever they are
-// written, and the same routing and queueing (`frontend/chat/send.ts`). What
-// the commands and a reporting vendor command say comes back as feedback.
+// conversation in the terminal (`sendTyped`). What the commands and a
+// reporting vendor command say comes back as feedback.
 async function sendText(socket: Socket, session: Session, participant: string, text: string): Promise<SendReply> {
-  const draft = splitDraft(session, text, participant);
-  if (commandsWait(session, draft)) {
-    queueDraft(draft, [], (queued, images, content) => queueInput(session, queued, participant, images, content));
-    return {};
-  }
-  const said: string[] = [];
-  const feedback = () => said.length ? { feedback: said.join('\n') } : {};
-  for (const command of draft.commands) {
-    const output = await runCommand(socket, session, participant, command);
-    // A command that opens its picker holds the rest of the message back,
-    // as the TUI leaves it in the input until the choice is made.
-    if (typeof output === 'object') return { ...feedback(), picker: output, ...(draft.prompt ? { draft: draft.prompt } : {}) };
-    if (output) said.push(output);
-  }
-  if (draft.prompt) {
-    const output = await sendPrompt(socket, session, participant, draft.prompt);
-    if (output) said.push(output);
-  }
-  return feedback();
+  const outcome = await sendTyped(session, participant, text, work => tracked(socket, session, participant, work));
+  return {
+    ...(outcome.said.length ? { feedback: outcome.said.join('\n') } : {}),
+    ...(outcome.picker ? { picker: { title: `/${outcome.picker.command}`, entries: pickerEntries(outcome.picker.entries) } } : {}),
+    ...(outcome.draft ? { draft: outcome.draft } : {}),
+  };
 }
 
 // A controller for work the phone started from one agent's conversation,
@@ -285,44 +270,6 @@ async function tracked<T>(socket: Socket, session: Session, participant: string,
   } finally {
     socket.data.running.delete(entry);
   }
-}
-
-// What a command said, or the picker it opens instead of running, as the
-// TUI shows one for `/model` with nothing after it.
-async function runCommand(socket: Socket, session: Session, participant: string, command: PromptCommand): Promise<string | Picker | undefined> {
-  const args = commandArgs(command.name, command.args, participant);
-  const menu = await tracked(socket, session, participant, signal => Promise.resolve(commandMenu(command.name, args, session, signal, participant)));
-  if (menu?.length) return { title: `/${command.name}`, entries: pickerEntries(menu) };
-  let progress: string | undefined;
-  const outcome = await tracked(socket, session, participant, signal => Promise.resolve(executeCommand(command.name, args, {
-    session, participant, signal, argumentText: command.argumentText,
-    notify: text => { progress = text; },
-    sendPrompt: text => session.sendMessage(session.messageForParticipant({ role: 'user', to: [participant], content: [{ type: 'text', text }] }, participant)).then(() => undefined),
-  })));
-  if (outcome?.kind === 'error') throw new Error(outcome.text);
-  return outcome ? outcome.text : progress;
-}
-
-// Text with no command of Sirus's left in it.
-async function sendPrompt(socket: Socket, session: Session, participant: string, text: string): Promise<string | undefined> {
-  const route = routeInput(session, text, participant);
-  if (route.aside) {
-    const { participant: target, text: invocation } = route.aside;
-    const output = await tracked(socket, session, participant, signal => session.runCommandAside(target, invocation, signal));
-    return output.text || `@${target} printed nothing for ${invocation}.`;
-  }
-  if (route.busy && !route.immediate) {
-    queueInput(session, text, participant);
-    return undefined;
-  }
-  // The result says whether the message was taken, not how its turn went:
-  // a refusal comes before the entry is added, synchronously, so it is the
-  // rejection already waiting when the turn is looked at; a turn that fails
-  // later says so in the conversation.
-  const turn = session.sendMessage(route.message);
-  turn.catch(() => undefined);
-  await Promise.race([turn, Promise.resolve()]);
-  return undefined;
 }
 
 function remoteSession(id: unknown): Session {

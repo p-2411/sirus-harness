@@ -134,6 +134,32 @@ describe('sirus CLI', () => {
     }
   });
 
+  // A prompt given to --print is read as a typed one is: its commands run and
+  // say what they say, and only what is left goes to the agent.
+  test('print runs the commands a prompt holds, as a typed prompt does', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sirus-cli-commands-'));
+    const previous = process.env.SIRUS_DATA_DIR;
+    process.env.SIRUS_DATA_DIR = directory;
+    const model = 'test-cli-commands';
+    const binding = bindScriptedRuntime(model, (input, emit) => { emit({ type: 'text', text: `Heard: ${input.text}` }); });
+    try {
+      let output = '';
+      await runPrint(parseCliArguments(['-p', '--model', model, '/status'], directory), '/status', text => { output += text; });
+      expect(output).toContain(`Sirus ${packageManifest.version}`);
+      expect(binding.runtimes.flatMap(runtime => runtime.prompts)).toEqual([]);
+      output = '';
+      await runPrint(parseCliArguments(['-p', '--model', model], directory), '/permissions ask say hello', text => { output += text; });
+      expect(output).toContain('Heard: say hello');
+      expect(loadSessionSnapshots(undefined, directory).snapshots.map(snapshot => snapshot.permissionMode)).toEqual(['ask']);
+    } finally {
+      unbindRuntime(model);
+      stopSirusMcpServer();
+      if (previous === undefined) delete process.env.SIRUS_DATA_DIR;
+      else process.env.SIRUS_DATA_DIR = previous;
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   test('print refuses a session another window owns, and lets go of the one it runs when it is done', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'sirus-cli-owned-'));
     const previous = process.env.SIRUS_DATA_DIR;

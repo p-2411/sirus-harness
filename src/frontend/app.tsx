@@ -34,7 +34,7 @@ import { useTerminalFocus } from "./interaction/useTerminalFocus";
 import { useNotifications } from "./useNotifications";
 import ResumePicker from './ResumePicker';
 import UnreadableSession from './UnreadableSession';
-import type { CliOptions } from '../cli';
+import { resumeMatches, type CliOptions } from '../cli';
 import type { SessionSnapshot } from '../agent_runtime/session';
 import { checkSirusUpdate, onUpdateState, type UpdateState } from '../updater';
 import { onProviderChange } from '../agent_runtime/providers/sources';
@@ -268,11 +268,8 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     let resumed: SavedSession | null = null;
     if (startup?.continueSession) resumed = eligible.sort((a, b) => b.getLastActivity() - a.getLastActivity())[0] ?? null;
     if (startup?.resume) {
-      const query = startup.resume.toLocaleLowerCase();
-      const exact = listing.sessions.find(session => session.getId().toLocaleLowerCase() === query);
-      const names = listing.sessions.filter(session => session.getName().toLocaleLowerCase() === query);
-      const matches = listing.sessions.filter(session => session.getId().toLocaleLowerCase().includes(query) || session.getName().toLocaleLowerCase().includes(query));
-      resumed = exact ?? (names.length === 1 ? names[0] : matches.length === 1 ? matches[0] : null);
+      const matches = resumeMatches(listing.sessions, startup.resume, session => ({ id: session.getId(), name: session.getName() }));
+      resumed = matches.length === 1 ? matches[0] : null;
     }
     // What the window opens on is its own unless another window has it: the
     // session it resumes, and the ones an earlier run left serving /rc. The
@@ -338,7 +335,9 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   };
   const [resumeQuery, setResumeQuery] = useState<string | null>(() => startup?.resume != null && !onScreen(workspace) ? startup.resume : null);
   const [sidebarFocused, setSidebarFocused] = useState(false);
-  const promptStarted = useRef(false);
+  // The prompt given on the command line, until the conversation first on
+  // screen takes it as if it had been typed there (Chat's `initialPrompt`).
+  const [startupPrompt, setStartupPrompt] = useState(startup?.prompt ?? null);
   const { sessions, saved, selectedSession, draftSession, damaged } = workspace;
   const activeSession = selectedSession ?? draftSession;
   // Why the session file on screen cannot be opened, where one is.
@@ -782,16 +781,10 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   }, [launchDirectory]);
 
   useEffect(() => {
-    if (!startup?.prompt || promptStarted.current || resumeQuery !== null) return;
-    promptStarted.current = true;
-    if (readOnly) {
-      flashNotice(`${openElsewhere(activeSession.getName())}, so the prompt was not sent.`);
-      return;
-    }
-    const turn = activeSession.sendMessage({ role: 'user', content: [{ type: 'text', text: startup.prompt }] });
-    if (!activeSession.isEmpty()) activateSession(activeSession);
-    void turn.catch(error => setStorageNotice(errorMessage(error)));
-  }, [startup?.prompt, resumeQuery, activeSession]);
+    if (!startupPrompt || resumeQuery !== null || !readOnly) return;
+    setStartupPrompt(null);
+    flashNotice(`${openElsewhere(activeSession.getName())}, so the prompt was not sent.`);
+  }, [startupPrompt, resumeQuery, readOnly]);
 
   async function selectSession(listing: SessionListing) {
     if (await show(listing)) setResumeQuery(null);
@@ -942,6 +935,8 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
         sidebarWidth={sidebarWidth}
         onStartSession={selectedSession === null ? activateSession : undefined}
         readOnly={readOnly}
+        initialPrompt={resumeQuery === null && !readOnly ? startupPrompt ?? undefined : undefined}
+        onInitialPromptTaken={() => setStartupPrompt(null)}
       />}
       </Box>
       </Box>

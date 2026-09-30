@@ -105,6 +105,24 @@ export function parseCliArguments(args: readonly string[], currentDirectory: str
   return options;
 }
 
+// The sessions a --resume query names: the one it is the id of, else the
+// ones it is the whole name of, else those whose id starts with it or whose
+// name holds it, ignoring case. The window and --print both ask this; one
+// match opens, and where there is none or several the window opens its picker
+// on the query and --print, which has none, says so.
+export function resumeMatches<T>(sessions: readonly T[], query: string, key: (session: T) => { id: string; name: string }): T[] {
+  const wanted = query.toLocaleLowerCase();
+  const keyed = sessions.map(session => {
+    const { id, name } = key(session);
+    return { session, id: id.toLocaleLowerCase(), name: name.toLocaleLowerCase() };
+  });
+  const exactId = keyed.find(item => item.id === wanted);
+  if (exactId) return [exactId.session];
+  const exactNames = keyed.filter(item => item.name === wanted);
+  const matches = exactNames.length ? exactNames : keyed.filter(item => item.id.startsWith(wanted) || item.name.includes(wanted));
+  return matches.map(item => item.session);
+}
+
 export function resolveResumeSelection(
   snapshots: readonly SessionSnapshot[],
   options: Pick<CliOptions, 'directory' | 'continueSession' | 'resume'>,
@@ -115,12 +133,7 @@ export function resolveResumeSelection(
     return latest ?? null;
   }
   if (!options.resume) return null;
-  const query = options.resume.toLowerCase();
-  const exactId = snapshots.find(snapshot => snapshot.id.toLowerCase() === query);
-  if (exactId) return exactId;
-  const exactNames = snapshots.filter(snapshot => snapshot.name.toLowerCase() === query);
-  const matches = exactNames.length ? exactNames : snapshots.filter(snapshot =>
-    snapshot.id.toLowerCase().startsWith(query) || snapshot.name.toLowerCase().includes(query));
+  const matches = resumeMatches(snapshots, options.resume, snapshot => snapshot);
   if (matches.length === 0) throw new Error(`No session matches "${options.resume}".`);
   if (matches.length > 1) throw new Error(`Several sessions match "${options.resume}". Use a session id or --resume to pick one.`);
   return matches[0];
@@ -134,12 +147,13 @@ export async function runPrint(
   if (!prompt.trim()) throw new Error('--print requires a prompt argument or piped input.');
   const [
     { Session, startingNotice }, persistence, owners, { openSettings, loadSessionDefaults }, permissions, questions, { textOf },
-    { startingModelOf }, { discoverModels },
+    { startingModelOf }, { discoverModels }, { sendTyped },
   ] = await Promise.all([
     import('./agent_runtime/session'), import('./persistence/sessions'), import('./persistence/sessionOwners'),
     import('./persistence/settings'), import('./agent_runtime/permissions/approvals'),
     import('./agent_runtime/permissions/questions'), import('./agent_runtime/types'),
     import('./agent_runtime/providers'), import('./agent_runtime/providers/discovery'),
+    import('./frontend/chat/send'),
   ]);
   const saved = persistence.loadSessionSnapshots(undefined, options.directory!);
   // Why a session whose file this build cannot read cannot be resumed, which
@@ -190,8 +204,10 @@ export async function runPrint(
   const unsubscribe = session.subscribe(() => {
     if (!session.isEmpty()) persistence.saveSessionSnapshot(session.toSnapshot());
   });
-  const interrupt = () => { process.exitCode = 130; session.cancel(); };
-  const terminate = () => { process.exitCode = 143; session.cancel(); };
+  // Stops a command under way as well as the agents' turn.
+  const stop = new AbortController();
+  const interrupt = () => { process.exitCode = 130; stop.abort(); session.cancel(); };
+  const terminate = () => { process.exitCode = 143; stop.abort(); session.cancel(); };
   process.once('SIGINT', interrupt);
   process.once('SIGTERM', terminate);
   const stopPermissions = permissions.subscribePermissions(() => {
@@ -201,7 +217,12 @@ export async function runPrint(
     for (const request of questions.pendingQuestions(session.getId())) questions.resolveQuestion(request.id, { action: 'decline' });
   });
   try {
-    await session.sendMessage({ role: 'user', content: [{ type: 'text', text: prompt }] });
+    // Read as a prompt typed into the default agent's conversation is: its
+    // commands run and say what they say, and what is left goes to the agents.
+    const outcome = await sendTyped(session, session.getParticipants()[0].name, prompt, work => work(stop.signal));
+    if (outcome.picker) throw new Error(`/${outcome.picker.command} asks for a choice, which --print cannot show. Name it after the command.`);
+    if (outcome.said.length) write(`${outcome.said.join('\n')}\n`);
+    await outcome.turn;
     const reply = session.getMessages().filter(message => message.seq > lastSeq && message.role === 'assistant' && !message.hidden)
       .map(textOf).filter(Boolean).join('\n\n');
     if (reply) write(`${reply}\n`);

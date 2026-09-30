@@ -330,8 +330,12 @@ function CommandFeedbackPanel({ feedback, participantColors, sidebarWidth, pause
   );
 }
 
-export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEBAR_WIDTH, onNewSession, onOpenSession, onResumeSession, onDeleteSession, active = true, readOnly = false }: {
+export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEBAR_WIDTH, onNewSession, onOpenSession, onResumeSession, onDeleteSession, active = true, readOnly = false, initialPrompt, onInitialPromptTaken }: {
   currSession: Session;
+  // A prompt to send once, as if typed here: the one given on the command
+  // line. The owner forgets it when it is taken.
+  initialPrompt?: string;
+  onInitialPromptTaken?: () => void;
   active?: boolean;
   // Another Sirus window owns the session: it is shown as that window saves
   // it, and there is nothing to type into.
@@ -827,6 +831,12 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
     commandAbort.current?.abort(new TurnCancelledError());
     void currSession.deliverQueuedMessages();
   };
+
+  useEffect(() => {
+    if (!initialPrompt || !active) return;
+    onInitialPromptTaken?.();
+    send(initialPrompt);
+  }, [initialPrompt, active]);
 
   // Queued commands need the active Chat and a ready input. Text can drain
   // at a tool boundary; messages with images wait until the turn ends.
