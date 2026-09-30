@@ -107,6 +107,58 @@ describe('session checkpoint integration', () => {
     expect(binding.runtimes[0].disposed).toBe(false);
   });
 
+  // The prompt goes back where the user wrote it: the tab it was sent from,
+  // or the one an opening @mention followed it to. Other tabs keep their drafts.
+  test('a chat rewind opens the fork on the prompt’s tab with the prompt in that tab’s draft', async () => {
+    bindScriptedRuntime(model, (_input, emit) => { emit({ type: 'text', text: 'Done' }); });
+    session.addParticipant('peer', model);
+    session.setInputContent('half-written for sirus', 'sirus');
+    session.selectParticipant('peer');
+    await session.sendMessage(session.messageForParticipant(
+      { role: 'user', content: [{ type: 'text', text: 'Typed on the peer tab' }] }, 'peer'));
+    session.selectParticipant('sirus');
+    await session.sendMessage(session.messageForParticipant(
+      { role: 'user', content: [{ type: 'text', text: '@peer followed there' }] }, 'sirus'));
+    const [typed, followed] = session.getCheckpoints();
+
+    for (const [checkpoint, text] of [[typed, 'Typed on the peer tab'], [followed, '@peer followed there']] as const) {
+      const fork = Session.fromSnapshot((await session.rewind(checkpoint.id, { files: false, chat: true })).fork!);
+      try {
+        expect(fork.getSelectedParticipant()).toBe('peer');
+        expect(fork.getInputContent('peer')).toBe(text);
+        expect(fork.getInputContent('sirus')).toBe('half-written for sirus');
+      } finally {
+        await fork.dispose();
+      }
+    }
+  });
+
+  // A worker's report is a hidden entry Sirus wrote: rewinding to before it
+  // opens the owner's tab with nothing of the report in the input.
+  test('a chat rewind to before a worker report leaves the input empty', async () => {
+    bindScriptedRuntime(model, async (input, emit, options) => {
+      if (!isWorker(options) && input.text === 'Delegate it') {
+        await session.subagentHostFor('peer')!.spawn('Look into it', { context: 'fresh' }, { callId: 'spawn' });
+      }
+      emit({ type: 'text', text: isWorker(options) ? 'Worker result' : 'Done' });
+    });
+    session.addParticipant('peer', model);
+    await session.sendMessage({ role: 'user', to: ['peer'], content: [{ type: 'text', text: 'Delegate it' }] });
+    const [worker] = session.getWorkers();
+    await until(() => worker.reported && session.getStatus() === 'idle', 'the report turn');
+    const report = session.getCheckpoints().at(-1)!;
+    expect(report.summary).toStartWith('Report from');
+
+    const fork = Session.fromSnapshot((await session.rewind(report.id, { files: false, chat: true })).fork!);
+    try {
+      expect(fork.getSelectedParticipant()).toBe('peer');
+      expect(fork.getInputContent('peer')).toBe('');
+      expect(fork.getInputContent('sirus')).toBe('');
+    } finally {
+      await fork.dispose();
+    }
+  });
+
   test('location-only calls preserve edits made by the user while the tool ran', async () => {
     bindScriptedRuntime(model, (_input, emit) => {
       emit({ type: 'tool_call', call: { type: 'tool_call', id: 'edit', title: 'Edit', kind: 'edit', status: 'in_progress', locations: [{ path: 'file.txt' }], content: [] } });

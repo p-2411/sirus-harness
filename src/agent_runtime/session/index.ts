@@ -922,9 +922,15 @@ export class Session {
         droppedMessages = fork.messages.length - retained.length;
         fork.messages = retained;
         fork.checkpoints = fork.checkpoints?.slice(0, found.index);
-        // The fork keeps every participant, so a model that introduced one
-        // would now be read as prose.
-        fork.inputContent = prompt?.role === 'user' ? textOf(withoutCreationModels(prompt)) : '';
+        // The fork opens on the tab the prompt was written in, with the
+        // prompt back in that tab's draft. A report is an entry Sirus wrote,
+        // not the user, and leaves the draft empty. The fork keeps every
+        // participant, so a model that introduced one would now be read as
+        // prose.
+        const tab = this.roster.find(prompt?.shownIn ?? prompt?.to?.[0] ?? '') ?? this.roster.default;
+        const typed = prompt?.role === 'user' && !prompt.hidden ? textOf(withoutCreationModels(prompt)) : '';
+        Object.assign(fork, this.snapshotDrafts(new Map([[keyOf(tab.name), typed]])));
+        fork.selectedParticipant = tab.name;
       }
       return { checkpoint: found.checkpoint, files, droppedMessages, fork };
     } finally {
@@ -1414,6 +1420,17 @@ export class Session {
     return this.changes.version;
   }
 
+  // The drafts as a snapshot keeps them, with any replacements, by tab key,
+  // laid over: the default participant's in `inputContent`, where snapshots
+  // from before tabs had it, and every other tab's by name.
+  private snapshotDrafts(replacing: ReadonlyMap<string, string> = new Map()): Pick<SessionSnapshot, 'inputContent' | 'participantDrafts'> {
+    const defaultKey = keyOf(this.roster.default.name);
+    const drafts = new Map([[defaultKey, this.inputContent], ...this.participantDrafts, ...replacing]);
+    const inputContent = drafts.get(defaultKey) ?? '';
+    drafts.delete(defaultKey);
+    return { inputContent, ...(drafts.size > 0 ? { participantDrafts: Object.fromEntries(drafts) } : {}) };
+  }
+
   toSnapshot(): SessionSnapshot {
     const checkpoints = this.checkpoints.list();
     const workers = this.getWorkers().map(workerRecord);
@@ -1425,9 +1442,8 @@ export class Session {
       participants: this.getParticipants(),
       defaultModel: this.roster.default.toParticipant(),
       messages: [...this.timeline.entries()],
-      inputContent: this.inputContent,
+      ...this.snapshotDrafts(),
       ...(this.selectedParticipant !== this.roster.default.name ? { selectedParticipant: this.selectedParticipant } : {}),
-      ...(this.participantDrafts.size > 0 ? { participantDrafts: Object.fromEntries(this.participantDrafts) } : {}),
       permissionMode: this.permissionMode,
       ...(this.subagentModel ? { subagentModel: this.subagentModel } : {}),
       ...(workers.length > 0 ? { workers } : {}),

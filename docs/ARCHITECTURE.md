@@ -102,7 +102,10 @@ facade over collaborators in the same folder, each constructible on its own:
 A checkpoint records the sequence number of the prompt that started its turn. Rewinding the
 chat forks the session (`Session.fork`): the new one keeps every participant's entries from
 before that number, with no vendor session to reopen and none of the workers, so each
-runtime is seeded from the record that is left, and the original stays as it was. A rewind
+runtime is seeded from the record that is left, and the original stays as it was. The fork
+opens on the tab the prompt was written in (`shownIn`, else its first recipient) with the
+prompt in that tab's draft; a checkpoint taken for a worker's report, which Sirus wrote,
+leaves the draft empty. A rewind
 is refused, not queued, while other work could be caught by it: the chat while any of the
 session's workers is working or still being set up; the files while a worker of any session
 is working in the project directory itself, or another session has a turn or a restore
