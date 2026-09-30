@@ -3012,6 +3012,16 @@ test.each([
   }
 });
 
+// Outside a turn (a steer, a mode change, a fork) the error is shown as it
+// is, so one the adapter sent without words of its own keeps its name.
+test('a request an adapter failed without words of its own keeps the error\'s standard name', async () => {
+  const { vendorError } = await import('../../src/agent_runtime/runtime/errors');
+  for (const error of [RequestError.internalError(), RequestError.authRequired()]) {
+    expect(vendorError(error).message).toBe(error.message);
+  }
+  expect(vendorError(RequestError.internalError(undefined, 'Prompt is too long')).message).toBe('Prompt is too long');
+});
+
 test('only a turn the model refused is reported as a refusal', async () => {
   const { RefusalError, turnFailure } = await import('../../src/agent_runtime/runtime/errors');
   expect(turnFailure(new RefusalError('Vendor refused the request'), 'claude', 'sirus'))

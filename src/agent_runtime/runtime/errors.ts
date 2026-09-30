@@ -49,11 +49,13 @@ export function detailOf(error: unknown): string {
 const STANDARD_MESSAGES = [RequestError.internalError(), RequestError.authRequired(), RequestError.invalidParams(),
   RequestError.invalidRequest(), RequestError.requestCancelled()].map(error => error.message);
 
+// An error with no words of its own keeps the standard name, which is still
+// more than nothing where it is shown as it is, outside a turn.
 function ownWords(error: RequestError): string {
   const detail = detailOf(error);
   if (detail) return detail;
-  const standard = STANDARD_MESSAGES.find(name => error.message === name || error.message.startsWith(`${name}: `));
-  return standard ? error.message.slice(standard.length + 2).trim() : error.message;
+  const standard = STANDARD_MESSAGES.find(name => error.message.startsWith(`${name}: `));
+  return (standard && error.message.slice(standard.length + 2).trim()) || error.message;
 }
 
 // claude-agent-acp's `errorKind`: the Claude SDK's category for an API error,
