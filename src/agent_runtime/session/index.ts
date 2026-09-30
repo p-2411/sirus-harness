@@ -249,7 +249,6 @@ export class Session {
   private rewinding = false;
   private compacting = false;
   private disposed = false;
-  private activeTurnStartedAt: number | null = null;
 
   constructor(options: SessionOptions = {}) {
     const resolved = resolveSessionOptions(options);
@@ -585,7 +584,6 @@ export class Session {
     if (this.activeSends === 0) {
       this.turnFailed = false;
       this.lastTurnCancelled = false;
-      this.activeTurnStartedAt = Date.now();
     }
     this.activeSends++;
     this.checkpoints.beginTurn();
@@ -606,7 +604,6 @@ export class Session {
     if (responded) this.timeline.markResponseFinished();
     this.activeSends--;
     this.checkpoints.endTurn();
-    if (this.activeSends === 0) this.activeTurnStartedAt = null;
     this.setStatus(this.activeSends > 0
       ? 'working'
       : this.turnFailed ? 'error' : 'idle');
@@ -802,7 +799,6 @@ export class Session {
     const agent = this.roster.require(participantName);
     this.compacting = true;
     this.activeSends++;
-    this.activeTurnStartedAt = Date.now();
     this.setStatus('working');
     const round = this.timeline.openRound([{ name: agent.name, model: agent.model, transcript: agent.transcript }]);
     try {
@@ -820,7 +816,6 @@ export class Session {
       round.flush();
       this.compacting = false;
       this.activeSends--;
-      this.activeTurnStartedAt = null;
       this.setStatus(this.turnFailed ? 'error' : 'idle');
       this.changes.notify();
       this.flushReports();
@@ -1091,8 +1086,11 @@ export class Session {
     return this.queue.all();
   }
 
-  getActiveTurnStartedAt(): number | null {
-    return this.activeTurnStartedAt;
+  // When a participant's turn in flight began: its own, not the session's
+  // first, so a tab's clock is about the agent on it. Null while it has no
+  // turn, including the moment before one starts.
+  getTurnStartedAt(participantName: string): number | null {
+    return this.roster.require(participantName).turnStartedAt;
   }
 
   getLastActivity(): number {

@@ -225,7 +225,8 @@ export function TurnStatus({ messages, reply, directory, awaitingApproval, await
   awaitingApproval: boolean;
   awaitingAnswer: boolean;
   compacting: boolean;
-  startedAt: number;
+  // When the agent's turn began; null in the moment before it starts.
+  startedAt: number | null;
   // Read on every tick: how long the runtimes have been silent.
   quietFor: () => number;
 }) {
@@ -255,9 +256,11 @@ export function TurnStatus({ messages, reply, directory, awaitingApproval, await
         <Box ref={phaseRef} flexShrink={1} minWidth={0}>
           <Text color={waitingOnUser ? theme.pending : theme.textSubtle} wrap="truncate-end">  {phase}</Text>
         </Box>
-        <Box flexShrink={0}>
-          <Text color={theme.textSubtle} dimColor> · {formatElapsed(now - startedAt)}</Text>
-        </Box>
+        {startedAt !== null && (
+          <Box flexShrink={0}>
+            <Text color={theme.textSubtle} dimColor> · {formatElapsed(now - startedAt)}</Text>
+          </Box>
+        )}
       </Box>
       {expanded && thought && (
         <Box paddingLeft={3}><Text color={theme.textSubtle}>{thoughtHeading(terminalText(thought)).body}</Text></Box>
@@ -864,7 +867,7 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
           awaitingApproval={approvals.length > 0}
           awaitingAnswer={questions.length > 0}
           compacting={currSession.isCompacting()}
-          startedAt={currSession.getActiveTurnStartedAt() ?? Date.now()}
+          startedAt={currSession.getTurnStartedAt(selected)}
           quietFor={() => currSession.getTurnQuietFor(selected)}
         />
       )}

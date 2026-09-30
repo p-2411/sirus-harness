@@ -1644,20 +1644,24 @@ describe('Session model', () => {
     }
   });
 
-  test('tracks the active turn start independently of the chat view', async () => {
+  test('tracks a participant’s turn start independently of the chat view', async () => {
     let finish!: () => void;
+    let running = false;
     const gate = new Promise<void>(resolve => { finish = resolve; });
     bindScriptedRuntime(testModel, async (_input, emit) => {
+      running = true;
       await gate;
       emit({ type: 'text', text: 'Done' });
     });
     const session = new Session({ id: 'elapsed-session', name: 'Elapsed', model: testModel });
 
     const turn = session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Start' }] });
-    expect(session.getActiveTurnStartedAt()).toBeNumber();
+    await until(() => running, 'the turn to start');
+    expect(session.getTurnStartedAt('sirus')).toBeNumber();
+    expect(session.getTurnStartedAt('sirus')).toBe(session.getActiveReply('sirus')!.startedAt!);
     finish();
     await turn;
-    expect(session.getActiveTurnStartedAt()).toBeNull();
+    expect(session.getTurnStartedAt('sirus')).toBeNull();
   });
 
   test('cancels the whole active turn and keeps what had streamed', async () => {

@@ -43,7 +43,7 @@ export interface ViewFrame {
   reset: boolean;
   header: {
     participants: { name: string; model: string; vendor?: string; working: boolean; needsYou: boolean }[];
-    status: { participant: string; thought: string; startedAt: number } | null;
+    status: { participant: string; thought: string; startedAt: number | null } | null;
     queued: number;
     permissionMode: string;
     // The rest of the TUI's status row for the participant on view: what
@@ -187,7 +187,7 @@ function statusOf(session: Session, participant: string, messages: readonly Mess
     : waiting(pendingQuestions(session.getId())) ? 'waiting for your answer'
     : session.isCompacting() ? 'compacting context'
     : turnPhase(messages, session.getActiveReply(participant), session.getDirectory());
-  return { participant, thought, startedAt: session.getActiveTurnStartedAt() ?? Date.now() };
+  return { participant, thought, startedAt: session.getTurnStartedAt(participant) };
 }
 
 // The whole view of one participant's conversation. The listener sends the

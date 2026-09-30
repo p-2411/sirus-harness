@@ -173,7 +173,9 @@ wrote (`Message.usage`), whose output count its footer shows; a participant's to
 when every turn reported one.
 
 While a turn runs, `TurnStatus` shows the current thought beside its spinner and
-elapsed time; clicking the line reveals its prose. Thoughts stay in the stored
+elapsed time; clicking the line reveals its prose. The time is the tab's agent's
+own turn, from the start its reply records (`getTurnStartedAt`), so a peer that
+began later counts from its own start; the phone's working pill reads the same. Thoughts stay in the stored
 transcript, but `ChatMessage` excludes them from history, including completed
 thought durations and restored sessions. After steering, the status follows the
 assistant's continuation in the displayed history.

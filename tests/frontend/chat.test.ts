@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { createElement } from 'react';
 import { Box, render } from 'ink';
 import { PassThrough } from 'node:stream';
@@ -19,6 +19,7 @@ import {
 } from '../../src/frontend/interaction/selection';
 import { pressAt, releaseAt } from '../../src/frontend/interaction/clickable';
 import { toolCallBlockFrom } from '../../src/agent_runtime/runtime/runtime';
+import { viewOf } from '../../src/remote/view';
 import { bindScriptedRuntime, unbindRuntime } from '../support/runtime';
 import * as updater from '../../src/updater';
 
@@ -1029,6 +1030,64 @@ describe('turn status', () => {
     expect(formatElapsed(999)).toBe('0s');
     expect(formatElapsed(12_400)).toBe('12s');
     expect(formatElapsed(125_000)).toBe('2m 5s');
+  });
+
+  // The clock is frozen, so what each tab shows is exact: @sirus started five
+  // minutes before @peer, and @peer's line counts from its own start, in the
+  // TUI and on the phone, before and after @sirus finishes.
+  test('times each agent’s turn from its own start, not the session’s first turn', async () => {
+    const [first, second] = ['test-chat-clock-first', 'test-chat-clock-second'];
+    const gates = new Map<string, () => void>();
+    const gated = (model: string) => bindScriptedRuntime(model, async (_input, emit) => {
+      emit({ type: 'thought', text: 'Working' });
+      await new Promise<void>(resolve => gates.set(model, resolve));
+    });
+    gated(first);
+    gated(second);
+    const until = async (predicate: () => boolean) => {
+      while (!predicate()) await new Promise(resolve => setTimeout(resolve, 5));
+    };
+    const start = 1_800_000_000_000;
+    setSystemTime(new Date(start));
+    const session = new Session({ name: 'Turn clocks', model: first });
+    session.addParticipant('peer', second);
+    // The status line reads the clock when it is drawn, so each look mounts
+    // a fresh Chat at the frozen time.
+    const statusLine = async () => {
+      const chat = renderChat(session);
+      try {
+        await chat.waitFor('Working');
+        return chat.output().split('\n').find(line => line.includes('Working')) ?? '';
+      } finally {
+        await chat.close();
+      }
+    };
+    const own = session.sendMessage({ role: 'user', to: ['sirus'], content: [{ type: 'text', text: 'Long job' }] });
+    let peers: Promise<unknown> = Promise.resolve();
+    try {
+      await until(() => gates.has(first));
+      setSystemTime(new Date(start + 5 * 60_000));
+      peers = session.sendMessage({ role: 'user', to: ['peer'], content: [{ type: 'text', text: 'Quick one' }] });
+      await until(() => gates.has(second));
+      expect(await statusLine()).toContain('Working · 5m 0s');
+      session.selectParticipant('peer');
+      expect(await statusLine()).toContain('Working · 0s');
+      expect(viewOf(session, 'peer').header.status?.startedAt).toBe(start + 5 * 60_000);
+      expect(viewOf(session, 'sirus').header.status?.startedAt).toBe(start);
+
+      gates.get(first)!();
+      await own;
+      setSystemTime(new Date(start + 6 * 60_000));
+      expect(await statusLine()).toContain('Working · 1m 0s');
+      expect(viewOf(session, 'peer').header.status?.startedAt).toBe(start + 5 * 60_000);
+    } finally {
+      for (const release of gates.values()) release();
+      await Promise.allSettled([own, peers]);
+      setSystemTime();
+      await session.dispose();
+      unbindRuntime(first);
+      unbindRuntime(second);
+    }
   });
 });
 

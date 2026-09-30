@@ -285,6 +285,12 @@ export class SessionAgent {
     return this.entry;
   }
 
+  // When the turn in flight began, as its reply records it, so the running
+  // clock and the finished reply's time agree; null while no turn is running.
+  get turnStartedAt(): number | null {
+    return this.entry?.startedAt ?? null;
+  }
+
   // How long the turn in flight has gone without a word from its runtime:
   // no text, no tool call update, nothing. Zero when no turn is running, the
   // turn is waiting on the user's approval, or one of its tool calls is still
