@@ -1,4 +1,4 @@
-import { openSettings } from '../../persistence/settings';
+import { openSettings, type SettingsShape } from '../../persistence/settings';
 import { isSignedIn, NO_VENDOR_SIGNED_IN, notSignedInMessage, runnableModelIds, signedInVendors } from '../../agent_runtime/providers';
 import { listedDescription, modelIds, modelInfo, modelNamed, modelsOf, vendorOf, VENDOR_INFO } from '../../agent_runtime/providers/catalog';
 import { resolveSubagent, type SubagentRun } from '../../agent_runtime/tools/subagents';
@@ -129,6 +129,22 @@ export function modelMenuItems(args: readonly string[] = [], session?: CommandSe
   });
 }
 
+// What the user chooses before a conversation starts is what new sessions
+// start with, this one included: the default agent's model and thinking
+// level, and the permission mode. Once the conversation has begun, a choice
+// is that conversation's alone. Null when the choice is no default; false
+// when it is one but could not be saved.
+export function keepAsDefault(
+  session: CommandSession,
+  changes: Partial<Pick<SettingsShape, 'sirusModel' | 'thinkingLevel' | 'permissionMode'>>,
+): boolean | null {
+  return session.isEmpty() ? openSettings().set(changes) : null;
+}
+
+function isDefaultParticipant(participantName: string): boolean {
+  return participantName.toLocaleLowerCase() === DEFAULT_PARTICIPANT;
+}
+
 export function changeModel(
   participantName: string,
   model: string,
@@ -141,20 +157,17 @@ export function changeModel(
   if (warning) notify?.(warning);
   const levelBefore = session.getThinkingLevel(normalizedParticipantName);
   session.changeParticipantModel(participantName, resolvedModel);
-  // Choosing Sirus before a conversation starts is choosing the default for
-  // new sessions, this one included: it goes on following the default, as a
-  // new session does, until its first message. Existing sessions retain their
-  // own participant models, and so does this one if the default could not be
-  // saved.
-  if (session.isEmpty() && normalizedParticipantName.toLocaleLowerCase() === DEFAULT_PARTICIPANT) {
-    if (!openSettings().set({ sirusModel: resolvedModel })) {
-      return {
-        kind: 'error',
-        text: `@${normalizedParticipantName} model set to ${resolvedModel}, but the default could not be saved.`,
-      };
-    }
-    session.followStartingModel();
+  // An empty session whose default is chosen goes on following the default,
+  // as a new session does, until its first message. It keeps the model as
+  // its own if the default could not be saved.
+  const kept = isDefaultParticipant(normalizedParticipantName) ? keepAsDefault(session, { sirusModel: resolvedModel }) : null;
+  if (kept === false) {
+    return {
+      kind: 'error',
+      text: `@${normalizedParticipantName} model set to ${resolvedModel}, but the default could not be saved.`,
+    };
   }
+  if (kept) session.followStartingModel();
   // A model without the level asked for runs at a lower one, and says so.
   const levelAfter = session.getThinkingLevel(normalizedParticipantName);
   const lowered = levelAfter !== levelBefore
@@ -244,24 +257,22 @@ export function changeThinkingLevel(
   session: CommandSession,
 ): Feedback {
   const normalizedParticipantName = participantName.replace(/^@/, '');
-  if (value === 'default') {
-    session.setThinkingLevel(undefined, normalizedParticipantName);
-    return {
-      kind: 'success',
-      text: `@${normalizedParticipantName} thinking set to its model's ${describeThinking(normalizedParticipantName, session)}.`,
-    };
-  }
-  const level = parseThinkingLevel(value);
-  if (!level) throw new Error(`Unknown thinking level. Try: default, ${THINKING_LEVELS.join(', ')}`);
-  const offered = thinkingLevelsFor(normalizedParticipantName, session);
-  if (!offered.includes(level)) {
-    throw new Error(`@${normalizedParticipantName}'s model does not offer ${level} thinking. Try: ${offered.join(', ')}`);
+  const level = value === 'default' ? undefined : parseThinkingLevel(value);
+  if (level === null) throw new Error(`Unknown thinking level. Try: default, ${THINKING_LEVELS.join(', ')}`);
+  if (level) {
+    const offered = thinkingLevelsFor(normalizedParticipantName, session);
+    if (!offered.includes(level)) {
+      throw new Error(`@${normalizedParticipantName}'s model does not offer ${level} thinking. Try: ${offered.join(', ')}`);
+    }
   }
   session.setThinkingLevel(level, normalizedParticipantName);
-  return {
-    kind: 'success',
-    text: `@${normalizedParticipantName} thinking set to ${level}.`,
-  };
+  const text = `@${normalizedParticipantName} thinking set to ${level ?? `its model's ${describeThinking(normalizedParticipantName, session)}`}`;
+  // The default agent's level is the one new agents start at, as its model
+  // is the one new sessions start on.
+  const kept = isDefaultParticipant(normalizedParticipantName) ? keepAsDefault(session, { thinkingLevel: level ?? null }) : null;
+  return kept === false
+    ? { kind: 'error', text: `${text}, but the default could not be saved.` }
+    : { kind: 'success', text: `${text}.` };
 }
 
 // The model's default first, then only the levels the participant's model

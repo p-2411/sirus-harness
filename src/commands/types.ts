@@ -1,5 +1,5 @@
 import type { AsideOutput } from '../agent_runtime/agent';
-import type { BackgroundTask, McpServerState } from '../agent_runtime/runtime/runtime';
+import type { McpServerState } from '../agent_runtime/runtime/runtime';
 import type { PermissionMode } from '../agent_runtime/types';
 import type { Source } from '../agent_runtime/providers/sources';
 import type { Participant } from '../agent_runtime/agent';
@@ -7,7 +7,7 @@ import type { Checkpoint } from '../checkpoints';
 import type { RewindOptions, RewindResult, RewindPreview } from '../agent_runtime/session/checkpointLog';
 import type { SessionSnapshot } from '../agent_runtime/session';
 import type { SubagentRun } from '../agent_runtime/tools/subagents';
-import type { ImageBlock, ThinkingLevel, Message, TurnUsage } from '../agent_runtime/types';
+import type { ThinkingLevel, Message, TurnUsage } from '../agent_runtime/types';
 import type { ContextUsage } from '../agent_runtime/usage';
 import type { Feedback } from './feedback';
 
@@ -90,8 +90,6 @@ export interface CommandSession {
   // The session's workers, oldest first, and what the user can do to one,
   // by id: a name is resolved by whoever is typing it (`resolveSubagent`).
   getWorkers(): SubagentRun[];
-  getBackgroundTasks(): (BackgroundTask & { participant: string })[];
-  stopBackgroundTask(participant: string, id: string): Promise<boolean>;
   cancelWorker(id: string): Promise<void>;
   messageWorker(id: string, text: string): Promise<void>;
   dismissWorker(id: string): void;
@@ -104,15 +102,6 @@ export interface CommandContext {
   participant?: string;
   signal: AbortSignal;
   notify(text: string): void;
-  // Everything after the command's name as the user typed it, when they
-  // did. A command whose one argument may hold runs of spaces, a path say,
-  // reads it here rather than rejoining the split arguments.
-  argumentText?: string;
-}
-
-// Adds an image to the message the user is composing.
-export interface AttachesImages {
-  attachImage(image: ImageBlock): void;
 }
 
 // Quits the app, saving sessions as ctrl+c does.
@@ -121,18 +110,14 @@ export interface QuitsApp {
 }
 
 // Capabilities beyond the conversation are opt-in: a caller that cannot
-// attach images or quit simply leaves them out, and the one command that
-// needs each says so.
-export type CommandCapabilities = Partial<AttachesImages & QuitsApp & {
-  // Sends text to the agents as the user's own message, the way typing it
-  // would, and settles when the turn it starts is over.
-  sendPrompt(text: string): Promise<void>;
+// quit or open another session simply leaves them out, and the command
+// that needs each says so.
+export type CommandCapabilities = Partial<QuitsApp & {
   newSession(): void;
   openSession(snapshot: SessionSnapshot): void;
   resumeSession(query?: string): void;
   deleteSession(): void;
   confirm(text: string): Promise<boolean>;
-  copy(text: string): void;
 }>;
 
 export interface CommandSpec {
@@ -169,7 +154,7 @@ export function takesOne(parses: (word: string) => unknown): NonNullable<Command
   return words => words.length === 0 ? 0 : parses(words[0]) ? 1 : undefined;
 }
 
-// A command written out with the arguments it takes: `/undo [all|files|chat]`.
+// A command written out with the arguments it takes: `/rewind [n] [all|files|chat]`.
 // The `/` menu, /help and every usage error that names the spec's own
 // arguments use this one line, so they cannot drift apart.
 export function commandUsage(spec: Pick<CommandSpec, 'name' | 'args'>): string {

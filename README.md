@@ -73,7 +73,7 @@ Then address that participant by name:
 
 Each participant keeps its own conversation. It reads the prompts you address to it, and whatever another participant says in a message that mentions it, attributed to the sender. A prompt that mentions no known participant goes to the selected agent, initially `@sirus`. An unknown `@word` stays ordinary text unless a supported model follows it, optionally with the reasoning depth the new participant starts at: `@reviewer opus high`. Matching files take priority in the `@` menu. The same words after an existing participant switch it before it reads your prompt: `@reviewer sonnet low check this`. Agents mentioning each other never switch models. Set a participant's model with `/model @reviewer <model> [thinking]` and reasoning depth with `/thinking @reviewer high`. Use `/model` to see the model names supported by your installation.
 
-Commands work anywhere in a prompt, after a space and outside code and quotes. Each takes the arguments it understands and the rest of the prompt is sent: `/model opus high refactor the parser` switches to Opus at high reasoning, then sends `refactor the parser`, and so does `refactor the parser /model opus high`. A command that opens a menu leaves the rest of the prompt in the input until you choose; one that fails leaves the whole prompt there. Commands that leave the session, such as `/new`, `/resume`, `/fork`, `/undo` and `/exit`, count only at the start of a prompt.
+Commands work anywhere in a prompt, after a space and outside code and quotes. Each takes the arguments it understands and the rest of the prompt is sent: `/model opus high refactor the parser` switches to Opus at high reasoning, then sends `refactor the parser`, and so does `refactor the parser /model opus high`. A command that opens a menu leaves the rest of the prompt in the input until you choose; one that fails leaves the whole prompt there. Commands that leave the session, such as `/new`, `/resume`, `/fork`, `/rewind` and `/exit`, count only at the start of a prompt.
 
 The names at the top select which agent’s conversation you see. The selected name has a filled highlight in its own colour. Press **← / →** or click a name to switch agents; each keeps its own draft and scroll position. Other agents continue working without moving the conversation you are reading. While an agent works, a single column of dots moves across its name with constant height and density. A period after the name marks unread output (`reviewer.`); an exclamation mark (`!`) marks a request needing your attention. Requests from another agent appear with its name and destination in both conversations.
 
@@ -95,15 +95,15 @@ A subagent inherits its owner's model and reasoning depth unless the spawning ag
 
 ### Explore with an undo button
 
-Sirus captures a checkpoint before each turn. Use `/undo` for the last turn or `/rewind` to choose an earlier checkpoint, then restore files, chat, or both.
+Sirus captures a checkpoint before each turn. Use `/rewind` (or press `Esc` twice on an empty draft) to choose a checkpoint, then restore files, chat, or both. Without a number, `/rewind` works on the last turn:
 
 ```text
-/undo files
+/rewind files
 ```
 
 This restores the files while keeping the conversation, letting you discuss what happened and try another approach. Checkpoints live in a separate Git repository in Sirus's local data directory, leaving your project's Git history and staging area untouched.
 
-File restoration puts back only the files the agents changed since the checkpoint, and leaves any file you changed as it is; `/undo` and `/rewind` list what they would restore before you confirm. Restoring the chat continues in a new conversation from that point, and the original stays as it was. Neither undoes external effects such as deployments or database changes.
+File restoration puts back only the files the agents changed since the checkpoint, and leaves any file you changed as it is; `/rewind` lists what it would restore before you confirm. Restoring the chat continues in a new conversation from that point, and the original stays as it was. Neither undoes external effects such as deployments or database changes.
 
 Restoring the chat is refused while any of the session's subagents is still starting or working, and the conversation it continues in starts with none of them. Restoring files is refused only while a subagent is working in the project directory itself, or another session is busy there; a subagent in its own worktree is out of the way. Wait for the subagents to end, or cancel them with `/agents`, then try again.
 
@@ -117,7 +117,7 @@ Memory is enabled by default. Ask Sirus to remember, update, or forget something
 
 Long sessions fill the model's window. Each participant's runtime folds its own conversation when its window fills, the way Claude Code and Codex do on their own, including in the middle of a very long turn. Sirus records where that happened: a `context compacted` rule appears in that participant's part of the chat, with the summary the runtime reported.
 
-Use `/compact` to ask for it now, optionally followed by what the summary should keep. Claude Code uses those instructions; Codex compacts without them, and Sirus says when it ignores them. There is nothing to turn on or off: compaction belongs to the runtime. `/undo` and `/rewind` treat the rule like any other entry, and rewinding the chat to before one puts the whole conversation back.
+Use `/compact` to ask for it now, optionally followed by what the summary should keep. Claude Code uses those instructions; Codex compacts without them, and Sirus says when it ignores them. There is nothing to turn on or off: compaction belongs to the runtime. `/rewind` treats the rule like any other entry, and rewinding the chat to before one puts the whole conversation back.
 
 ### Keep several tasks moving
 
@@ -135,7 +135,7 @@ Type `@` to find agents, files and folders in one menu. The menu opens at the bo
 
 A mention counts, and the menu opens, only in ordinary prose, not in a list item, heading, block quote, table, code or quoted text. A path ends at the first whitespace, quote, backtick, or any of `< > ( ) [ ] { } , ;`; the menu writes a path that needs it in double quotes, such as `@"my notes.txt"`.
 
-Paste text and images into the same input. Pasted image paths attach directly; forwarded paste shortcuts read text or images from the clipboard. `/image /path/to/screenshot.png` also attaches a file. Clipboard and notification support depend on your operating system and terminal.
+Paste text and images into the same input. Pasted or dropped image paths attach directly; forwarded paste shortcuts read text or images from the clipboard. Clipboard and notification support depend on your operating system and terminal.
 
 ### Repository instructions
 
@@ -167,7 +167,7 @@ The mode applies to the session's participants and its subagents, including thos
 | `ask` | The agent asks before every action that is not a read, except what Codex runs in its sandbox (below). |
 | `bypass` | Nothing is asked. |
 
-Use `/permissions` to choose a mode, or `Shift+Tab` to cycle through them. At a prompt, choose one of the options the agent offers, in its own words, such as allowing once, allowing without asking again, or denying.
+Use `/permissions` to choose a mode, or `Shift+Tab` to cycle through them. As with the model, a mode chosen before a session's first message is the one new sessions start in; one chosen later changes only that session. The same goes for `/thinking`: the level chosen for `@sirus` before the first message is the one new sessions, and agents added to any session, start at. At a prompt, choose one of the options the agent offers, in its own words, such as allowing once, allowing without asking again, or denying.
 
 Two things differ by vendor. In `ask` and `auto`, Codex runs edits and commands inside the working directory in a sandbox that can write there and reach no network, so those run without asking and only what leaves the sandbox reaches you. Claude's `auto` mode depends on the model: where the model does not support it the session falls back to asking, and the status row says so. Codex's sandbox aside, these are tool approval controls, not an operating-system sandbox.
 
@@ -201,8 +201,7 @@ Use `/usage` to see reported subscription allowance and how full each participan
 | `/rename <name>` | Give the current session a useful name. |
 | `/thinking` | Show or change reasoning depth; `default` leaves it to the model. |
 | `/agents` | Watch, message, cancel, or clear the session's subagents. |
-| `/tasks` | Inspect background commands started by the vendors. |
-| `/undo` / `/rewind` | Choose what to restore from a checkpoint. |
+| `/rewind` · `Esc` twice on an empty draft | Choose what to restore from a checkpoint. |
 | `/notify` | Configure desktop notifications. |
 | `/doctor` | Check Bun, adapter and vendor versions, logins, data directory and git. Also available as `sirus doctor`. API key validity is not checked. |
 | `/update` | Install the latest release with `npm install --global`. |

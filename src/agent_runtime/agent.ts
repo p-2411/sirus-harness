@@ -846,7 +846,8 @@ export class SessionAgent {
         const notice: NoticeBlock = {
           type: 'notice', severity: task.state === 'failed' ? 'error' : 'info',
           title: `Background task ${task.id} ${task.state}: ${task.name}`,
-          description: task.summary ?? `Use /tasks @${this.subagentId ?? this.name} ${task.id} to inspect it.`,
+          ...(task.summary ?? task.outputFilePath
+            ? { description: task.summary ?? `Output: ${task.outputFilePath}` } : {}),
         };
         if (!this.record) {
           const reply = [...this.transcript.entries()].reverse().find(entry => entry.role === 'assistant' && entry.participant === this.name);
@@ -1069,20 +1070,6 @@ export class SessionAgent {
 
   listSubagents(): SubagentRun[] {
     return [...this.subagents.values()];
-  }
-
-  listBackgroundTasks(): BackgroundTask[] {
-    return [...this.backgroundTasks.values()];
-  }
-
-  async stopBackgroundTask(id: string): Promise<boolean> {
-    const task = this.backgroundTasks.get(id);
-    if (!task?.canStop || !this.runtime) return false;
-    const stopped = await this.runtime.stopTask(id);
-    if (stopped && this.backgroundTasks.get(id)?.canStop) {
-      this.hear({ type: 'async_task', task: { ...task, state: 'stopped', canStop: false } });
-    }
-    return stopped;
   }
 
   describeSubagents(): Record<string, unknown>[] {

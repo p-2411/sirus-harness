@@ -10,7 +10,7 @@ import { listedSpelling, unavailableModelMessage, vendorOf, type Vendor } from '
 import { discoverModels } from '../providers/discovery';
 import { onProviderChange, type Source } from '../providers/sources';
 import { nativeCommands, type NativeCommand } from '../runtime/commands';
-import type { BackgroundTask, McpServerState } from '../runtime/runtime';
+import type { McpServerState } from '../runtime/runtime';
 import { registerToolSession, sirusMcpServerEntry, unregisterToolSession, workerRequester } from '../tools/server';
 import {
   notifySubagents,
@@ -1377,21 +1377,6 @@ export class Session {
 
   getSubagentModel(): string | null {
     return this.subagentModel;
-  }
-
-  getBackgroundTasks(): (BackgroundTask & { participant: string })[] {
-    return [
-      ...this.roster.all().flatMap(agent =>
-        agent.listBackgroundTasks().map(task => ({ ...task, participant: agent.name }))),
-      ...this.getWorkers().flatMap(run =>
-        (run.worker?.listBackgroundTasks() ?? []).map(task => ({ ...task, participant: run.id }))),
-    ];
-  }
-
-  async stopBackgroundTask(participant: string, id: string): Promise<boolean> {
-    const name = participant.replace(/^@/, '');
-    const agent = this.getWorkers().find(run => run.id === name)?.worker ?? this.roster.require(name);
-    return agent.stopBackgroundTask(id);
   }
 
   // The session's workers, oldest first, restored records included.

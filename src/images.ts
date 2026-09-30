@@ -215,7 +215,7 @@ async function clipboardImageFile(directory: string): Promise<string> {
   throw new ClipboardImageUnavailableError(`Clipboard images are not supported on ${process.platform}.`);
 }
 
-export async function attachClipboardImage(): Promise<ImageBlock> {
+async function attachClipboardImage(): Promise<ImageBlock> {
   // The native clipboard tool may use its default file permissions, so keep
   // its output inside a private temporary directory until it is stored.
   const directory = mkdtempSync(path.join(os.tmpdir(), 'sirus-clipboard-'));

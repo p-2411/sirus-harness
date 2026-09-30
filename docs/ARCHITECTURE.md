@@ -265,10 +265,9 @@ arguments. These sessions receive no Sirus MCP endpoint and an empty native tool
 permissions and questions are declined. A cold report tries the configured credentials in
 order, while a live fork uses its owner's actual credential. `/mcp` distinguishes the
 participant's reported connections from those of this restricted reporting session.
-Sirus's own `/init` and `/review` go the prompt way too, explicitly addressed to the selected
-recipient so their instruction text cannot route to another participant: the chat shows
-`/init`, and `nativePrompt` hands the participant Sirus's prompt for it, except that Codex's
-`/review` stays Codex's. Claude reads a slash command only from the prompt's last text
+Sirus has no `/init` or `/review` of its own: Claude's `/init` and Codex's `/review` are the
+vendors' commands like any other, and a name the participant's vendor does not offer reaches
+it as the text typed. Claude reads a slash command only from the prompt's last text
 block, so a cold runtime seeded with its record gets that record as a block of its own
 ahead of the command (`PromptInput.context`), and every prompt sends its images before its
 text.
@@ -422,6 +421,13 @@ it is empty or follows, so the terminal and the phone redraw it. `/model` for `@
 an empty session is the one writer of `sirusModel`; a source list that loses its vendor's last
 credential clears it when it names that vendor's model, so the saved default is always runnable
 or absent.
+
+The permission mode and the thinking level follow the model's rule. `keepAsDefault` in
+`commands/agents/behavior.ts` is where it lives: `/permissions` (and Shift+Tab, which sends
+it), and `/thinking` or `/model`'s level for `@sirus`, save the choice as `permissionMode` or
+`thinkingLevel` in `settings.json` when the session is empty, and change only that session
+once it has begun. A new session reads both through `loadSessionDefaults` when it is made, and
+an agent added to any session starts at the saved level as it is then (`ParticipantRoster.add`).
 
 To add a vendor: a `VENDOR_TABLE` row, a
 launch spec in `LAUNCHES` in `runtime/launch.ts`, its effort option in `EFFORT_OPTION_IDS`
@@ -717,8 +723,9 @@ that window, which serves it, until it exits.
 ## Commands
 
 A command is a `CommandSpec` with `run(args, context)` where `context` is
-`{ session: CommandSession, signal, notify }` plus opt-in capabilities (`AttachesImages`,
-`QuitsApp`, `sendPrompt` for one that talks to the agents, as `/init` does). `CommandSession` is the structural subset of `Session` that commands use, so
+`{ session: CommandSession, signal, notify }` plus opt-in capabilities (`QuitsApp`, and the
+session manager's `newSession`, `openSession`, `resumeSession`, `deleteSession` and `confirm`).
+`CommandSession` is the structural subset of `Session` that commands use, so
 the command layer never depends on the class. The registry array fixes the user-visible
 order. See `src/commands/README.md` for the file-layout rule.
 

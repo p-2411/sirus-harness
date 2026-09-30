@@ -58,7 +58,6 @@ import {
 } from '../../agent_runtime/permissions/questions';
 import { signedInVendors } from '../../agent_runtime/providers';
 import { onProviderChange } from '../../agent_runtime/providers/sources';
-import { copyToClipboard } from '../terminal/clipboard';
 import { nextPermissionMode } from '../../agent_runtime/permissions/policy';
 import { getSubagentsVersion, subscribeSubagents } from '../../agent_runtime/tools/subagents';
 import { shownThinkingLevel } from './StatusRow';
@@ -589,10 +588,9 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
   // only ever written once we know a command is async (below) — a sync
   // command (e.g. shift+tab's /permissions, fired while /login is still
   // awaiting the browser) must never touch, let alone clear, another
-  // command's still-live abort handle. A typed command also hands over its
-  // arguments as they were typed. What it came to tells a prompt the command
-  // was written in whether it can go on.
-  const runCommand = (command: string, args: readonly string[], recipient = selected, argumentText?: string): CommandOutcome => {
+  // command's still-live abort handle. What it came to tells a prompt the
+  // command was written in whether it can go on.
+  const runCommand = (command: string, args: readonly string[], recipient = selected): CommandOutcome => {
     args = commandArgs(command, args, recipient);
     setFeedback(null);
     const controller = new AbortController();
@@ -614,14 +612,11 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
         session: currSession,
         participant: recipient,
         notify: text => setFeedback({ kind: 'info', text }),
-        sendPrompt: text => deliver(currSession.messageForParticipant({ role: 'user', to: [recipient], content: [{ type: 'text', text }] }, recipient)).then(() => undefined),
-        attachImage,
         exit: () => { currSession.setInputContent(''); exit(); },
         newSession: onNewSession,
         openSession: onOpenSession,
         resumeSession: onResumeSession,
         deleteSession: onDeleteSession,
-        copy: copyToClipboard,
         confirm: text => new Promise<boolean>(resolve => {
           setFeedback({ kind: 'warning', text, panel: true });
           const finish = (accepted: boolean) => {
@@ -643,7 +638,6 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
           });
         }),
         signal: controller.signal,
-        argumentText,
       });
     } catch (e) {
       setFeedback({ kind: 'error', text: e instanceof Error ? e.message : 'Something went wrong.' });
@@ -720,7 +714,7 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
     if (queuedMessage) currSession.takeQueuedMessages([queuedMessage.id]);
     let said: Feedback | undefined;
     for (const command of commands) {
-      const outcome = runCommand(command.name, command.args, recipient, command.argumentText);
+      const outcome = runCommand(command.name, command.args, recipient);
       if (outcome.status === 'failed') return !prompt;
       if (outcome.status === 'menu') {
         if (!prompt) return true;
@@ -776,8 +770,8 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
     return true;
   };
 
-  // The user's message to the agents, however it was started: typed, or sent
-  // by a command such as /init. Settles when the turn it starts is over.
+  // The user's message to the agents, typed or sent from the queue. Settles
+  // when the turn it starts is over.
   const deliver = (msg: Parameters<Session['sendMessage']>[0], images: readonly ImageBlock[] = [], queuedMessage?: QueuedMessage) => {
     // Images sit where the draft placed them. The session stamps the
     // entry's seq when it enters the transcript.

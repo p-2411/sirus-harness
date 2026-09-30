@@ -784,7 +784,7 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
   function stopCancelledTask(state: SessionState, id: string): void {
     void stopTask(state, id).catch(() => {
       state.hooks.onUpdate({ type: 'notice', severity: 'warning', title: 'Background task could not be stopped',
-        description: `Use /tasks to stop ${id}.` });
+        description: `${id} may still be running.` });
     });
   }
 
@@ -1015,7 +1015,6 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
       setThinkingLevel: level => setThinkingLevel(state, level),
       fork: forked => fork(state, forked),
       steer: text => steer(state, text),
-      stopTask: id => stopTask(state, id),
       dispose,
     };
   }

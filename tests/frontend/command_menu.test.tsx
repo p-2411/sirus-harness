@@ -15,8 +15,8 @@ describe('command menu', () => {
 
     expect(lines).toHaveLength(6);
     expect(output).toContain('/model');
-    expect(output).toContain('/review');
-    expect(output).not.toContain('/agents');
+    expect(output).toContain('/agents');
+    expect(output).not.toContain('/mcp');
   });
 
   test('scrolls the six-command window to keep the selection visible', () => {
@@ -35,7 +35,7 @@ describe('command menu', () => {
 
     expect(lines).toHaveLength(6);
     expect(output).not.toContain('/model');
-    expect(output).toContain('› /status');
+    expect(output).toContain('› /mcp');
   });
 
   test('tags the vendors\' own commands and prefixes one a Sirus command shadows', () => {

@@ -33,9 +33,10 @@ export interface RosterOptions {
   // Whether the session's conversation has begun, for its default agent
   // (`AgentOptions.begun`).
   begun: () => boolean;
-  // The level a new session's default participant starts at: the user's
-  // default from /config when the session was made. Restored participants
-  // keep their own, and one added later reads the setting as it is then.
+  // The level a new session's default participant starts at: the default
+  // the user chose before a session's first message (keepAsDefault), as it
+  // was when the session was made. Restored participants keep their own,
+  // and one added later reads the setting as it is then.
   thinkingLevel?: ThinkingLevel;
 }
 
@@ -141,8 +142,8 @@ export class ParticipantRoster {
     return this.agents.map(agent => agent.toParticipant());
   }
 
-  // A participant added without a level starts at /config thinking's, as it
-  // is when it is added.
+  // A participant added without a level starts at the level new sessions
+  // start at, as it is when it is added.
   add(name: string, model: string, level: ThinkingLevel | undefined = loadSessionDefaults().thinkingLevel ?? undefined): void {
     const normalizedName = bareName(name);
     requireParticipantName(normalizedName);

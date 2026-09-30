@@ -1,19 +1,15 @@
 import { doctorCommandSpec } from './doctor/commands';
-import { tasksCommandSpec } from './tasks/commands';
 import { agentsCommandSpec, modelCommand, thinkingCommandSpec } from './agents/commands';
 import {
   loginCommandSpec,
   logoutCommandSpec,
   usageCommandSpec,
 } from './authentication/commands';
-import { configCommandSpec } from './config/commands';
 import { helpCommand } from './help/commands';
 import { memoryCommandSpec } from './memory/commands';
-import { initCommand, reviewCommand } from './project/commands';
-import { newCommand, resumeCommand, deleteCommand, forkCommand, exportCommand, copyCommand, clearCommand, compactCommandSpec, exitCommand, quitCommand, mcpCommandSpec, permissionsCommandSpec, renameCommand, statusCommandSpec } from './session/commands';
+import { newCommand, resumeCommand, deleteCommand, forkCommand, clearCommand, compactCommandSpec, exitCommand, quitCommand, mcpCommandSpec, permissionsCommandSpec, renameCommand, statusCommandSpec } from './session/commands';
 import { updateCommandSpec, versionCommandSpec } from './update/commands';
-import { rewindCommandSpec, undoCommandSpec } from './checkpoints/commands';
-import { imageCommandSpec } from './images/commands';
+import { rewindCommandSpec } from './checkpoints/commands';
 import { notifyCommandSpec } from './notifications/commands';
 import { rcCommandSpec } from './remote/commands';
 import { isAutoSendable } from '../agent_runtime/session/messageQueue';
@@ -48,24 +44,18 @@ export const commandRegistry: readonly CommandSpec[] = [
   clearCommand,
   compactCommandSpec,
   thinkingCommandSpec,
-  initCommand,
-  reviewCommand,
   statusCommandSpec,
   agentsCommandSpec,
-  tasksCommandSpec,
   mcpCommandSpec,
   loginCommandSpec,
   logoutCommandSpec,
   usageCommandSpec,
-  configCommandSpec,
   updateCommandSpec,
   versionCommandSpec,
   doctorCommandSpec,
   memoryCommandSpec,
   permissionsCommandSpec,
-  undoCommandSpec,
   rewindCommandSpec,
-  imageCommandSpec,
   notifyCommandSpec,
   rcCommandSpec,
   renameCommand,
@@ -73,8 +63,6 @@ export const commandRegistry: readonly CommandSpec[] = [
   resumeCommand,
   deleteCommand,
   forkCommand,
-  exportCommand,
-  copyCommand,
 
   helpCommand(() => commandRegistry),
   exitCommand,
@@ -85,25 +73,16 @@ export const commandRegistry: readonly CommandSpec[] = [
 // '/login gpt api' → { name: 'login', args: ['gpt', 'api'] }. The one place
 // that splits command text, so the input bar and the secret-menu path can't
 // drift apart in how they parse it. Words are split on any run of
-// whitespace; `rest` is everything after the name as it was typed, runs of
-// spaces and all.
-export function parseCommandLine(text: string): { name: string; args: string[]; rest: string } {
-  const trimmed = text.trim();
-  const words = trimmed.split(/\s+/);
-  const space = trimmed.search(/\s/);
-  return {
-    name: words[0].slice(1),
-    args: words.slice(1).filter(Boolean),
-    rest: space === -1 ? '' : trimmed.slice(space + 1),
-  };
+// whitespace.
+export function parseCommandLine(text: string): { name: string; args: string[] } {
+  const words = text.trim().split(/\s+/);
+  return { name: words[0].slice(1), args: words.slice(1).filter(Boolean) };
 }
 
 // A command of Sirus's written in a prompt, with the arguments it took.
 export interface PromptCommand {
   name: string;
   args: string[];
-  // What it took after its name, as typed (see CommandContext.argumentText).
-  argumentText: string;
   // `/name args` as typed, and where it sits in the prompt.
   text: string;
   start: number;
@@ -168,8 +147,8 @@ export function splitPrompt(
     const words = [...line.matchAll(/\S+/g)].map(word => ({ text: word[0], end: nameEnd + word.index + word[0].length }));
     const taken = spec.takes ? spec.takes(words.map(word => word.text), session) : spec.args ? undefined : 0;
     const end = taken === undefined ? text.trimEnd().length : taken === 0 ? nameEnd : words[taken - 1].end;
-    const { args, rest } = parseCommandLine(text.slice(start, end));
-    commands.push({ name: spec.name, args, argumentText: rest, text: text.slice(start, end), start, end });
+    const { args } = parseCommandLine(text.slice(start, end));
+    commands.push({ name: spec.name, args, text: text.slice(start, end), start, end });
     scanned = end;
   }
   // Sirus's commands inside the vendor command's arguments are still Sirus's.
@@ -286,7 +265,7 @@ export function isSirusCommand(text: string, nativeCommands: readonly NativeComm
 // /fast keep their existing immediate behavior without becoming Sirus specs.
 const IMMEDIATE_COMMAND_NAMES = new Set([
   'model', 'thinking', 'effort', 'fast', 'status', 'usage', 'mcp',
-  'config', 'permissions', 'agents', 'tasks',
+  'permissions', 'agents',
 ]);
 
 export function isImmediateCommand(text: string): boolean {

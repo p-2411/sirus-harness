@@ -248,8 +248,6 @@ export interface Runtime {
   // instead. Resolving means the text reached the turn, not that the turn
   // acted on it.
   steer(text: string): Promise<void>;
-  // Stops one background shell without cancelling the participant’s turn.
-  stopTask(id: string): Promise<boolean>;
   // Ends the process, or for a fork just its session, leaving the process up
   // for the runtime it was forked from. Idempotent.
   dispose(): void;

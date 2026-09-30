@@ -1,9 +1,8 @@
 import { describe, expect, mock, test } from 'bun:test';
 import type { Session } from '../../src/agent_runtime/session';
 import type { Checkpoint } from '../../src/checkpoints';
-import { rewindCommand, rewindMenuItems, undoCommand, undoMenuItems } from '../../src/commands/checkpoints/behavior';
-import { undoCommandSpec } from '../../src/commands/checkpoints/commands';
-import type { CommandCapabilities, CommandContext } from '../../src/commands/types';
+import { rewindCommand, rewindMenuItems } from '../../src/commands/checkpoints/behavior';
+import type { CommandCapabilities } from '../../src/commands/types';
 
 function checkpointSession() {
   const checkpoints: Checkpoint[] = [
@@ -41,16 +40,20 @@ describe('checkpoint commands', () => {
     expect(rewindMenuItems(['1'], session)!.filter(item => item.type === 'item').map(item => item.command)).toEqual([
       '/rewind 1 all', '/rewind 1 files', '/rewind 1 chat',
     ]);
-    expect(undoMenuItems([], session)![0]).toMatchObject({ label: 'Undo "second turn"' });
   });
 
-  test('undo targets the last turn and supports independently restoring files or chat', async () => {
+  // /rewind without a number is the last turn, as /undo was: `/rewind files`
+  // restores the files the last turn changed and keeps the chat.
+  test('/rewind without a number targets the last turn, restoring files, chat or both', async () => {
     const { session, checkpoints, rewind, capabilities, confirm } = checkpointSession();
-    await undoCommand('files', session, capabilities);
+    expect(rewindMenuItems(['files'], session)).toBeNull();
+    await rewindCommand(['files'], session, capabilities);
     expect(rewind).toHaveBeenLastCalledWith(checkpoints[1].id, { files: true, chat: false, approvedFiles: ['file.txt'] });
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Keep conflict: user.txt'));
-    await undoCommand('chat', session, capabilities);
+    await rewindCommand(['chat'], session, capabilities);
     expect(rewind).toHaveBeenLastCalledWith(checkpoints[1].id, { files: false, chat: true });
+    await rewindCommand([], session, capabilities);
+    expect(rewind).toHaveBeenLastCalledWith(checkpoints[1].id, { files: true, chat: true, approvedFiles: ['file.txt'] });
     await rewindCommand(['1'], session, capabilities);
     expect(rewind).toHaveBeenLastCalledWith(checkpoints[0].id, { files: true, chat: true, approvedFiles: ['file.txt'] });
   });
@@ -66,12 +69,9 @@ describe('checkpoint commands', () => {
 
   test('invalid arguments never trigger a restore', () => {
     const { session, rewind } = checkpointSession();
-    for (const args of [['0'], ['3'], ['1.5'], ['1', 'invalid'], ['1', 'files', 'extra']]) {
+    for (const args of [['0'], ['3'], ['1.5'], ['invalid'], ['1', 'invalid'], ['files', 'extra'], ['1', 'files', 'extra']]) {
       expect(() => rewindCommand(args, session)).toThrow('Usage: /rewind');
     }
-    const context: CommandContext = { session, signal: new AbortController().signal, notify: () => {} };
-    expect(() => undoCommandSpec.run(['invalid'], context)).toThrow('Usage: /undo');
-    expect(() => undoCommandSpec.run(['chat', 'extra'], context)).toThrow('Usage: /undo');
     expect(rewind).not.toHaveBeenCalled();
   });
 });

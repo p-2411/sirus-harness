@@ -77,7 +77,7 @@ function readTextFile(filePath: string): { text: string; bytes: number } {
     let text: string;
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, bytes)); }
     catch { throw new Error('File mentions require UTF-8 text.'); }
-    if (/[\x00-\x08\x0e-\x1f\x7f]/.test(text)) throw new Error('Binary files cannot be mentioned; attach images with /image.');
+    if (/[\x00-\x08\x0e-\x1f\x7f]/.test(text)) throw new Error('Binary files cannot be mentioned; paste an image to attach it.');
     return { text, bytes };
   } finally {
     closeSync(descriptor);

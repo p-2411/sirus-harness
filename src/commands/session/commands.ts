@@ -1,11 +1,8 @@
 import { compactCommand, mcpCommand, permissionsCommand, permissionsMenuItems, renameSession, statusCommand } from './behavior';
-import { writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { isMemoryAccessEnabled } from '../../agent_runtime/memory-access';
 import { parsePermissionMode } from '../../agent_runtime/permissions/policy';
 import { textOf } from '../../agent_runtime/types';
 import { generateSessionName } from '../../agent_runtime/session/naming';
-import { keyOf } from '../../agent_runtime/session/roster';
 import { notificationMode } from '../../frontend/terminal/notifications';
 import { takesOne, type CommandSpec } from '../types';
 
@@ -117,33 +114,5 @@ export const forkCommand: CommandSpec = {
   run: (_args, context) => {
     if (!context.openSession) throw new Error('/fork is not available here.');
     context.openSession(context.session.fork());
-  },
-};
-
-export const exportCommand: CommandSpec = {
-  name: 'export', args: '[path]', description: 'save this conversation as Markdown',
-  run: (args, context) => {
-    const session = context.session;
-    const path = resolve(session.getDirectory(), (context.argumentText ?? args.join(' ')) || `sirus-${Date.now()}.md`);
-    const messages = session.getMessages().filter(message => !message.hidden);
-    const body = messages.map(message => `## ${message.role === 'user' ? 'You' : message.participant ?? 'Assistant'}\n\n${textOf(message)}`).join('\n\n');
-    writeFileSync(path, `# ${session.getName()}\n\n${body}\n`, { flag: 'wx', mode: 0o600 });
-    return { kind: 'success', text: `Exported to ${path}.` };
-  },
-};
-
-// The last reply of the agent whose tab /copy is typed on, the default
-// agent's when no tab is named.
-export const copyCommand: CommandSpec = {
-  name: 'copy', description: 'copy the last reply to the clipboard',
-  run: (_args, context) => {
-    if (!context.copy) throw new Error('/copy is not available here.');
-    const [first] = context.session.getParticipants();
-    const tab = keyOf(context.participant ?? first.name);
-    const reply = context.session.getMessages().slice().reverse().find(message => message.role === 'assistant'
-      && keyOf(message.participant ?? first.name) === tab && !message.hidden && textOf(message).trim());
-    if (!reply) throw new Error('There is no reply to copy yet.');
-    context.copy(textOf(reply));
-    return { kind: 'success', text: 'Copied the last reply.' };
   },
 };

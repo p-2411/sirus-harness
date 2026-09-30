@@ -20,8 +20,8 @@ export function startFrontend(options: CliOptions): void {
 
   // Frame capture must see Ink's writes, so it wraps stdout before anything else.
   installFrameCapture();
-  // Interactive sessions snapshot their directory before each turn so /undo
-  // and /rewind can put it back.
+  // Interactive sessions snapshot their directory before each turn so
+  // /rewind can put it back.
   enableCheckpoints();
   // The app is a fixed full-screen frame, so the alternate screen costs nothing
   // and gives the user their previous terminal contents back on exit.

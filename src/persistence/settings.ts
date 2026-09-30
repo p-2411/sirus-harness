@@ -69,7 +69,8 @@ const settingsFileSchema = z.object({
   sirusModel: z.string().min(1).optional(),
   // When to send desktop notifications; absent means background only.
   notifications: z.enum(NOTIFICATION_PREFERENCES).optional(),
-  // What a new session starts in, from /config; absent means the built-in
+  // What a new session starts in, chosen before a session's first message
+  // (`keepAsDefault` in commands/agents); absent means the built-in
   // defaults. Sessions keep their own once created.
   permissionMode: z.enum(PERMISSION_MODES).optional(),
   thinkingLevel: z.enum(THINKING_LEVELS).optional(),

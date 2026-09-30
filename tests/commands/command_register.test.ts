@@ -17,7 +17,8 @@ import {
 } from '../../src/commands/registry';
 import { nativePrompt, rememberNativeCommands, type NativeCommand } from '../../src/agent_runtime/runtime/commands';
 import { nextPermissionMode } from '../../src/agent_runtime/permissions/policy';
-import { THINKING_LEVELS } from '../../src/agent_runtime/types';
+import { DEFAULT_PARTICIPANT, THINKING_LEVELS } from '../../src/agent_runtime/types';
+import { completions } from '../../src/remote/menus';
 import { loginMenuItems } from '../../src/commands/authentication/behavior';
 import { Session } from '../../src/agent_runtime/session';
 import { providerFor } from '../../src/agent_runtime/providers';
@@ -26,7 +27,7 @@ import { spawnDescription } from '../../src/agent_runtime/tools/agents';
 import { MODELS, VENDORS, rememberListedModels } from '../../src/agent_runtime/providers/catalog';
 import type { SubagentRun } from '../../src/agent_runtime/tools/subagents';
 import type { Feedback } from '../../src/commands/feedback';
-import { openSettings } from '../../src/persistence/settings';
+import { loadSessionDefaults, openSettings } from '../../src/persistence/settings';
 import { bindScriptedRuntime, textTurn, unbindRuntime } from '../support/runtime';
 import { backgroundTaskFrom, type BackgroundTask } from '../../src/agent_runtime/runtime/runtime';
 import { rememberModelFacts } from '../../src/agent_runtime/providers/catalog';
@@ -40,7 +41,6 @@ function runCommand(
   return executeCommand(command, args, {
     session,
     notify: () => {},
-    attachImage: () => {},
     exit: () => {},
     signal: new AbortController().signal,
   });
@@ -121,7 +121,7 @@ describe('matchCommands', () => {
     ]);
   });
 
-  test('sends Sirus\'s /init and /review, and a prefixed vendor command, in the words the participant reads', () => {
+  test('sends a vendor\'s own /init or /review, and a prefixed vendor command, in the words the participant reads', () => {
     const directory = mkdtempSync(join(tmpdir(), 'sirus-native-prompt-'));
     const previousDirectory = process.env.SIRUS_DATA_DIR;
     process.env.SIRUS_DATA_DIR = directory;
@@ -130,15 +130,19 @@ describe('matchCommands', () => {
         { name: 'review', description: 'Review changes', invocation: '/review' },
         { name: 'skill', description: 'A skill', invocation: '$skill' },
       ]);
-      rememberNativeCommands('claude', directory, [{ name: 'agents', description: 'Manage agents', invocation: '/agents' }]);
-      expect(nativePrompt('/init keep it short', 'claude', directory)).toStartWith('Set up this repository\'s agent instructions');
-      expect(nativePrompt('/init keep it short', 'claude', directory)).toEndWith('The user added: keep it short');
-      // Codex runs its own dedicated review; Claude gets Sirus's prompt.
+      rememberNativeCommands('claude', directory, [
+        { name: 'agents', description: 'Manage agents', invocation: '/agents' },
+        { name: 'init', description: 'Initialize a new CLAUDE.md file with codebase documentation', invocation: '/init' },
+      ]);
+      // Sirus has no /init or /review of its own: each is the vendor's, and a
+      // name the vendor does not offer reaches it as it was typed.
+      expect(nativePrompt('/init keep it short', 'claude', directory)).toBe('/init keep it short');
+      expect(nativePrompt('/init', 'gpt', directory)).toBe('/init');
       expect(nativePrompt('/review the parser', 'gpt', directory)).toBe('/review the parser');
-      expect(nativePrompt('/review', 'claude', directory)).toStartWith('Review the current code changes');
+      expect(nativePrompt('/review', 'claude', directory)).toBe('/review');
       expect(nativePrompt('/claude:agents list them', 'claude', directory)).toBe('/agents list them');
       expect(nativePrompt('/codex:skill go', 'gpt', directory)).toBe('$skill go');
-      expect(nativePrompt('/claude:init', 'claude', directory)).toBe('/claude:init');
+      expect(nativePrompt('/claude:init', 'claude', directory)).toBe('/init');
     } finally {
       if (previousDirectory === undefined) delete process.env.SIRUS_DATA_DIR;
       else process.env.SIRUS_DATA_DIR = previousDirectory;
@@ -172,53 +176,31 @@ describe('matchCommands', () => {
     }
   });
 
-  test('/init leaves CLAUDE.md importing the AGENTS.md the agent wrote', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'sirus-init-'));
-    try {
-      const session = new Session({ directory });
-      const sent: string[] = [];
-      const context = {
-        session, signal: new AbortController().signal, notify() {},
-        sendPrompt: async (text: string) => {
-          sent.push(text);
-          writeFileSync(join(directory, 'AGENTS.md'), '# Guide\n');
-        },
-      };
-      expect(await executeCommand('init', ['be', 'brief'], context)).toMatchObject({ kind: 'success' });
-      expect(sent).toEqual(['/init be brief']);
-      expect(readFileSync(join(directory, 'CLAUDE.md'), 'utf8')).toBe('@AGENTS.md\n');
-      // A CLAUDE.md the agent left without the import gets it at the top.
-      writeFileSync(join(directory, 'CLAUDE.md'), 'Claude-only notes.\n');
-      await executeCommand('init', [], context);
-      expect(readFileSync(join(directory, 'CLAUDE.md'), 'utf8')).toBe('@AGENTS.md\n\nClaude-only notes.\n');
-      expect(await executeCommand('init', [], context)).toEqual({ kind: 'success', text: 'AGENTS.md is written, and CLAUDE.md imports it.' });
-      rmSync(join(directory, 'AGENTS.md'));
-      expect(await executeCommand('init', [], { ...context, sendPrompt: async () => {} }))
-        .toMatchObject({ kind: 'warning', text: expect.stringContaining('did not write AGENTS.md') });
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
+  // The owner removed these as never used. The vendors' commands of the same
+  // names, Claude's /init and Codex's /review, keep their bare names, and a
+  // name no vendor offers reaches the agent as a message.
+  test('the removed commands are neither offered nor run by Sirus, in the terminal or on the phone', async () => {
+    const removed = ['tasks', 'init', 'review', 'undo', 'export', 'image', 'copy', 'config'];
+    const session = new Session();
+    const offered = matchCommands('/').map(match => match.name);
+    const phone = (await completions(session, DEFAULT_PARTICIPANT, '/', 1, new AbortController().signal))
+      .map(item => item.label.split(' ')[0]);
+    const help = (runCommand('help', []) as Feedback).text;
+    for (const name of removed) {
+      expect(offered).not.toContain(name);
+      expect(phone).not.toContain(`/${name}`);
+      expect(help).not.toMatch(new RegExp(`/${name}\\b`));
+      expect(splitPrompt(`/${name} the parser`, [], session)).toMatchObject({ commands: [], prompt: `/${name} the parser` });
+      expect(() => runCommand(name, [], session)).toThrow(`Unknown command: /${name}`);
     }
-  });
-
-  test('/init refuses a linked or non-regular CLAUDE.md without writing its target', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'sirus-init-safe-'));
-    const outside = mkdtempSync(join(tmpdir(), 'sirus-init-outside-'));
-    try {
-      writeFileSync(join(directory, 'AGENTS.md'), '# Guide\n');
-      const target = join(outside, 'notes.md');
-      writeFileSync(target, 'Keep this text.\n');
-      const claude = join(directory, 'CLAUDE.md');
-      symlinkSync(target, claude);
-      const context = { session: new Session({ directory }), signal: new AbortController().signal, notify() {}, sendPrompt: async () => {} };
-      await expect(executeCommand('init', [], context)).rejects.toThrow('regular file');
-      expect(readFileSync(target, 'utf8')).toBe('Keep this text.\n');
-      rmSync(claude);
-      mkdirSync(claude);
-      await expect(executeCommand('init', [], context)).rejects.toThrow('regular file');
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-      rmSync(outside, { recursive: true, force: true });
-    }
+    const vendors: NativeCommand[] = [
+      { name: 'init', description: 'Initialize a new CLAUDE.md file with codebase documentation', invocation: '/init', vendor: 'claude' },
+      { name: 'review', description: 'Review uncommitted changes', invocation: '/review', vendor: 'gpt' },
+    ];
+    expect(matchCommands('/ini', vendors).map(match => [match.name, match.vendor])).toEqual([['init', 'claude']]);
+    expect(matchCommands('/revi', vendors).map(match => [match.name, match.vendor])).toEqual([['review', 'codex']]);
+    expect(vendorCommandFor('/init be brief', vendors)).toMatchObject({ vendor: 'claude', args: 'be brief', reporting: false });
+    expect(vendorCommandFor('/review', vendors)).toMatchObject({ vendor: 'gpt', reporting: false });
   });
 });
 
@@ -360,6 +342,37 @@ describe('executeCommand', () => {
     expect(session.getModel()).toBe('gpt-6-sol');
     expect(openSettings().get('sirusModel')).toBe('gpt-6-sol');
     expect(other.getModel()).toBe('gpt-5.6-luna');
+  });
+
+  // The model's rule holds for the permission mode and the thinking level
+  // too: chosen before the first message, it is what new sessions start
+  // with; chosen later, it is that session's alone.
+  test('permission mode and thinking chosen in an empty session are what new sessions start with', () => {
+    signIn();
+    const draft = new Session();
+    runCommand('permissions', ['auto'], draft);
+    runCommand('thinking', ['high'], draft);
+    expect(draft.getPermissionMode()).toBe('auto');
+    expect(draft.getThinkingLevel()).toBe('high');
+    expect(loadSessionDefaults()).toEqual({ permissionMode: 'auto', thinkingLevel: 'high' });
+    // An agent added later starts at the saved level; its own level is not
+    // the default, as its model is not.
+    draft.addParticipant('reviewer', 'claude-sonnet-5');
+    expect(draft.getThinkingLevel('reviewer')).toBe('high');
+    runCommand('thinking', ['@reviewer', 'low'], draft);
+    expect(loadSessionDefaults().thinkingLevel).toBe('high');
+    runCommand('thinking', ['default'], draft);
+    expect(loadSessionDefaults().thinkingLevel).toBeNull();
+    runCommand('model', ['haiku', 'medium'], draft);
+    expect(loadSessionDefaults().thinkingLevel).toBe('medium');
+
+    const begun = new Session();
+    begun.append({ role: 'user', content: [{ type: 'text', text: 'Hello' }] });
+    runCommand('permissions', ['bypass'], begun);
+    runCommand('thinking', ['low'], begun);
+    expect(begun.getPermissionMode()).toBe('bypass');
+    expect(begun.getThinkingLevel()).toBe('low');
+    expect(loadSessionDefaults()).toEqual({ permissionMode: 'auto', thinkingLevel: 'medium' });
   });
 
   test('model command changes a named participant and accepts its @ prefix', () => {
@@ -571,47 +584,16 @@ describe('executeCommand', () => {
     expect(session.getName()).toBe('Fix session storage');
   });
 
-  test('export, copy, and fork preserve the source conversation', async () => {
+  test('fork preserves the source conversation', () => {
     const session = new Session({ name: 'Source', directory: settingsDirectory });
     session.append({ role: 'user', content: [{ type: 'text', text: 'Hello' }] });
     session.append({ role: 'assistant', content: [{ type: 'text', text: 'The reply.' }] });
-    runCommand('export', ['chat.md'], session);
-    expect(readFileSync(join(settingsDirectory, 'chat.md'), 'utf8')).toContain('## You\n\nHello\n\n## Assistant\n\nThe reply.');
-    executeCommand('export', ['my', 'notes.md'], {
-      session, signal: new AbortController().signal, notify() {}, argumentText: 'my  notes.md',
-    });
-    expect(readFileSync(join(settingsDirectory, 'my  notes.md'), 'utf8')).toContain('## You');
-    expect(statSync(join(settingsDirectory, 'my  notes.md')).mode & 0o777).toBe(0o600);
-    let copied = '';
     let fork: ReturnType<Session['fork']> | undefined;
-    const context = { session, signal: new AbortController().signal, notify() {}, copy(text: string) { copied = text; }, openSession(snapshot: ReturnType<Session['fork']>) { fork = snapshot; } };
-    executeCommand('copy', [], context);
-    executeCommand('fork', [], context);
-    expect(copied).toBe('The reply.');
+    executeCommand('fork', [], { session, signal: new AbortController().signal, notify() {}, openSession(snapshot) { fork = snapshot; } });
     expect(fork!.id).not.toBe(session.getId());
     expect(fork!.messages).toEqual(session.getMessages());
     fork!.messages[0].content = [];
     expect(session.getMessages()[0].content).toHaveLength(1);
-  });
-
-  // /copy is typed on one agent's tab and copies that agent's last reply.
-  test('/copy copies the last reply of the agent whose tab it is typed on', () => {
-    signIn();
-    const session = new Session({ name: 'Tabs', directory: settingsDirectory });
-    session.addParticipant('peer', 'claude-sonnet-5');
-    session.addParticipant('other', 'claude-sonnet-5');
-    session.append({ role: 'user', content: [{ type: 'text', text: 'Hello' }] });
-    session.append({ role: 'assistant', content: [{ type: 'text', text: 'Sirus reply.' }] });
-    session.append({ role: 'assistant', participant: 'peer', content: [{ type: 'text', text: 'Peer reply.' }] });
-    let copied = '';
-    const context = (participant?: string) => ({
-      session, participant, signal: new AbortController().signal, notify() {}, copy(text: string) { copied = text; },
-    });
-    executeCommand('copy', [], context('sirus'));
-    expect(copied).toBe('Sirus reply.');
-    executeCommand('copy', [], context('Peer'));
-    expect(copied).toBe('Peer reply.');
-    expect(() => executeCommand('copy', [], context('other'))).toThrow('no reply');
   });
 
   test('/delete requires confirmation', async () => {
@@ -631,9 +613,7 @@ describe('executeCommand', () => {
     expect(result.showIcon).toBe(false);
     expect(result.text).toContain('/help');
     expect(result.text).toContain('/rename [name]');
-    expect(result.text).toContain('/undo');
-    expect(result.text).toContain('/rewind');
-    expect(result.text).toContain('/image [path]');
+    expect(result.text).toContain('/rewind [n] [all|files|chat]');
     expect(result.text).toContain('/notify');
     expect(result.text).toContain('shift+enter');
     expect(result.text).toContain('switch session');
@@ -650,8 +630,8 @@ describe('executeCommand', () => {
     expect(() => runCommand('thinking', ['@sirus', 'high', 'extra'], session)).toThrow(listed('thinking'));
     expect(() => runCommand('notify', ['loud'], session)).toThrow(listed('notify'));
     expect(() => runCommand('notify', ['off', 'extra'], session)).toThrow(listed('notify'));
-    expect(() => runCommand('undo', ['everything'], session)).toThrow(listed('undo'));
-    expect(() => runCommand('undo', ['all', 'extra'], session)).toThrow(listed('undo'));
+    expect(() => runCommand('rewind', ['1', 'everything'], session)).toThrow(listed('rewind'));
+    expect(() => runCommand('rewind', ['all', 'extra'], session)).toThrow(listed('rewind'));
   });
 
   test('model command rejects unknown models', () => {
@@ -1344,7 +1324,7 @@ describe('background tasks', () => {
     expect(backgroundTaskFrom({ sessionUpdate: 'agent_message_chunk' })).toBeNull();
   });
 
-  test('/tasks separates participant task ids and routes stop to the chosen runtime', async () => {
+  test('a background task shows in the transcript of the agent that started it, once for each state', async () => {
     const models = ['tasks-owner-test', 'tasks-reviewer-test'];
     const task: BackgroundTask = { id: 'shell-1', name: 'sleep 20', state: 'running', canStop: true };
     const bindings = models.map(model => bindScriptedRuntime(model, (_input, emit) => {
@@ -1352,30 +1332,18 @@ describe('background tasks', () => {
       emit({ type: 'text', text: 'Started.' });
     }));
     const session = new Session({ id: 'tasks-routing', name: 'Tasks', model: models[0] });
+    const notices = (title: string) => session.getMessages().flatMap(entry => entry.content)
+      .filter(block => block.type === 'notice' && block.title.includes(title));
     try {
       session.addParticipant('reviewer', models[1]);
       await session.sendMessage({ role: 'user', content: [{ type: 'text', text: '@sirus @reviewer start' }] });
-      expect(session.getBackgroundTasks().map(task => task.participant)).toEqual(['sirus', 'reviewer']);
-      const menu = syncCommandMenu('tasks', [], session)!;
-      expect(menu).toHaveLength(2);
-      expect(menu.map(entry => entry.type === 'item' ? entry.command : '')).toEqual([
-        '/tasks @sirus shell-1', '/tasks @reviewer shell-1',
-      ]);
-      expect(syncCommandMenu('tasks', ['@reviewer', 'shell-1'], session)).toMatchObject([
-        { command: '/tasks stop @reviewer shell-1' },
-      ]);
-      expect(await runCommand('tasks', ['stop', '@reviewer', 'shell-1'], session)).toMatchObject({ kind: 'success' });
-      expect(bindings[0].runtimes[0].stoppedTasks).toEqual([]);
-      expect(bindings[1].runtimes[0].stoppedTasks).toEqual(['shell-1']);
-      bindings[0].starts[0].onUpdate({ type: 'async_task', task: { ...task, state: 'completed', canStop: false } });
-      expect(session.getBackgroundTasks().find(task => task.participant === 'sirus')?.state).toBe('completed');
-      expect(session.getNotice()?.notice.title).toContain('completed');
+      expect(notices('shell-1 running')).toHaveLength(2);
       bindings[0].starts[0].onUpdate({ type: 'async_task', task: { ...task, state: 'completed', canStop: false, outputFilePath: '/tmp/final' } });
-      expect(session.getMessages().flatMap(entry => entry.content).filter(block =>
-        block.type === 'notice' && block.title.includes('shell-1 completed'))).toHaveLength(1);
+      expect(session.getNotice()?.notice.title).toContain('completed');
+      expect(notices('shell-1 completed')).toEqual([expect.objectContaining({ description: 'Output: /tmp/final' })]);
+      bindings[0].starts[0].onUpdate({ type: 'async_task', task: { ...task, state: 'completed', canStop: false, summary: 'Done' } });
+      expect(notices('shell-1 completed')).toHaveLength(1);
       expect(JSON.stringify(session.toSnapshot())).toContain('shell-1 completed');
-      expect(await runCommand('tasks', ['stop', '@sirus', 'shell-1'], session)).toMatchObject({ kind: 'info' });
-      expect(bindings[0].runtimes[0].stoppedTasks).toEqual([]);
     } finally {
       await session.dispose();
       for (const model of models) unbindRuntime(model);

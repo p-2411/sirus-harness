@@ -131,47 +131,15 @@ export function nativeCommands(vendor: Vendor, directory: string): NativeCommand
   return (list?.commands ?? []).filter(command => !HIDDEN.has(command.name)).map(command => ({ ...command, vendor }));
 }
 
+
 // What a participant is sent for a prompt that opens with a `/command`: for
-// one of Sirus's own prompt commands its full prompt, for one of the
-// vendor's the vendor's own words (a Codex skill reads `$name`, and a vendor
-// prefix is dropped), and any other prompt as it is. `/review` is Codex's
-// own where the vendor has one, since it runs Codex's dedicated review.
+// one of the vendor's, the vendor's own words (a Codex skill reads `$name`,
+// and a vendor prefix is dropped), and any other prompt as it is.
 export function nativePrompt(text: string, vendor: Vendor, directory: string): string {
   const match = /^\/(\S+)/.exec(text);
   if (!match) return text;
-  const rest = text.slice(match[0].length);
   const prefixed = vendorPrefixed(match[1]);
   const name = prefixed?.vendor === vendor ? prefixed.name : match[1];
   const command = nativeCommands(vendor, directory).find(candidate => candidate.name === name);
-  if (!prefixed && match[1] === 'init') return promptWith(INIT_PROMPT, rest);
-  if (!prefixed && match[1] === 'review' && !command) return promptWith(REVIEW_PROMPT, rest);
-  return command ? command.invocation + rest : text;
+  return command ? command.invocation + text.slice(match[0].length) : text;
 }
-
-function promptWith(prompt: string, instructions: string): string {
-  const extra = instructions.trim();
-  return extra ? `${prompt}\n\nThe user added: ${extra}` : prompt;
-}
-
-// Sirus's `/init`: one instruction file both vendors follow. Codex reads
-// AGENTS.md and Claude Code reads CLAUDE.md, which can import another file
-// with an `@path` line, so AGENTS.md holds the instructions and CLAUDE.md
-// imports it. The command makes sure of the import once the turn is over.
-const INIT_PROMPT = `Set up this repository's agent instructions so every coding agent that works here, Codex and Claude Code alike, follows one file.
-
-Study the repository before writing anything: its README and docs, its build, lint and test configuration, its layout, and a sample of its source. Then write AGENTS.md in the current working directory as a concise guide (roughly 200 to 500 words) for an agent starting work here:
-- how to build, run, lint and test, including how to run a single test;
-- the architecture a newcomer needs several files to piece together, not a listing of every directory;
-- the conventions the code actually follows: naming, style, error handling, commit messages;
-- anything easy to get wrong here.
-State only what the repository shows; do not invent commands or generic advice.
-
-If AGENTS.md already exists, improve it rather than starting over. If a CLAUDE.md holds instructions, fold them into AGENTS.md, keeping anything that applies only to Claude Code in CLAUDE.md. Finally make sure CLAUDE.md exists beside it and its first line is \`@AGENTS.md\`, so Claude Code imports the same instructions.
-
-End with a short summary of what you wrote.`;
-
-// Sirus's `/review` for a vendor without one of its own: the working tree
-// against HEAD, the way Codex's `/review` reviews uncommitted changes.
-const REVIEW_PROMPT = `Review the current code changes in this repository: the uncommitted changes, staged and unstaged, and any untracked files, against HEAD. If there are none, review the most recent commit. Read the surrounding code as needed to judge them. Do not modify any files.
-
-Report the problems a careful reviewer would block on, most serious first: bugs, incorrect behaviour, regressions, security issues, missed edge cases, and changes that contradict the code around them. For each finding give the file and line, what is wrong, why it matters, and a concrete fix, marking it P0 (must fix) to P3 (nit). Leave out style preferences the codebase does not itself enforce. If you find nothing worth blocking on, say so plainly, then close with an overall verdict on whether the change is correct.`;

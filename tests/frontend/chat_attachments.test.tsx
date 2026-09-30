@@ -78,6 +78,13 @@ function createChat(session: Session) {
       stdin.write(input);
       await flush();
     },
+    // What a terminal sends for a paste or a dropped file: the text,
+    // bracketed.
+    async paste(text: string) {
+      await flush();
+      stdin.write(`\u001b[200~${text}\u001b[201~`);
+      await flush();
+    },
     async submit(text: string) {
       await flush();
       stdin.write(text);
@@ -111,7 +118,7 @@ describe('chat attachment lifecycle', () => {
     session.addParticipant('reviewer', testModel);
     const chat = createChat(session);
     try {
-      await chat.submit(`/image ${imagePath}`);
+      await chat.paste(imagePath);
       await chat.waitFor(() => storedImages().length === 1);
       await chat.press('Describe this');
       await chat.press('\x1b[C');
@@ -191,7 +198,7 @@ describe('chat attachment lifecycle', () => {
     const chat = createChat(session);
     let sentPath: string | undefined;
     try {
-      await chat.submit(`/image ${imagePath}`);
+      await chat.paste(imagePath);
       await chat.waitFor(() => storedImages().length > 0);
       expect(chat.output()).not.toContain('Attached image');
       expect(storedImages()).toHaveLength(1);
@@ -239,7 +246,7 @@ describe('chat attachment lifecycle', () => {
     let activeTurn: Promise<Message[]> | undefined;
     let sentPath: string | undefined;
     try {
-      await chat.submit(`/image ${imagePath}`);
+      await chat.paste(imagePath);
       await chat.waitFor(() => storedImages().length > 0);
       expect(chat.output()).not.toContain('Attached image');
       sentPath = storedImages()[0];
@@ -278,7 +285,7 @@ describe('chat attachment lifecycle', () => {
     session.append({ role: 'assistant', content: [{ type: 'text', text: 'Earlier reply' }] });
     const chat = createChat(session);
     try {
-      await chat.submit(`/image ${imagePath}`);
+      await chat.paste(imagePath);
       await chat.waitFor(() => storedImages().length > 0);
       expect(chat.output()).not.toContain('Attached image');
       await chat.press('draft ');
@@ -309,11 +316,11 @@ describe('chat attachment lifecycle', () => {
     try {
       // Terminal.app and iTerm2 escape a dropped path's spaces and add one
       // after it; others quote it.
-      await chat.submit('/image Screenshot\\ 2026-09-28\\ at\\ 10.00.00.png ');
+      await chat.paste('Screenshot\\ 2026-09-28\\ at\\ 10.00.00.png ');
       await chat.waitFor(() => storedImages().length === 1);
-      await chat.submit('/image \'two  spaces.png\'');
+      await chat.paste('\'two  spaces.png\'');
       await chat.waitFor(() => storedImages().length === 2);
-      await chat.submit('/image two  spaces.png');
+      await chat.paste('two  spaces.png');
       await chat.waitFor(() => storedImages().length === 3);
       expect(chat.output()).not.toContain('Could not read');
     } finally {
@@ -325,7 +332,7 @@ describe('chat attachment lifecycle', () => {
     const session = new Session({ name: 'Image only', directory, model: testModel, autoNamePending: true });
     const chat = createChat(session);
     try {
-      await chat.submit(`/image ${imagePath}`);
+      await chat.paste(imagePath);
       await chat.waitFor(() => storedImages().length > 0);
       expect(chat.output()).not.toContain('Attached image');
       await chat.press('\r');
@@ -339,7 +346,7 @@ describe('chat attachment lifecycle', () => {
   test('removes an unsent stored attachment when leaving the chat', async () => {
     const chat = createChat(new Session({ name: 'Unsent image', directory, model: testModel, autoNamePending: true }));
     try {
-      await chat.submit(`/image ${imagePath}`);
+      await chat.paste(imagePath);
       await chat.waitFor(() => storedImages().length > 0);
       expect(chat.output()).not.toContain('Attached image');
       expect(storedImages()).toHaveLength(1);

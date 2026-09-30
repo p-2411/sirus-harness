@@ -421,7 +421,33 @@ test('thinking runs immediately while other commands queue and can be taken back
   }
 });
 
+// With /undo gone, Esc twice on an empty draft is the way back: it opens
+// /rewind's picker, whose newest entry is the last turn.
+test('Esc twice on an empty draft opens the rewind picker', async () => {
+  const session = new Session();
+  const checkpoints = spyOn(session, 'getCheckpoints').mockReturnValue([
+    { id: '1'.repeat(40), seq: 0, summary: 'first turn', createdAt: Date.now() },
+    { id: '2'.repeat(40), seq: 2, summary: 'second turn', createdAt: Date.now() },
+  ]);
+  const chat = renderChat(session);
+  try {
+    await chat.flush();
+    await chat.type('\u001b');
+    await chat.type('\u001b');
+    await chat.waitFor('Rewind to before…');
+    expect(chat.output()).toContain('2. second turn');
+    expect(chat.output().indexOf('2. second turn')).toBeLessThan(chat.output().indexOf('1. first turn'));
+  } finally {
+    checkpoints.mockRestore();
+    await chat.close();
+    await session.dispose();
+  }
+});
+
 test('brief command confirmations expire without clearing newer feedback', async () => {
+  // Thinking chosen in an empty session, and /notify, are saved settings.
+  const previousDirectory = process.env.SIRUS_DATA_DIR;
+  process.env.SIRUS_DATA_DIR = mkdtempSync(join(tmpdir(), 'sirus-chat-feedback-'));
   const session = new Session();
   const chat = renderChat(session);
   try {
@@ -455,32 +481,11 @@ test('brief command confirmations expire without clearing newer feedback', async
   } finally {
     await chat.close();
     await session.dispose();
+    rmSync(process.env.SIRUS_DATA_DIR!, { recursive: true, force: true });
+    if (previousDirectory === undefined) delete process.env.SIRUS_DATA_DIR;
+    else process.env.SIRUS_DATA_DIR = previousDirectory;
   }
 }, 12000);
-
-test('/review keeps its selected recipient when instructions mention another agent', async () => {
-  bindScriptedRuntime('test-reviewer', async () => {});
-  const session = new Session();
-  session.addParticipant('reviewer', 'test-reviewer');
-  let addressed: readonly string[] | undefined;
-  const send = spyOn(session, 'sendMessage').mockImplementation(async draft => {
-    addressed = draft.to;
-    return [];
-  });
-  const chat = renderChat(session);
-  try {
-    await chat.flush();
-    await chat.type('/review Check @reviewer');
-    await chat.type('\r');
-    await chat.flush();
-    expect(addressed).toEqual(['sirus']);
-  } finally {
-    send.mockRestore();
-    await chat.close();
-    await session.dispose();
-    unbindRuntime('test-reviewer');
-  }
-});
 
 test.each(['\u001b[13;5u', '\u0018\u0013'])('Enter queues, Tab completes only, %j sends now, and Escape sends the remaining queue', async shortcut => {
   const model = 'test-chat-claude-input';

@@ -45,7 +45,7 @@ With only one connected provider, you can still complete the first task and requ
 
 A useful result is a change with relevant checks that you accept, or an explanation/review that helps you take a concrete next step. Two models agreeing is not proof of correctness. Read the diff and test output.
 
-If you want to restore the checkpoint before the latest turn, `/undo files` restores checkpointed files while keeping the chat. It can also overwrite your own edits made after that snapshot. It does not reverse external effects.
+If you want to restore the checkpoint before the latest turn, `/rewind files` restores checkpointed files while keeping the chat. It can also overwrite your own edits made after that snapshot. It does not reverse external effects.
 
 ## Tell us what happened
 

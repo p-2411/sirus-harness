@@ -9,7 +9,7 @@ import type { McpServerState } from '../../agent_runtime/runtime/runtime';
 import type { Participant } from '../../agent_runtime/agent';
 import { contextPercent, formatTokens, formatTurnUsage, type ContextUsage } from '../../agent_runtime/usage';
 import { SIRUS_VERSION } from '../../version';
-import { describeThinking } from '../agents/behavior';
+import { describeThinking, keepAsDefault } from '../agents/behavior';
 import { maskApiKey } from '../../agent_runtime/providers/sources';
 import type { Feedback } from '../feedback';
 import type { CommandMenuItem, CommandSession } from '../types';
@@ -157,7 +157,8 @@ export function permissionsMenuItems(): CommandMenuItem[] {
   }));
 }
 
-// Setting a mode says nothing: the status row shows it.
+// Setting a mode says nothing: the status row shows it. One set before the
+// conversation starts is the mode new sessions start in (keepAsDefault).
 export function permissionsCommand(mode: string | undefined, session: CommandSession): Feedback | void {
   if (mode === undefined) {
     const current = session.getPermissionMode();
@@ -169,4 +170,7 @@ export function permissionsCommand(mode: string | undefined, session: CommandSes
   const parsed = parsePermissionMode(mode);
   if (!parsed) throw new Error('Usage: /permissions [ask|auto|bypass]');
   session.setPermissionMode(parsed);
+  if (keepAsDefault(session, { permissionMode: parsed }) === false) {
+    return { kind: 'error', text: `Permission mode set to ${PERMISSION_MODE_NAMES[parsed]}, but the default could not be saved.` };
+  }
 }

@@ -122,9 +122,8 @@ export async function sendTyped(session: Session, participant: string, text: str
     if (entries?.length) return { said, picker: { command: command.name, entries }, ...(draft.prompt ? { draft: draft.prompt } : {}) };
     let progress: string | undefined;
     const outcome = await tracked(signal => Promise.resolve(executeCommand(command.name, args, {
-      session, participant, signal, argumentText: command.argumentText,
+      session, participant, signal,
       notify: text => { progress = text; },
-      sendPrompt: text => session.sendMessage(session.messageForParticipant({ role: 'user', to: [participant], content: [{ type: 'text', text }] }, participant)).then(() => undefined),
     })));
     if (outcome?.kind === 'error') throw new Error(outcome.text);
     const output = outcome ? outcome.text : progress;

@@ -23,7 +23,7 @@ const SCOPE_DESCRIPTIONS: Record<RewindScope, string> = {
 
 const LISTED_FILES = 5;
 
-export function parseRewindScope(value: unknown): RewindScope | null {
+function parseRewindScope(value: unknown): RewindScope | null {
   return value === 'all' || value === 'files' || value === 'chat' ? value : null;
 }
 
@@ -45,7 +45,7 @@ function checkpointNumber(session: CommandSession, value: string | undefined): C
   const checkpoints = requireCheckpoints(session);
   const number = Number(value);
   if (!/^\d+$/.test(value ?? '') || number < 1 || number > checkpoints.length) {
-    throw new Error(`Usage: /rewind <1-${checkpoints.length}> [all|files|chat]`);
+    throw new Error(`Usage: /rewind [1-${checkpoints.length}] [all|files|chat]`);
   }
   return checkpoints[number - 1];
 }
@@ -74,21 +74,13 @@ function scopeItems(heading: string, command: (scope: RewindScope) => string): C
   ];
 }
 
-// /undo alone asks what to restore; with a scope it runs. Without a
-// checkpoint there is no menu, and the command explains why.
-export function undoMenuItems(args: readonly string[], session: CommandSession): CommandMenuEntry[] | null {
-  if (args.length > 0) return null;
-  const checkpoints = session.getCheckpoints();
-  const last = checkpoints[checkpoints.length - 1];
-  if (!last) return null;
-  return scopeItems(`Undo "${last.summary}"`, scope => `/undo ${scope}`);
-}
-
 // /rewind alone lists the checkpoints, newest first; /rewind <n> asks what
-// to restore; /rewind <n> <scope> runs.
+// to restore; /rewind <n> <scope> runs, and so does /rewind <scope>, for the
+// last turn. Without a checkpoint there is no menu, and the command explains
+// why.
 export function rewindMenuItems(args: readonly string[], session: CommandSession): CommandMenuEntry[] | null {
   const checkpoints = session.getCheckpoints();
-  if (checkpoints.length === 0 || args.length > 1) return null;
+  if (checkpoints.length === 0 || args.length > 1 || parseRewindScope(args[0])) return null;
   if (args.length === 0) {
     return [
       { type: 'heading', key: 'checkpoints', label: 'Rewind to before…' },
@@ -159,14 +151,12 @@ async function rewindTo(checkpoint: Checkpoint, scope: RewindScope, session: Com
   return describeRewind(result);
 }
 
-export function undoCommand(scope: RewindScope, session: CommandSession, capabilities: CommandCapabilities = {}): Promise<Feedback> {
-  const checkpoints = requireCheckpoints(session);
-  return rewindTo(checkpoints[checkpoints.length - 1], scope, session, capabilities);
-}
-
+// A number names a checkpoint, and without one it is the last turn's.
 export function rewindCommand(args: readonly string[], session: CommandSession, capabilities: CommandCapabilities = {}): Promise<Feedback> {
-  const target = checkpointNumber(session, args[0]);
-  const parsed = parseRewindScope(args[1] ?? 'all');
-  if (!parsed || args.length > 2) throw new Error('Usage: /rewind <n> [all|files|chat]');
-  return rewindTo(target, parsed, session, capabilities);
+  const numbered = args.length > 0 && !parseRewindScope(args[0]);
+  const rest = numbered ? args.slice(1) : args;
+  const scope = parseRewindScope(rest[0] ?? 'all');
+  if (!scope || rest.length > 1) throw new Error('Usage: /rewind [n] [all|files|chat]');
+  const target = numbered ? checkpointNumber(session, args[0]) : requireCheckpoints(session).at(-1)!;
+  return rewindTo(target, scope, session, capabilities);
 }
