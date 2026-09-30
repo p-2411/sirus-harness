@@ -153,7 +153,7 @@ export type RuntimeUpdate =
   // The reasoning depths the vendor's effort option offers for the model the
   // session is on now, empty when it has no such option, and the one the
   // vendor picks for that model when nobody sets one, once the session has seen it.
-  | { type: 'efforts'; efforts: string[]; default?: string }
+  | { type: 'efforts'; efforts: string[]; default?: ThinkingLevel }
   // The MCP servers the vendor's harness has for this session and how each
   // connection stands, as Claude Code reports them at the start of a turn.
   | { type: 'mcp_servers'; servers: McpServerState[] }

@@ -850,8 +850,13 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     noteModelEffort(state);
     if (!selectOption(state.configOptions, 'model')) return null;
     const option = selectOption(state.configOptions, EFFORT_OPTION_IDS[options.vendor]);
+    const efforts = option ? selectValues(option) : [];
+    // The model's default is known only when the vendor names it as one of
+    // the levels. Claude, unset, stands on a row of its own ("default") that
+    // says nothing about the level; it is still the value that returns there.
     const modelDefault = modelEffortOf(state);
-    return { type: 'efforts', efforts: option ? selectValues(option) : [], ...(modelDefault ? { default: modelDefault } : {}) };
+    const known = offeredThinkingLevels(efforts)?.find(level => level === modelDefault);
+    return { type: 'efforts', efforts, ...(known ? { default: known } : {}) };
   }
 
   function noteModelEffort(state: SessionState): void {

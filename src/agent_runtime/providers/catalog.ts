@@ -1,5 +1,5 @@
 import { cachedJsonFile } from '../../persistence/atomicJson';
-import type { LimitPeriod } from '../types';
+import { parseThinkingLevel, type LimitPeriod, type ThinkingLevel } from '../types';
 
 // Every fact about the models and vendors Sirus can talk to. This module
 // imports nothing from the rest of the app but the cache its one file is
@@ -417,7 +417,9 @@ export interface ListedModel {
 // same tokens.
 export interface ModelFacts {
   efforts?: string[];
-  defaultEffort?: string;
+  // The level the model runs at when none is chosen, when the vendor has
+  // named it as a level.
+  defaultEffort?: ThinkingLevel;
   window?: number;
 }
 
@@ -467,7 +469,13 @@ const listedFile = cachedJsonFile<Listed>('listed-models.json', stored => {
     const asked = read.askedAt?.[vendor];
     if (typeof asked === 'number') listed.askedAt[vendor] = asked;
   }
-  for (const [id, value] of Object.entries(read.facts ?? {})) if (isModelFacts(value)) listed.facts[id] = value;
+  for (const [id, value] of Object.entries(read.facts ?? {})) {
+    if (!isModelFacts(value)) continue;
+    // Earlier versions kept Claude's unset "default" row as the default.
+    const { defaultEffort, ...facts } = value;
+    const level = parseThinkingLevel(defaultEffort);
+    listed.facts[id] = level ? { ...facts, defaultEffort: level } : facts;
+  }
   return listed;
 }, listed => ({ version: LISTED_FILE_VERSION, vendors: listed.byVendor, listedAt: listed.listedAt, askedAt: listed.askedAt, facts: listed.facts }));
 

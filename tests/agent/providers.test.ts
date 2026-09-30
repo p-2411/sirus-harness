@@ -123,6 +123,29 @@ test('model lists and facts another window writes are read, and kept by this win
   }
 });
 
+// A model's default is a thinking level. Sirus once kept Claude's unset
+// "default" row as one, which the status row then showed as the level.
+test('a model default kept before it had to be a level is read back as unknown', () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'sirus-listed-default-'));
+  const previous = process.env.SIRUS_DATA_DIR;
+  process.env.SIRUS_DATA_DIR = directory;
+  try {
+    writeFileSync(path.join(directory, 'listed-models.json'), JSON.stringify({
+      version: 1, vendors: {}, listedAt: {}, askedAt: {},
+      facts: {
+        sonnet: { efforts: ['default', 'low', 'high'], defaultEffort: 'default', window: 200_000 },
+        'gpt-5.6-terra': { efforts: ['low', 'medium'], defaultEffort: 'medium' },
+      },
+    }));
+    expect(modelFacts('sonnet')).toEqual({ efforts: ['default', 'low', 'high'], window: 200_000 });
+    expect(modelFacts('gpt-5.6-terra')).toEqual({ efforts: ['low', 'medium'], defaultEffort: 'medium' });
+  } finally {
+    if (previous === undefined) delete process.env.SIRUS_DATA_DIR;
+    else process.env.SIRUS_DATA_DIR = previous;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 describe('provider credentials', () => {
   let directory: string;
   let previousDataDirectory: string | undefined;

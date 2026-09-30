@@ -237,6 +237,60 @@ test('ACP leaves a session with no thinking level at its model’s default, and 
   }
 });
 
+// Claude's effort option, unset, stands on a "default" row rather than a
+// level: the model's default is not known, and the row is only the value
+// that puts the session back on it.
+test('ACP does not take Claude’s unset effort row for the model’s default level, and returns to it', async () => {
+  const adapter = `
+    import { createInterface } from 'node:readline';
+    const { buildEffortConfigOption } = await import(${JSON.stringify(claudeAdapterFile('session-effort.js'))});
+    const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\\n');
+    const models = [{ value: 'chosen', displayName: 'Chosen', description: '', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high'] }];
+    let effort;
+    const configOptions = () => [
+      { id: 'model', name: 'Model', type: 'select', currentValue: 'chosen', options: [{ value: 'chosen', name: 'Chosen' }] },
+      buildEffortConfigOption(models, 'chosen', effort, false),
+    ];
+    const efforts = [];
+    for await (const line of createInterface({ input: process.stdin })) {
+      const request = JSON.parse(line);
+      const reply = result => send({ id: request.id, result });
+      if (request.method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: {} });
+      else if (request.method === 'session/new') reply({ sessionId: 's', configOptions: configOptions() });
+      else if (request.method === 'session/set_config_option') {
+        if (request.params.configId === 'effort') { efforts.push(request.params.value); effort = request.params.value; }
+        reply({ configOptions: configOptions() });
+      } else if (request.method === 'session/prompt') {
+        send({ method: 'session/update', params: { sessionId: 's', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: JSON.stringify(efforts) } } } });
+        reply({ stopReason: 'end_turn' });
+      } else if (request.id !== undefined) reply({});
+    }
+  `;
+  const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
+    command: process.execPath, args: ['-e', adapter], env: { ...options.env }, mode: options.permissionMode,
+    modes: vendorModes(options.vendor), session: () => ({ mcpServers: [] }), forkNeedsResume: false,
+  }));
+  const updates: RuntimeUpdate[] = [];
+  let runtime: Runtime | undefined;
+  try {
+    runtime = await startAcpRuntime({
+      vendor: 'claude', model: 'chosen', directory: process.cwd(),
+      systemPrompt: '', env: { ...process.env }, mcpServer: null, permissionMode: 'auto',
+      onPermission: async () => ({ outcome: { outcome: 'cancelled' } }),
+      onUpdate: update => { updates.push(update); },
+    });
+    expect(updates.find(update => update.type === 'efforts')).toEqual({ type: 'efforts', efforts: ['default', 'low', 'medium', 'high'] });
+    await runtime.setThinkingLevel('high');
+    await runtime.setThinkingLevel(undefined);
+    await runtime.prompt({ text: 'Go', images: [] }, new AbortController().signal);
+    const text = updates.find(update => update.type === 'text');
+    expect(JSON.parse(text?.type === 'text' ? text.text : 'null')).toEqual(['high', 'default']);
+  } finally {
+    runtime?.dispose();
+    spec.mockRestore();
+  }
+});
+
 test.each([
   ['claude', 'resume'], ['claude', 'load'], ['gpt', 'resume'], ['gpt', 'load'],
 ] as const)('ACP %s %s reopens the recorded session without replaying its transcript', async (vendor, method) => {
