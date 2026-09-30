@@ -1071,7 +1071,7 @@ describe('Session model', () => {
       const notice = { type: 'notice' as const, severity: 'error', title: 'Configuration changed' };
       binding.starts[0].onUpdate(notice);
       unsubscribe();
-      expect(session.getNotice()).toEqual({ participant: 'sirus', notice });
+      expect(session.getNotice()).toEqual({ agents: [{ participant: 'sirus' }], notice });
       expect(changes).toBe(1);
       expect(session.getMessages()).toEqual(before);
       expect(session.toSnapshot()).not.toHaveProperty('notice');
@@ -2502,6 +2502,24 @@ describe('session-owned workers', () => {
       await second.dispose();
     }
   });
+});
+
+// A worker's notice is its own, whatever it is called: one named like a
+// participant does not put it on that participant's tab.
+test('a worker named like a participant keeps its notices to itself', async () => {
+  const binding = bindScriptedRuntime(testModel, textTurn('Done'));
+  const session = new Session({ id: 'worker-notice', name: 'Worker notice', model: testModel });
+  session.addParticipant('peer', testModel);
+  try {
+    await session.subagentHostFor('sirus')!.spawn('Work', { name: 'peer', runInBackground: false }, { callId: 'spawn' });
+    const [worker] = session.getWorkers();
+    // Between turns, as a vendor says something of its own accord.
+    const notice = { type: 'notice' as const, severity: 'warning', title: 'Worker trouble' };
+    binding.starts.find(isWorker)!.onUpdate(notice);
+    expect(session.getNotice()).toEqual({ agents: [{ subagent: worker!.id }], notice });
+  } finally {
+    await session.dispose();
+  }
 });
 
 test('named workers wait, interrupt, resume warm conversations, and recover from failure', async () => {

@@ -39,7 +39,8 @@ export function withIntroductions(text: string, introduced: readonly Mention[], 
 export interface TurnRunnerOptions {
   timeline: Timeline;
   roster: ParticipantRoster;
-  onPause(): void;
+  // The exchange stopped short; the agents whose turns it held back.
+  onPause(held: readonly SessionAgent[]): void;
 }
 
 // What a participant is prompted with: the user's own words on the first
@@ -136,7 +137,7 @@ export class TurnRunner {
       if (generation !== this.generation) throw new TurnCancelledError();
       if (this.rounds >= 8) {
         this.paused.push(...pending);
-        this.options.onPause();
+        this.options.onPause(pending.map(invocation => invocation.participant));
         break;
       }
       this.rounds++;

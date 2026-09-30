@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { SessionAgent, type AsideOutput, type RuntimeHost } from '../agent';
 import { isMemoryAccessEnabled } from '../memory-access';
-import { requestPermission } from '../permissions/approvals';
+import { requestPermission, type Requester } from '../permissions/approvals';
 import { requestAnswers } from '../permissions/questions';
 import { DEFAULT_PERMISSION_MODE } from '../permissions/policy';
 import { sirusPrompt } from '../prompt';
@@ -50,6 +50,14 @@ import { Timeline, type Draft } from './timeline';
 import { TurnRunner, withIntroductions, type Invocation } from './turnRunner';
 
 export type SessionStatus = 'idle' | 'working' | 'error';
+
+
+// A notice for the user, and the agents it concerns: its tab is theirs, and
+// a worker's is its owner's, as its approvals are.
+export interface SessionNotice {
+  agents: Requester[];
+  notice: NoticeBlock;
+}
 
 // What the constructor takes and what a snapshot holds: the session's input
 // shapes, and the one function that fills in every default.
@@ -228,7 +236,9 @@ export class Session {
   // The subagent model as it was given, read through `subagentModel` like a
   // participant's, since the vendors may since have renamed it.
   private chosenSubagentModel: string | null;
-  private notice: { participant: string; notice: NoticeBlock } | null = null;
+  // The notice to show, and the agents it is about, by who they are rather
+  // than what they are called: a worker may share a participant's name.
+  private notice: SessionNotice | null = null;
   // Drafts typed while a turn is active belong to the session, so switching
   // away and back does not discard them.
   private inputContent: string;
@@ -287,7 +297,7 @@ export class Session {
     const opening = options.notice
       ? { participant: this.roster.default.name, title: options.notice }
       : this.unavailableModel();
-    if (opening) this.notice = { participant: opening.participant, notice: { type: 'notice', severity: 'warning', title: opening.title } };
+    if (opening) this.notice = { agents: [{ participant: opening.participant }], notice: { type: 'notice', severity: 'warning', title: opening.title } };
     // A conversation stays on the model it began on, however it began.
     const holdOnceBegun = () => {
       if (this.roster.default.followsStartingModel && !this.isEmpty()) this.roster.default.holdModel();
@@ -302,7 +312,7 @@ export class Session {
     this.turns = new TurnRunner({
       timeline: this.timeline,
       roster: this.roster,
-      onPause: () => this.showNotice('Agent exchange paused after 8 rounds. Send a message to continue.'),
+      onPause: held => this.showNotice('Agent exchange paused after 8 rounds. Send a message to continue.', held.map(agent => agent.requester)),
     });
   }
 
@@ -367,8 +377,7 @@ export class Session {
       requestAnswers: (agent, request, signal) =>
         requestAnswers({ sessionId: this.id, requester: agent.requester }, request, signal),
       notice: (agent, notice) => {
-        const run = agent.subagentId ? this.getWorkers().find(candidate => candidate.id === agent.subagentId) : undefined;
-        this.notice = { participant: run ? workerName(run) : agent.subagentId ?? agent.name, notice };
+        this.notice = { agents: [agent.requester], notice };
         this.changes.notify();
       },
       subagentModel: () => this.subagentModel,
@@ -522,7 +531,7 @@ export class Session {
       const queueBusy = images.length > 0 || !isAutoSendable(messageText);
       if (busy.length > 0 && queueBusy) {
         this.queue.push(textOf(queued), images, queued.content, busy.map(target => target.name));
-        if (images.length > 0) this.showNotice('Images cannot be steered into a running turn. Message queued.');
+        if (images.length > 0) this.showNotice('Images cannot be steered into a running turn. Message queued.', busy.map(target => target.requester));
         else this.changes.notify();
         if (idle.length === 0) return this.timeline.entries();
       }
@@ -570,7 +579,7 @@ export class Session {
               content: queued.content, to: [target.name] });
           } else if (!isAbortError(error)) this.queue.push(textOf(queued), images, queued.content, [target.name]);
           if (isAbortError(error)) throw error;
-          this.showNotice(`@${target.name} could not accept steering. Message queued.`, target.name);
+          this.showNotice(`@${target.name} could not accept steering. Message queued.`, [target.requester]);
         }
       });
       const responding = async () => {
@@ -1001,8 +1010,8 @@ export class Session {
     this.changes.notify();
   }
 
-  private showNotice(title: string, participant: string = this.roster.default.name): void {
-    this.notice = { participant, notice: { type: 'notice', severity: 'info', title } };
+  private showNotice(title: string, agents: Requester[]): void {
+    this.notice = { agents, notice: { type: 'notice', severity: 'info', title } };
     this.changes.notify();
   }
 
@@ -1199,7 +1208,7 @@ export class Session {
       ?? null;
   }
 
-  getNotice(): { participant: string; notice: NoticeBlock } | null {
+  getNotice(): SessionNotice | null {
     return this.notice;
   }
 

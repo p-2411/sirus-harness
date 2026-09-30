@@ -289,6 +289,30 @@ describe('Session rounds', () => {
     }
   });
 
+  // The notice that an image waits is about the agent it waits for.
+  test('says on the busy agent’s tab that an image sent to it was queued', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const binding = bindScriptedRuntime(streamingModel, async (_input, emit) => {
+      emit({ type: 'text', text: 'Working' });
+      await gate;
+    });
+    bindScriptedRuntime(failingModel, (_input, emit) => { emit({ type: 'text', text: 'Idle' }); });
+    const image: ImageBlock = { type: 'image', path: '/tmp/test-image.png', mediaType: 'image/png', bytes: 12 };
+    const session = new Session({ name: 'Image for peer', model: failingModel });
+    session.addParticipant('peer', streamingModel);
+    const turn = session.sendMessage({ role: 'user', to: ['peer'], content: [{ type: 'text', text: 'Start' }] });
+    try {
+      await waitFor(() => binding.runtimes[0]?.prompts.length === 1);
+      await session.sendMessage({ role: 'user', to: ['peer'], content: [image, { type: 'text', text: 'Inspect this' }] });
+      expect(session.getNotice()).toMatchObject({ agents: [{ participant: 'peer' }], notice: { title: expect.stringContaining('Images cannot be steered') } });
+    } finally {
+      release();
+      await turn;
+      await session.dispose();
+    }
+  });
+
   test('queues images and vendor commands during a turn without attempting steering', async () => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
@@ -390,6 +414,20 @@ describe('Session rounds', () => {
     expect(session.getQueuedMessages().map(item => item.text)).toEqual(['Elsewhere']);
     expect(session.takeQueuedMessages([first!.id])).toEqual([]);
     await session.dispose();
+  });
+
+  // The pause is about the agent whose turn it held back, here @peer.
+  test('says on the held agent’s tab that an exchange paused', async () => {
+    bindScriptedRuntime(streamingModel, (_input, emit) => { emit({ type: 'text', text: '@peer continue' }); });
+    bindScriptedRuntime(failingModel, (_input, emit) => { emit({ type: 'text', text: '@sirus continue' }); });
+    const session = new Session({ name: 'Held agent', model: streamingModel });
+    session.addParticipant('peer', failingModel);
+    try {
+      await session.sendMessage({ role: 'user', to: ['peer'], content: [{ type: 'text', text: 'Start' }] });
+      expect(session.getNotice()).toMatchObject({ agents: [{ participant: 'peer' }], notice: { title: expect.stringContaining('paused after 8 rounds') } });
+    } finally {
+      await session.dispose();
+    }
   });
 
   test('pauses an autonomous exchange after eight rounds and resumes pending handoffs on user input', async () => {

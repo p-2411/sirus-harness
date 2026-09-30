@@ -43,10 +43,12 @@ import { commandArgs, commandsWait, queueDraft, queueInput, routeInput, splitDra
 import { participantColorMap, type ParticipantColors } from '../MentionText';
 import { isAbortError, TurnCancelledError } from '../../abort';
 import {
+  describeRequester,
   getPermissionsVersion,
   pendingApprovals,
   resolveApproval,
   subscribePermissions,
+  type Requester,
 } from '../../agent_runtime/permissions/approvals';
 import {
   getQuestionsVersion,
@@ -390,13 +392,19 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
     }
     repaintView();
   };
+  // A notice shows on the tab of the agent it concerns, a worker's on its
+  // owner's, as their approvals do.
+  const belongsToSelected = (requester: Requester) =>
+    'participant' in requester ? requester.participant === selected
+      : currSession.getWorkers().find(worker => worker.id === requester.subagent)?.owner === selected;
   const notice = currSession.getNotice();
   useEffect(() => {
-    if (!notice || notice.participant !== selected) return;
+    const concerned = notice?.agents.find(belongsToSelected);
+    if (!notice || !concerned) return;
     const { severity, title, description } = notice.notice;
     setFeedback({
       kind: severity === 'error' || severity === 'warning' ? severity : 'info',
-      text: `@${notice.participant}: ${singleLine([title, description].filter(Boolean).join(' · '))}`,
+      text: `${describeRequester(concerned)}: ${singleLine([title, description].filter(Boolean).join(' · '))}`,
     });
   }, [notice, selected]);
   const panelFeedback = feedback?.panel ? feedback : null;
@@ -453,9 +461,6 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
   useSyncExternalStore(subscribePermissions, getPermissionsVersion);
   // A question an agent asks waits behind the approvals.
   useSyncExternalStore(subscribeQuestions, getQuestionsVersion);
-  const belongsToSelected = (requester: { participant: string } | { subagent: string }) =>
-    'participant' in requester ? requester.participant === selected
-      : currSession.getWorkers().find(worker => worker.id === requester.subagent)?.owner === selected;
   const allApprovals = pendingApprovals(currSession.getId());
   const allQuestions = pendingQuestions(currSession.getId());
   const approvals = allApprovals.filter(request => belongsToSelected(request.requester));

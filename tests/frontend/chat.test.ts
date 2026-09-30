@@ -707,6 +707,32 @@ test('notices between turns appear as input feedback without adding transcript e
   }
 });
 
+// A worker's notice shows where its approvals do: on its owner's tab, under
+// the worker's own name, never on a participant's that it happens to share.
+test('a worker’s notice shows on its owner’s tab, not on a participant’s of the same name', async () => {
+  const model = 'test-chat-worker-notice';
+  const binding = bindScriptedRuntime(model, (_input, emit) => { emit({ type: 'text', text: 'Ready.' }); });
+  const session = new Session({ name: 'Worker notice', model });
+  session.addParticipant('peer', model);
+  await session.subagentHostFor('sirus')!.spawn('Work', { name: 'peer', runInBackground: false }, { callId: 'spawn' });
+  const chat = renderChat(session);
+  try {
+    session.selectParticipant('peer');
+    await chat.flush();
+    const worker = binding.starts.find(options => options.systemPrompt.includes('You are a Sirus subagent'))!;
+    worker.onUpdate({ type: 'notice', severity: 'warning', title: 'Worker trouble' });
+    await chat.flush();
+    expect(chat.output()).not.toContain('Worker trouble');
+    session.selectParticipant('sirus');
+    await chat.flush();
+    expect(chat.output()).toContain('! peer (@sirus): Worker trouble');
+  } finally {
+    await chat.close();
+    await session.dispose();
+    unbindRuntime(model);
+  }
+});
+
 test('the approval prompt keeps the choice the arrows moved to while the chat renders again', async () => {
   const session = new Session();
   const chat = mountChat(session);
