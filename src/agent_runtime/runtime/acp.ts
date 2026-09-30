@@ -131,14 +131,23 @@ function listedModelsIn(options: readonly SessionConfigOption[]): ListedModel[] 
     .map(choice => ({ id: choice.value, description: vendorWords(choice) }));
 }
 
-// A model in the vendor's words: its name for the model, then what it says
-// the model is for. An alias such as `sonnet` says which release it is only
-// in the name ("Sonnet 5.5"), which Claude Code sends apart from the
-// description for a signed-in account and at the head of it without one.
+// A model in the vendor's words: its name for the model, where the name says
+// something the id does not, then what it says the model is for. An alias
+// such as `sonnet` says which release it is only in the name ("Sonnet 5.5"),
+// which Claude Code sends apart from the description for a signed-in account
+// and at the head of it without one; codex-acp's name is its id again ("6
+// Luna" for `gpt-6-luna`).
 function vendorWords(choice: { value: string; name: string; description?: string | null }): string {
   const description = choice.description ?? '';
-  if (!choice.name || choice.name === choice.value || description.startsWith(choice.name)) return description || choice.name;
+  if (!namesMoreThanId(choice.name, choice.value) || description.startsWith(choice.name)) return description;
   return description ? `${choice.name} · ${description}` : choice.name;
+}
+
+// Whether a name has a word its id lacks, whatever the case and separators.
+function namesMoreThanId(name: string, id: string): boolean {
+  const words = (text: string) => text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const idWords = new Set(words(id));
+  return words(name).some(word => !idWords.has(word));
 }
 
 function selectValues(option: SelectOption): string[] {

@@ -237,6 +237,51 @@ test('ACP leaves a session with no thinking level at its model’s default, and 
   }
 });
 
+// A vendor's name for a model leads its description only where it says
+// something the id does not: Claude's `sonnet` is "Sonnet 5.5", while
+// codex-acp's name for `gpt-6-luna` is the id again ("6 Luna", as its
+// formatModelDisplayName makes it).
+test('ACP puts a model’s name before its description only when the name says more than the id', async () => {
+  const adapter = `
+    import { createInterface } from 'node:readline';
+    const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\\n');
+    const configOptions = [{ id: 'model', name: 'Model', type: 'select', currentValue: 'gpt-6-luna', options: [
+      { value: 'gpt-6-luna', name: '6 Luna', description: 'Fast and light.' },
+      { value: 'gpt-6-sol', name: '6 Sol', description: null },
+      { value: 'sonnet', name: 'Sonnet 5.5', description: 'For everyday tasks.' },
+    ] }];
+    for await (const line of createInterface({ input: process.stdin })) {
+      const request = JSON.parse(line);
+      const reply = result => send({ id: request.id, result });
+      if (request.method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: {} });
+      else if (request.method === 'session/new') reply({ sessionId: 's', configOptions });
+      else if (request.id !== undefined) reply({ configOptions });
+    }
+  `;
+  const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
+    command: process.execPath, args: ['-e', adapter], env: { ...options.env }, mode: options.permissionMode,
+    modes: vendorModes(options.vendor), session: () => ({ mcpServers: [] }), forkNeedsResume: false,
+  }));
+  const updates: RuntimeUpdate[] = [];
+  let runtime: Runtime | undefined;
+  try {
+    runtime = await startAcpRuntime({
+      vendor: 'gpt', model: 'gpt-6-luna', directory: process.cwd(),
+      systemPrompt: '', env: { ...process.env }, mcpServer: null, permissionMode: 'auto',
+      onPermission: async () => ({ outcome: { outcome: 'cancelled' } }),
+      onUpdate: update => { updates.push(update); },
+    });
+    expect(updates.find(update => update.type === 'models')).toEqual({ type: 'models', models: [
+      { id: 'gpt-6-luna', description: 'Fast and light.' },
+      { id: 'gpt-6-sol', description: '' },
+      { id: 'sonnet', description: 'Sonnet 5.5 · For everyday tasks.' },
+    ] });
+  } finally {
+    runtime?.dispose();
+    spec.mockRestore();
+  }
+});
+
 // Claude's effort option, unset, stands on a "default" row rather than a
 // level: the model's default is not known, and the row is only the value
 // that puts the session back on it.
