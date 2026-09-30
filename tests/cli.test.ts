@@ -7,7 +7,7 @@ import { join } from 'path';
 import { parseCliArguments, resolveResumeSelection, runCli, runPrint } from '../src/cli';
 import packageManifest from '../package.json';
 import { Session, type SessionSnapshot } from '../src/agent_runtime/session';
-import { deleteSessionSnapshot, loadSessionRevision, loadSessionSnapshots, saveSessionSnapshot } from '../src/persistence/sessions';
+import { SavedSession, deleteSessionSnapshot, loadSessionRevision, loadSessionSnapshots, saveSessionSnapshot } from '../src/persistence/sessions';
 import { holdsSession } from '../src/persistence/sessionOwners';
 import * as owners from '../src/persistence/sessionOwners';
 import { otherWindow } from './support/window';
@@ -80,15 +80,15 @@ describe('sirus CLI', () => {
       id, name, directory, updatedAt, participants: [{ name: 'sirus', model: 'gpt-6-sol' }],
       defaultModel: { name: 'sirus', model: 'gpt-6-sol' }, messages: [],
     });
-    const snapshots = [snapshot('abc-1', 'Fix build', '/one', 10), snapshot('def-2', 'Fix tests', '/two', 30),
-      snapshot('ghi-3', 'New feature', '/one', 20)];
+    const sessions = [snapshot('abc-1', 'Fix build', '/one', 10), snapshot('def-2', 'Fix tests', '/two', 30),
+      snapshot('ghi-3', 'New feature', '/one', 20)].map(item => new SavedSession(item, 'revision'));
     const options = { directory: '/one', continueSession: true, resume: null };
-    expect(resolveResumeSelection(snapshots, options)?.id).toBe('ghi-3');
-    expect(resolveResumeSelection(snapshots, { ...options, directory: '/empty' })).toBeNull();
-    const resume = (query: string) => resolveResumeSelection(snapshots, { ...options, continueSession: false, resume: query });
-    expect(resume('def-2')?.name).toBe('Fix tests');
-    expect(resume('FIX BUILD')?.id).toBe('abc-1');
-    expect(resume('ghi')?.name).toBe('New feature');
+    expect(resolveResumeSelection(sessions, options)?.getId()).toBe('ghi-3');
+    expect(resolveResumeSelection(sessions, { ...options, directory: '/empty' })).toBeNull();
+    const resume = (query: string) => resolveResumeSelection(sessions, { ...options, continueSession: false, resume: query });
+    expect(resume('def-2')?.getName()).toBe('Fix tests');
+    expect(resume('FIX BUILD')?.getId()).toBe('abc-1');
+    expect(resume('ghi')?.getName()).toBe('New feature');
     expect(resume('') === null).toBe(true);
     expect(() => resume('Fix')).toThrow('Several sessions');
     expect(() => resume('unknown')).toThrow('No session matches');
@@ -237,9 +237,14 @@ describe('sirus CLI', () => {
     const file = join(directory, 'sessions', 'session-damaged.json');
     mkdirSync(join(directory, 'sessions'), { recursive: true });
     writeFileSync(file, '{ not json');
+    // One asked for by the name its file still gives it, as the sidebar lists it.
+    const named = join(directory, 'sessions', 'session-named.json');
+    writeFileSync(named, JSON.stringify({ id: 'named', name: 'Written by a newer build', version: 99 }));
     try {
       await expect(runPrint(parseCliArguments(['-p', '--model', model, '--resume', 'damaged', 'next'], directory), 'next', () => {}))
         .rejects.toThrow(`session-damaged.json can't be opened. Its contents are not a session this Sirus can read`);
+      await expect(runPrint(parseCliArguments(['-p', '--model', model, '--resume', 'newer build', 'next'], directory), 'next', () => {}))
+        .rejects.toThrow(`Written by a newer build can't be opened. Its contents are not a session this Sirus can read`);
       expect(turns).toBe(0);
       expect(holdsSession('damaged')).toBe(false);
       expect(readFileSync(file, 'utf8')).toBe('{ not json');

@@ -7,7 +7,7 @@ import * as childProcess from 'node:child_process';
 import stripAnsi from 'strip-ansi';
 import stringWidth from 'string-width';
 import * as updater from '../../src/updater';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { Session } from '../../src/agent_runtime/session';
@@ -15,7 +15,7 @@ import * as naming from '../../src/agent_runtime/session/naming';
 import { providerFor } from '../../src/agent_runtime/providers';
 import { asSignedIn, bindScriptedRuntime, signInToVendors, textTurn, unbindRuntime } from '../support/runtime';
 import { isAbortError } from '../../src/abort';
-import App, { REFRESH_MS, createWorkspace, nextSessionName, startSession } from '../../src/frontend/app';
+import App, { REFRESH_MS, createWorkspace, nextSessionName, selectedOf, startSession } from '../../src/frontend/app';
 import { changeModel } from '../../src/commands/agents/behavior';
 import { rememberListedModels } from '../../src/agent_runtime/providers/catalog';
 import { openSettings } from '../../src/persistence/settings';
@@ -901,7 +901,7 @@ describe('app workspace startup', () => {
 
     expect(workspace.sessions).toHaveLength(0);
     expect(workspace.saved).toEqual([listed]);
-    expect(workspace.selectedSession).toBeNull();
+    expect(workspace.screen).toBeNull();
     expect(workspace.draftSession.getDirectory()).toBe('/projects/current');
     expect(workspace.draftSession.isEmpty()).toBe(true);
   });
@@ -913,7 +913,7 @@ describe('app workspace startup', () => {
     const started = startSession(workspace, workspace.draftSession, '/projects/current');
 
     expect(started.sessions).toEqual([workspace.draftSession]);
-    expect(started.selectedSession).toBe(workspace.draftSession);
+    expect(selectedOf(started)).toBe(workspace.draftSession);
     expect(started.draftSession).not.toBe(workspace.draftSession);
     expect(started.draftSession.isEmpty()).toBe(true);
   });
@@ -942,11 +942,11 @@ describe('app workspace startup', () => {
       workspace.draftSession.append({ role: 'user', content: [{ type: 'text', text: 'Hello' }] });
       changeModel('sirus', 'haiku', workspace.draftSession);
       const started = startSession(workspace, workspace.draftSession, '/projects/current');
-      expect(started.selectedSession?.getModel()).toBe('claude-haiku-4-5');
+      expect(selectedOf(started)?.getModel()).toBe('claude-haiku-4-5');
       expect(started.draftSession.getModel()).toBe('gpt-6-sol');
       saveSessionSnapshots(
         started.sessions.filter(s => !s.isEmpty()).map(s => s.toSnapshot()),
-        started.selectedSession!.getId(),
+        selectedOf(started)!.getId(),
       );
       const saved = loadSessionSnapshots();
       const restored = createWorkspace(loadSavedSessions().sessions, '/projects/current');
@@ -960,14 +960,14 @@ describe('app workspace startup', () => {
 
 // The window as a person at the terminal sees it, with the sessions in the
 // data directory as they are when it starts.
-function mountApp(directory: string, resume: string | null = null, prompt: string | null = null) {
+function mountApp(directory: string, resume: string | null = null, prompt: string | null = null, options: Partial<CliOptions> = {}) {
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
   const stdout = Object.assign(new PassThrough(), { columns: 120, rows: 40 });
   let screen = '';
   stdout.on('data', chunk => { const frame = stripAnsi(chunk.toString()); if (frame.trim()) screen = frame; });
   const startup: CliOptions = {
     directory, help: false, version: false, continueSession: false, resume,
-    prompt, print: false, model: null, permissionMode: null,
+    prompt, print: false, model: null, permissionMode: null, ...options,
   };
   const app = render(createElement(App, { launchDirectory: directory, startup }), {
     stdin: stdin as unknown as NodeJS.ReadStream, stdout: stdout as unknown as NodeJS.WriteStream,
@@ -1415,9 +1415,10 @@ describe('session ownership in a window', () => {
       await window.press('\r');
       await until(() => holdsSession(second.id), 'Second to open');
       const sessions = join(directory, 'sessions');
-      // Files can be opened in it but it cannot be listed, or it can be
-      // listed but nothing in it can be looked at.
-      for (const mode of [0o300, 0o400]) {
+      // It can be listed but nothing in it can be looked at: each session is
+      // left as it was, and there is nothing to say.
+      // Files can be opened in it but it cannot be listed: that is said.
+      for (const mode of [0o400, 0o300]) {
         chmodSync(sessions, mode);
         try {
           await refresh.look();
@@ -1425,7 +1426,9 @@ describe('session ownership in a window', () => {
         } finally {
           chmodSync(sessions, 0o700);
         }
-        expect(window.screen()).toContain('Could not refresh sessions');
+        if (mode === 0o300) expect(window.screen()).toContain('Could not refresh sessions');
+        else expect(window.screen()).not.toContain('Could not refresh sessions');
+        expect(window.screen()).toContain('First');
         await refresh.look();
         await window.flush();
         expect(holdsSession(first.id)).toBe(true);
@@ -1515,6 +1518,130 @@ describe('session ownership in a window', () => {
       expect(window.screen()).not.toContain('can\'t be opened');
       expect(window.screen()).not.toContain('✕');
     } finally {
+      window.close();
+      refresh.restore();
+    }
+  });
+
+  scenario('says it saves a session again once the mended file of one it stopped saving is opened', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    saveSessionSnapshots([mine], null);
+    const file = join(directory, 'sessions', 'session-mine.json');
+    const refresh = holdRefresh();
+    const window = mountApp(directory, mine.id);
+    try {
+      await window.flush();
+      writeFileSync(file, '{ not json');
+      await window.press('x');
+      await until(() => window.screen().includes('can\'t be opened'), 'why Mine cannot be opened to show');
+      expect(window.screen()).toContain('stopped saving');
+      writeFileSync(file, JSON.stringify(mine));
+      await refresh.look();
+      await until(() => holdsSession(mine.id) && window.screen().includes('Mine history'), 'the mended session to open');
+      await window.flush();
+      expect(window.screen()).not.toContain('stopped saving');
+      expect(window.screen()).toContain('Mine was read again');
+    } finally {
+      window.close();
+      refresh.restore();
+    }
+  });
+
+  scenario('a session file it cannot look at stays listed as it was, and the rest of the look goes on', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    const looped = snapshotOf('looped', 'Looped');
+    const other = snapshotOf('other', 'Other');
+    saveSessionSnapshots([mine, looped, other], null);
+    const refresh = holdRefresh();
+    const window = mountApp(directory, mine.id);
+    try {
+      await window.flush();
+      expect(window.screen()).toContain('Looped');
+      // A link to itself: looking at it fails, with ELOOP.
+      const file = join(directory, 'sessions', 'session-looped.json');
+      rmSync(file);
+      symlinkSync(file, file);
+      expect(saveSessionSnapshot({ ...other, name: 'Other, renamed' })).toHaveProperty('revision');
+      await refresh.look();
+      await window.flush();
+      expect(window.screen()).not.toContain('Could not refresh');
+      expect(window.screen()).toContain('Other, renamed');
+      expect(window.screen()).toContain('Looped');
+    } finally {
+      window.close();
+      refresh.restore();
+    }
+  });
+
+  scenario('--continue goes on with the latest session it can open, passing over one it cannot', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    saveSessionSnapshots([mine], null);
+    // Newer, in this project, and written by a build this one cannot read.
+    writeFileSync(join(directory, 'sessions', 'session-newer.json'),
+      JSON.stringify({ ...snapshotOf('newer', 'Newer'), permissionMode: 'from-a-newer-build', updatedAt: Date.now() + 60_000 }));
+    // Nothing says where this one was.
+    writeFileSync(join(directory, 'sessions', 'session-broken.json'), '{ not json');
+    const refresh = holdRefresh();
+    const window = mountApp(directory, null, null, { continueSession: true });
+    try {
+      await until(() => holdsSession(mine.id) && window.screen().includes('Mine history'), 'Mine to be continued');
+      expect(window.screen()).not.toContain('can\'t be opened');
+    } finally {
+      window.close();
+      refresh.restore();
+    }
+  });
+
+  scenario('a draft the phone sent a first message to is kept without taking the place of why a session cannot be opened', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    saveSessionSnapshots([mine], null);
+    writeFileSync(join(directory, 'sessions', 'session-broken.json'), '{ not json');
+    // Signed in, so the draft has a model to begin a conversation on.
+    rememberListedModels('gpt', [{ id: SESSION_MODEL, description: '' }]);
+    providerFor('gpt').sources.addApiKey('test-openai-key');
+    const serve = spyOn(remote, 'syncRemoteSessions').mockImplementation(() => () => {});
+    const refresh = holdRefresh();
+    const window = mountApp(directory, 'broken');
+    try {
+      await until(() => window.screen().includes('can\'t be opened'), 'why the session cannot be opened to show');
+      // The window runs its own sessions and the draft, the draft last.
+      const draft = (serve.mock.calls.at(-1)![0] as Session[]).at(-1)!;
+      draft.setRemote(true);
+      draft.append({ role: 'user', content: [{ type: 'text', text: 'From the phone' }] });
+      await window.flush();
+      expect((serve.mock.calls.at(-1)![0] as Session[]).map(session => session.getId())).toContain(draft.getId());
+      expect(window.screen()).toContain('can\'t be opened');
+      expect(window.screen()).not.toContain('From the phone');
+    } finally {
+      window.close();
+      serve.mockRestore();
+      refresh.restore();
+    }
+  });
+
+  scenario('says a session on screen was deleted in the same words whether or not its file could be opened', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    const theirs = snapshotOf('theirs', 'Theirs');
+    saveSessionSnapshots([mine, theirs], null);
+    const broken = join(directory, 'sessions', 'session-broken.json');
+    writeFileSync(broken, '{ not json');
+    const owner = await otherWindow(theirs.id, directory);
+    const refresh = holdRefresh();
+    const window = mountApp(directory, 'broken');
+    try {
+      await until(() => window.screen().includes('can\'t be opened'), 'why the session cannot be opened to show');
+      rmSync(broken);
+      await refresh.look();
+      await until(() => window.screen().includes('session-broken.json was deleted outside this window'), 'the deletion to be said');
+      await window.press('\u0006');
+      await window.press('Theirs');
+      await window.press('\r');
+      await until(() => window.screen().includes('Open in another Sirus window'), 'Theirs to show read-only');
+      expect(await deleteFrom(owner, theirs.id)).toBe(true);
+      await refresh.look();
+      await until(() => window.screen().includes('Theirs was deleted outside this window'), 'the deletion to be said');
+    } finally {
+      owner.kill();
       window.close();
       refresh.restore();
     }

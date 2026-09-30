@@ -534,15 +534,22 @@ or hidden because this build cannot make a session of it, whether it could not b
 (`readJsonFile` tells that from a file that is missing or malformed, with what the system
 said) or holds what is not a session this build knows, a hand edit gone wrong or a newer
 build's: it is listed in the sidebar and the resume picker under what can be told of it (its
-name where the file still says it, else the file's name) with a `✕`, as a `SavedSession`
+name where the file still says it, else the file's name; its project where the file says
+which, else none, never the one Sirus was started in) with a `✕`, as a `SavedSession`
 whose `getProblem` gives the file and what went wrong in plain words, and no notice is said
-for it. Selecting it shows `frontend/UnreadableSession.tsx` in place of the conversation:
+for it. A file with no messages is not listed, as an empty session is not kept. Selecting it shows `frontend/UnreadableSession.tsx` in place of the conversation:
 the file's full path, what went wrong, and what can be done (mend or delete the file, or
 delete the session from the sidebar), with no input bar. It is never written over, since
 nothing is held for it and a save reads the file on disk first each time and refuses one it
 cannot make a session of; deleting it needs nothing read from it; and once it can be read,
-the refresh lists it as any other session and opens it if it is on screen. `--print` says
-why it cannot resume one. The same goes for `index.json` and `settings.json`, which are not
+the refresh lists it as any other session and opens it if it is on screen. The window
+keeps one thing on screen (`screen` in `app.tsx`): a session, or the id of such a listing,
+looked up in the list, so there is no second copy to keep in step. `--continue`
+(`resolveResumeSelection`, for the window and `--print` alike) passes over one for the latest
+it can open; `--resume` finds one by id or name as it finds any other, and `--print` says why
+it cannot resume it. A file the refresh cannot look at (`fileRevision` fails on it alone) is
+at a revision nobody knows: that session is left listed as it was, and the rest of the look
+goes on. The same goes for `index.json` and `settings.json`, which are not
 written over after a failed read.
 `app.tsx` schedules a save 500 ms after the first change, coalesces changes while that
 timer is pending, and saves synchronously on exit (quitting, and SIGHUP or SIGTERM, which

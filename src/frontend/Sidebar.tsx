@@ -232,7 +232,7 @@ export function SessionItem<T extends SessionListing>({ session, isSelected, onS
           </Box>
           {!collapsed && (confirmingDelete ? <Text color={theme.danger}> Delete session?</Text> : rename ? <Text wrap="truncate-start"> <Text inverse={rename.selected}>
             {terminalText(rename.text.slice(0, rename.cursor))}{!rename.selected && <Text inverse>{terminalText(rename.text[rename.cursor] ?? ' ')}</Text>}{terminalText(rename.text.slice(rename.cursor + (rename.selected ? 0 : 1)))}
-          </Text></Text> : <Text color={hovered ? theme.highlight : isSelected ? theme.text : ownedElsewhere ? theme.textSubtle : theme.textMuted} bold={isSelected} wrap="truncate-end"> {showDirectory ? `${terminalText(path.basename(session.getDirectory()) || session.getDirectory())} · ` : ''}{terminalText(session.getName())}</Text>)}
+          </Text></Text> : <Text color={hovered ? theme.highlight : isSelected ? theme.text : ownedElsewhere ? theme.textSubtle : theme.textMuted} bold={isSelected} wrap="truncate-end"> {showDirectory && session.getDirectory() ? `${terminalText(path.basename(session.getDirectory()) || session.getDirectory())} · ` : ''}{terminalText(session.getName())}</Text>)}
         </Box>
         {!collapsed && !needsYou && !(managing && hovered) && !rename && !confirmingDelete && activity && (
           <Box marginLeft={1} flexShrink={0}>

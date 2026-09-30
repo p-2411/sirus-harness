@@ -5,8 +5,7 @@ import path from 'path';
 import packageManifest from '../package.json';
 import { errorMessage } from './abort';
 import { parsePermissionMode } from './agent_runtime/permissions/policy';
-import type { SessionSnapshot } from './agent_runtime/session';
-import type { DamagedSessionFile } from './persistence/sessions';
+import type { SavedSession } from './persistence/sessions';
 import type { PermissionMode } from './agent_runtime/types';
 
 export const USAGE = `Usage: sirus [directory] [prompt] [options]
@@ -123,17 +122,21 @@ export function resumeMatches<T>(sessions: readonly T[], query: string, key: (se
   return matches.map(item => item.session);
 }
 
+// The saved session --continue or --resume asks for, from the sessions as the
+// sidebar lists them. --continue goes on with the latest in the project that
+// can be opened; --resume finds one by its id or name, and it may be one whose
+// file this build cannot read, which the caller says cannot be opened.
 export function resolveResumeSelection(
-  snapshots: readonly SessionSnapshot[],
+  sessions: readonly SavedSession[],
   options: Pick<CliOptions, 'directory' | 'continueSession' | 'resume'>,
-): SessionSnapshot | null {
+): SavedSession | null {
   if (options.continueSession) {
-    const latest = snapshots.filter(snapshot => snapshot.directory === options.directory)
-      .sort((a, b) => (b.updatedAt ?? b.conversationStartedAt ?? 0) - (a.updatedAt ?? a.conversationStartedAt ?? 0))[0];
+    const latest = sessions.filter(session => session.getDirectory() === options.directory && !session.getProblem())
+      .sort((a, b) => b.getLastActivity() - a.getLastActivity())[0];
     return latest ?? null;
   }
   if (!options.resume) return null;
-  const matches = resumeMatches(snapshots, options.resume, snapshot => snapshot);
+  const matches = resumeMatches(sessions, options.resume, session => ({ id: session.getId(), name: session.getName() }));
   if (matches.length === 0) throw new Error(`No session matches "${options.resume}".`);
   if (matches.length > 1) throw new Error(`Several sessions match "${options.resume}". Use a session id or --resume to pick one.`);
   return matches[0];
@@ -155,14 +158,12 @@ export async function runPrint(
     import('./agent_runtime/providers'), import('./agent_runtime/providers/discovery'),
     import('./frontend/chat/send'),
   ]);
-  const saved = persistence.loadSessionSnapshots(undefined, options.directory!);
-  // Why a session whose file this build cannot read cannot be resumed, which
-  // is said where it is asked for by its id, as the sidebar lists it.
-  const cannotOpen = (file: DamagedSessionFile) =>
-    `${persistence.SavedSession.damaged(file, options.directory!).getName()} can't be opened. ${file.reason} (${file.file})`;
-  const damaged = options.resume && saved.damaged.find(file => file.id.toLowerCase() === options.resume!.toLowerCase());
-  if (damaged) throw new Error(cannotOpen(damaged));
-  const chosen = resolveResumeSelection(saved.snapshots, options);
+  const saved = persistence.loadSavedSessions(undefined, options.directory!).sessions;
+  // Why a session whose file this build cannot read cannot be resumed.
+  const cannotOpen = (session: SavedSession) =>
+    `${session.getName()} can't be opened. ${session.getProblem()!.reason} (${session.getProblem()!.file})`;
+  const chosen = resolveResumeSelection(saved, options);
+  if (chosen?.getProblem()) throw new Error(cannotOpen(chosen));
   // A session another Sirus window owns is that window's to run, and this run
   // would write over what it saves. The session is claimed before it is read
   // again, so what this run resumes from is what its last owner left, never
@@ -175,13 +176,16 @@ export async function runPrint(
     unkeptSaid = true;
     process.stderr.write(`sirus: ${owners.claimsNotKeptNotice()}\n`);
   });
-  const taken = chosen && persistence.takeSession(chosen.id, undefined, options.directory!);
+  const taken = chosen && persistence.takeSession(chosen.getId(), undefined, options.directory!);
   if (chosen && taken && !('loaded' in taken)) {
     stopWatchingClaims();
-    if ('failed' in taken) throw new Error(taken.failed === 'gone' ? `${chosen.name} is no longer on disk.` : cannotOpen(taken.damaged));
+    if ('failed' in taken) {
+      throw new Error(taken.failed === 'gone' ? `${chosen.getName()} is no longer on disk.`
+        : cannotOpen(persistence.SavedSession.damaged(taken.damaged)));
+    }
     throw new Error(taken.owner === 'unreadable'
-      ? `${owners.ownerUnknown(chosen.name)}. Try again, or resume another session.`
-      : `${owners.openElsewhere(chosen.name)}. Close it there, or resume another session.`);
+      ? `${owners.ownerUnknown(chosen.getName())}. Try again, or resume another session.`
+      : `${owners.openElsewhere(chosen.getName())}. Close it there, or resume another session.`);
   }
   const snapshot = taken && 'loaded' in taken ? taken.loaded.snapshot : null;
   const defaults = loadSessionDefaults();
@@ -240,7 +244,7 @@ export async function runPrint(
     if (!session.isEmpty()) {
       const written = persistence.saveSessionSnapshot(session.toSnapshot());
       if ('refused' in written) process.stderr.write(`sirus: Could not save ${session.getName()}: ${persistence.describeRefusal(written.refused)}.\n`);
-      persistence.saveSessionMetadata([...saved.snapshots.map(item => item.id), session.getId()], session.getId());
+      persistence.saveSessionMetadata([...saved.filter(item => !item.getProblem()).map(item => item.getId()), session.getId()], session.getId());
     }
     // A run that saved nothing leaves no session for a claim to be about.
     if (session.isEmpty()) owners.forgetSession(session.getId());

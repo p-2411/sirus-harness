@@ -577,11 +577,14 @@ describe('session persistence', () => {
     saveSessionSnapshots([first, second], 'first', directory);
     const damagedFile = path.join(directory, 'sessions', 'session-first.json');
     writeFileSync(damagedFile, '{broken original');
-    const result = loadSavedSessions(directory);
+    const result = loadSavedSessions(directory, '/projects/current');
     expect(result.notices).toBeUndefined();
     expect(new Map(result.sessions.map(session => [session.getId(), session.getProblem() !== null]))).toEqual(new Map([['first', true], ['second', false]]));
     const damaged = result.sessions.find(session => session.getId() === 'first');
     expect(damaged!.getName()).toBe('session-first.json');
+    // Nothing says which project it was in, so it is not taken to be the one
+    // Sirus was started in.
+    expect(damaged!.getDirectory()).toBe('');
     expect(damaged!.getProblem()).toEqual({ file: damagedFile, reason: expect.stringContaining('not a session this Sirus can read') });
     expect(saveSessionSnapshot(first, directory)).toEqual({ refused: 'file damaged' });
     expect(readFileSync(damagedFile, 'utf8')).toBe('{broken original');
@@ -1360,7 +1363,7 @@ describe('session ownership', () => {
     // It can be listed, but nothing in it can be looked at.
     chmodSync(sessions, 0o400);
     try {
-      expect(loadSessionRevisions(directory)).toBeNull();
+      expect(loadSessionRevisions(directory)).toEqual(new Map([['kept', UNREADABLE]]));
       expect(loadSessionRevision('kept', directory)).toBe(UNREADABLE);
       expect(takeSession('kept', directory)).toEqual({ failed: 'unreadable', damaged: expect.objectContaining({ id: 'kept', revision: null }) });
       expect(saves.save(held)).toEqual({ refused: 'file unreadable' });
@@ -1372,6 +1375,17 @@ describe('session ownership', () => {
     // Its claim was let go of, not forgotten with the session.
     expect(claims()).toEqual(['kept.1']);
     expect(loadSessionRevision('kept', directory)).toBe(revision);
+  });
+
+  // A file that holds no messages is not listed, as a session with nothing in
+  // it is not kept: there is nothing to open, and nothing to say is wrong.
+  test('taking a session whose file holds no messages finds it gone', () => {
+    const sessions = path.join(directory, 'sessions');
+    mkdirSync(sessions, { recursive: true });
+    writeFileSync(path.join(sessions, 'session-empty.json'), JSON.stringify({ ...session('empty'), messages: [] }));
+    expect(loadSavedSessions(directory).sessions).toEqual([]);
+    expect(takeSession('empty', directory)).toEqual({ failed: 'gone' });
+    expect(holdsSession('empty', directory)).toBe(false);
   });
 
   test('a window that cannot read the claims cannot tell who has a session, and neither takes it nor writes or deletes it', async () => {
@@ -1414,7 +1428,8 @@ describe('session ownership', () => {
       expect(listed.snapshots).toEqual([]);
       expect(listed.notices).toBeUndefined();
       expect(listed.damaged).toEqual(expect.arrayContaining([
-        expect.objectContaining({ id: 'newer', file: newer, name: 'Newer', reason: expect.stringContaining('permissionMode') }),
+        expect.objectContaining({ id: 'newer', file: newer, name: 'Newer',
+          reason: expect.stringMatching(/permissionMode.*It may have been written by a newer Sirus\.$/) }),
         expect.objectContaining({ id: 'locked', file: locked, name: null, reason: expect.stringContaining('could not be read: permission denied') }),
       ]));
       for (const reader of ['owner', 'view', 'list'] as const) {

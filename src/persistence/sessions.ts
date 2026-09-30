@@ -336,12 +336,14 @@ export class SavedSession {
     this.remote = snapshot.remote ?? false;
   }
 
-  // Listed by its name where the file still says it, else by the file's.
-  static damaged(file: DamagedSessionFile, fallbackSessionDirectory: string): SavedSession {
+  // Listed by its name where the file still says it, else by the file's, and
+  // in its project where the file says which: one it does not say is in none,
+  // rather than taken to be the one Sirus was started in.
+  static damaged(file: DamagedSessionFile): SavedSession {
     return new SavedSession({
       id: file.id,
       name: file.name ?? path.basename(file.file),
-      directory: file.directory ?? fallbackSessionDirectory,
+      directory: file.directory ?? '',
       updatedAt: file.updatedAt,
     }, file.revision, { file: file.file, reason: file.reason });
   }
@@ -571,7 +573,11 @@ function readSnapshot(file: string, directory: string, fallback: string, reader:
     return { problem: unreadable ? couldNotRead(read.error) : notASession(read.error), unreadable, stored: null };
   }
   const parsed = sessionSchema.safeParse(read.value);
-  if (!parsed.success) return { problem: notASession(firstIssue(parsed.error)), unreadable: false, stored: read.value };
+  // A session this build does not know the shape of is most likely one a
+  // newer build wrote: the schema's words say only what did not fit.
+  if (!parsed.success) {
+    return { problem: `${notASession(firstIssue(parsed.error))} It may have been written by a newer Sirus.`, unreadable: false, stored: read.value };
+  }
   if (sessionPath(parsed.data.id, directory) !== file) {
     return { problem: notASession(`it holds session "${parsed.data.id}", not the one its name says`), unreadable: false, stored: read.value };
   }
@@ -743,18 +749,14 @@ export function takeSession(
   if (owner) return { owner };
   const read = readSessionFile(id, directory, fallbackSessionDirectory, notices, 'owner');
   if (read && 'loaded' in read) return { loaded: read.loaded };
-  const revision = read ? read.damaged.revision : loadSessionRevision(id, directory);
-  if (!read && revision === null) {
+  // No file, a deleted session, or one with nothing in it, which is not kept
+  // and so is not listed either.
+  if (!read) {
     forgetSession(id, directory);
     return { failed: 'gone' };
   }
   releaseSession(id, directory);
-  const file = sessionPath(id, directory);
-  return {
-    failed: 'unreadable',
-    damaged: read?.damaged ?? damagedFile(id, file, revision === UNREADABLE
-      ? couldNotRead('it could not be looked at') : 'It holds no messages, so there is nothing to open.', null, null),
-  };
+  return { failed: 'unreadable', damaged: read.damaged };
 }
 
 export function loadSessionSnapshot(
@@ -817,7 +819,7 @@ export function loadSavedSessions(
   return {
     sessions: [
       ...snapshots.map(snapshot => new SavedSession(snapshot, revisions.get(snapshot.id)!)),
-      ...damaged.map(file => SavedSession.damaged(file, fallbackSessionDirectory)),
+      ...damaged.map(file => SavedSession.damaged(file)),
     ],
     selectedSessionId,
     ...(notices ? { notices } : {}),
@@ -831,25 +833,26 @@ export function loadSavedSession(
   fallbackSessionDirectory: string = process.cwd(),
   notices: string[] = [],
 ): SavedSession | null {
-  return savedSessionOf(readSessionFile(id, directory, fallbackSessionDirectory, notices), fallbackSessionDirectory);
+  return savedSessionOf(readSessionFile(id, directory, fallbackSessionDirectory, notices));
 }
 
 // The listing of what a read of one session's file found.
-export function savedSessionOf(read: SessionFileRead, fallbackSessionDirectory: string): SavedSession | null {
+export function savedSessionOf(read: SessionFileRead): SavedSession | null {
   if (!read) return null;
   return 'loaded' in read
     ? new SavedSession(read.loaded.snapshot, read.loaded.revision)
-    : SavedSession.damaged(read.damaged, fallbackSessionDirectory);
+    : SavedSession.damaged(read.damaged);
 }
 
 // The revision of every session file in the directory, by session id, from
 // the directory alone: no file is opened. This is what the refresh looks at
 // every 1.5 s, so that only the files that changed are read and parsed. Null
-// when the directory is there and could not be listed, or a file in it could
-// not be looked at, which says nothing of which sessions it holds; no
-// directory is no sessions, and a file gone since the listing is no session.
-export function loadSessionRevisions(directory: string = dataDirectory()): Map<string, string> | null {
-  const revisions = new Map<string, string>();
+// when the directory is there and could not be listed, which says nothing of
+// which sessions it holds; a file in it that could not be looked at is there
+// at a revision nobody knows (`UNREADABLE`), which says nothing of the others.
+// No directory is no sessions, and a file gone since the listing is no session.
+export function loadSessionRevisions(directory: string = dataDirectory()): Map<string, string | Unreadable> | null {
+  const revisions = new Map<string, string | Unreadable>();
   let names: string[];
   try {
     names = readdirSync(path.join(directory, 'sessions'));
@@ -861,7 +864,6 @@ export function loadSessionRevisions(directory: string = dataDirectory()): Map<s
     const id = sessionIdIn(name);
     if (id === null || listed.has(tombstoneOf(name))) continue;
     const revision = fileRevision(path.join(directory, 'sessions', name));
-    if (revision === UNREADABLE) return null;
     if (revision !== null) revisions.set(id, revision);
   }
   return revisions;
