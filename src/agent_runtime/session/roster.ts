@@ -3,6 +3,7 @@ import { modelNamed } from '../providers/catalog';
 import { SessionAgent, type Participant, type RuntimeHost } from '../agent';
 import { parseThinkingLevel, textOf, type Message, type PermissionMode, type ThinkingLevel } from '../types';
 import { rootTextRanges, type RootTextRange } from '../../mentions';
+import { loadSessionDefaults } from '../../persistence/settings';
 import type { SubagentRun } from '../tools/subagents';
 import type { ChangeFeed } from './changeFeed';
 import type { Transcript } from './transcript';
@@ -32,8 +33,9 @@ export interface RosterOptions {
   // Whether the session's conversation has begun, for its default agent
   // (`AgentOptions.begun`).
   begun: () => boolean;
-  // The level a participant new to the session starts at: the user's
-  // default from /config. Restored participants keep their own.
+  // The level a new session's default participant starts at: the user's
+  // default from /config when the session was made. Restored participants
+  // keep their own, and one added later reads the setting as it is then.
   thinkingLevel?: ThinkingLevel;
 }
 
@@ -110,17 +112,15 @@ export class ParticipantRoster {
   private readonly begun: () => boolean;
   private readonly agents: SessionAgent[];
   private readonly defaultAgent: SessionAgent;
-  private readonly newLevel?: ThinkingLevel;
 
   constructor(private readonly changes: ChangeFeed, options: RosterOptions) {
     this.sessionId = options.sessionId;
     this.defaultName = options.defaultParticipant;
     this.host = options.host;
     this.begun = options.begun;
-    this.newLevel = options.thinkingLevel;
     const restored = options.participants.map(participant => this.createAgent(participant));
     this.defaultAgent = restored.find(agent => keyOf(agent.name) === keyOf(this.defaultName))
-      ?? this.createAgent({ name: this.defaultName, model: options.model, ...(this.newLevel ? { thinkingLevel: this.newLevel } : {}) });
+      ?? this.createAgent({ name: this.defaultName, model: options.model, ...(options.thinkingLevel ? { thinkingLevel: options.thinkingLevel } : {}) });
     this.agents = restored.length > 0 ? restored : [this.defaultAgent];
     if (!this.agents.includes(this.defaultAgent)) this.agents.unshift(this.defaultAgent);
   }
@@ -141,7 +141,9 @@ export class ParticipantRoster {
     return this.agents.map(agent => agent.toParticipant());
   }
 
-  add(name: string, model: string, level: ThinkingLevel | undefined = this.newLevel): void {
+  // A participant added without a level starts at /config thinking's, as it
+  // is when it is added.
+  add(name: string, model: string, level: ThinkingLevel | undefined = loadSessionDefaults().thinkingLevel ?? undefined): void {
     const normalizedName = bareName(name);
     requireParticipantName(normalizedName);
     if (this.find(normalizedName)) {

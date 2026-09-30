@@ -641,6 +641,32 @@ describe('Session model', () => {
     ]);
   });
 
+  // An agent added to a session starts at the level /config thinking names
+  // when it is added, in a session made before the setting changed or
+  // reopened from its file alike.
+  test('starts an added agent at the thinking level new sessions start at, as it is then', async () => {
+    const { openSettings } = await import('../../src/persistence/settings');
+    const settings = openSettings();
+    const before = settings.get('thinkingLevel');
+    try {
+      expect(settings.set({ thinkingLevel: 'low' })).toBe(true);
+      const session = new Session({ model: 'gpt-5.6-luna', thinkingLevel: 'low' });
+      expect(settings.set({ thinkingLevel: 'high' })).toBe(true);
+      asSignedIn(() => session.addParticipant('reviewer', 'claude-sonnet-5'));
+      expect(session.getThinkingLevel('reviewer')).toBe('high');
+      const restored = Session.fromSnapshot(session.toSnapshot());
+      expect(settings.set({ thinkingLevel: 'max' })).toBe(true);
+      asSignedIn(() => restored.addParticipant('checker', 'claude-sonnet-5'));
+      expect(restored.getThinkingLevel('checker')).toBe('max');
+      expect(settings.set({ thinkingLevel: null })).toBe(true);
+      asSignedIn(() => restored.addParticipant('plain', 'claude-sonnet-5'));
+      expect(restored.getThinkingLevel('plain')).toBeUndefined();
+      expect(restored.getThinkingLevel()).toBe('low');
+    } finally {
+      settings.set({ thinkingLevel: before });
+    }
+  });
+
   test('is owned by the directory where it was created', () => {
     expect(new Session().getDirectory()).toBe(process.cwd());
     expect(new Session({ name: 'Owned', directory: '/projects/owned', autoNamePending: true }).getDirectory()).toBe('/projects/owned');
