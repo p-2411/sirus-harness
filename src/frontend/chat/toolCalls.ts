@@ -339,10 +339,12 @@ export function editPreview(call: Pick<ToolCallBlock, 'content'>, limit?: number
 
 // The text a call produced: its text content, or its raw output when that is
 // text, a shell result (codex-acp's `formatted_output`), or an MCP result
-// (its text content, or its error).
+// (its text content, or its error). Claude fences what a command printed and
+// an error's text as Markdown, in a fence longer than any run of backticks
+// inside; the fence goes, since every place that shows this shows it as it is.
 export function outputText(call: Pick<ToolCallBlock, 'content' | 'output'>): string {
   const text = call.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n');
-  if (text) return text;
+  if (text) return /^\s*(`{3,})[^`\n]*\n([\s\S]*?)\n?\1\s*$/.exec(text)?.[2] ?? text;
   const output = call.output;
   if (typeof output === 'string') return output;
   if (output === null || typeof output !== 'object') return '';
@@ -368,11 +370,10 @@ const FAILURE_TAIL_LINES = 8;
 
 // Why a call failed, the way the vendors' terminals say it: the exit code of
 // a command, when there was one, and the end of what the call printed or the
-// error it raised. Claude fences an error's text and wraps a tool's own
-// complaint in <tool_use_error>; both go.
+// error it raised. Claude wraps a tool's own complaint in <tool_use_error>,
+// which goes.
 export function failureDetail(call: Pick<ToolCallBlock, 'content' | 'output'>): DiffLine[] {
   const text = outputText(call).trim()
-    .replace(/^```[^\n]*\n([\s\S]*?)\n?```$/, '$1').trim()
     .replace(/^<tool_use_error>([\s\S]*?)<\/tool_use_error>$/, '$1').trim();
   const lines = text ? text.split('\n') : [];
   const tail = lines.slice(-FAILURE_TAIL_LINES);

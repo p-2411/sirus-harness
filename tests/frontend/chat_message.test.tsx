@@ -410,6 +410,21 @@ describe('chat message', () => {
     }))).toEqual([{ sign: ' ', text: 'String to replace not found in file.' }]);
   });
 
+  // Claude fences what a command printed, whether it succeeded or failed.
+  test('shows what Claude’s command printed without the fence it came in', async () => {
+    const { AcpToolCallRenderer } = await import('@agentclientprotocol/claude-agent-acp/dist/tool-calls/renderer.js');
+    const { toolCallBlockFrom } = await import('../../src/agent_runtime/runtime/runtime');
+    const renderer = AcpToolCallRenderer.for({ session: { compaction: {}, notices: {} }, elicitation: { form: {} },
+      _meta: { jetbrains: { air: { version: 1, capabilities: ['asyncTasks'] } } } });
+    const bash = { id: 'bash-1', type: 'tool_use' as const, name: 'Bash', input: { command: 'echo hello && ls', description: 'List' } };
+    let call = toolCallBlockFrom(renderer.toolCall(bash, { cwd: '/work' }) as never);
+    for (const update of renderer.result(bash, { type: 'tool_result', tool_use_id: 'bash-1', content: 'hello\nfile1\n', is_error: false } as never, {} as never)) {
+      call = toolCallBlockFrom(update as never, call);
+    }
+    expect(call.status).toBe('completed');
+    expect(callDetail(call, '/work')).toEqual([{ sign: ' ', text: 'hello' }, { sign: ' ', text: 'file1' }]);
+  });
+
   test('keeps a group closed as it completes, opens rows and diffs on click, and respects manual collapse', async () => {
     const edit = toolCall({
       id: 'live-edit',
