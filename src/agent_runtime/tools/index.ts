@@ -20,23 +20,16 @@ export const toolRegistry: Tool[] = [
 
 // Whether one caller may see and run one tool. The single visibility rule:
 // the listing filters with it and the server refuses a call that fails it,
-// so a hidden tool cannot be reached by name. Both filters are live — the
-// memory switch is read on every check, so /memory on and off take effect on
-// the next request.
-export function isVisible(
-  tool: Tool,
-  audience: ToolAudience,
-  memoryEnabled: () => boolean,
-): boolean {
-  return (tool.requires !== 'memory' || memoryEnabled())
-    && !(audience.subagent && tool.audience?.subagent === false);
+// so a hidden tool cannot be reached by name. It depends only on who is
+// asking, which is fixed for a runtime's life: Claude Code and Codex read the
+// tool list once, when the runtime starts, so anything that can change while
+// it runs — the memory switch — is enforced call by call instead, never by
+// what is listed.
+export function isVisible(tool: Tool, audience: ToolAudience): boolean {
+  return !(audience.subagent && tool.audience?.subagent === false);
 }
 
 // What one caller may see.
-export function visibleTools(
-  tools: readonly Tool[],
-  audience: ToolAudience,
-  memoryEnabled: () => boolean,
-): Tool[] {
-  return tools.filter(tool => isVisible(tool, audience, memoryEnabled));
+export function visibleTools(tools: readonly Tool[], audience: ToolAudience): Tool[] {
+  return tools.filter(tool => isVisible(tool, audience));
 }

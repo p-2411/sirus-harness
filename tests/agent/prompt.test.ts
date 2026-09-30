@@ -167,7 +167,9 @@ describe('system prompt', () => {
       const on = sirusPrompt();
       expect(openSettings(directory).set({ memoryEnabled: false })).toBe(true);
       expect(sirusPrompt()).toBe(on);
-      expect(on).toContain('While access is off the memory tools are not listed and refuse any call');
+      // True both ways: the tools stay listed while memory is off.
+      expect(on).toContain('While access is off the memory tools refuse every call');
+      expect(on).not.toContain('not listed');
     } finally {
       if (previousDirectory === undefined) delete process.env.SIRUS_DATA_DIR;
       else process.env.SIRUS_DATA_DIR = previousDirectory;

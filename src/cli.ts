@@ -191,9 +191,13 @@ export async function runPrint(
   const start: { model?: string; notice?: string } = options.model ? { model: options.model } : startingNotice(openSettings().get('sirusModel'));
   // No screen to show the session's own notice on.
   if (!snapshot && start.notice) process.stderr.write(`sirus: ${start.notice}\n`);
+  // A new session is named as a window names one, from its first prompt as
+  // it goes to the agents, with its commands taken out; by that text itself,
+  // since a model's title would mean starting a second agent for one run.
   const session = snapshot ? Session.fromSnapshot(snapshot) : new Session({
     directory: options.directory!, ...start,
-    name: prompt.trim().slice(0, 80),
+    autoNamePending: true,
+    namePrompt: async text => text.replace(/\s+/g, ' ').trim().slice(0, 80) || null,
     ...(defaults.permissionMode ? { permissionMode: defaults.permissionMode } : {}),
     ...(defaults.thinkingLevel ? { thinkingLevel: defaults.thinkingLevel } : {}),
   });

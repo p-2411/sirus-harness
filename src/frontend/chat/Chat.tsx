@@ -832,10 +832,15 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
     void currSession.deliverQueuedMessages();
   };
 
+  // The command line's prompt goes the way a typed one does: it is the draft
+  // in the input when it is sent, and stays there unless sending takes it, so
+  // a command in it that fails leaves it to be corrected, and a turn that is
+  // refused puts it back.
   useEffect(() => {
     if (!initialPrompt || !active) return;
     onInitialPromptTaken?.();
-    send(initialPrompt);
+    currSession.setInputContent(initialPrompt, selected);
+    if (send(initialPrompt)) currSession.setInputContent('', selected);
   }, [initialPrompt, active]);
 
   // Queued commands need the active Chat and a ready input. Text can drain

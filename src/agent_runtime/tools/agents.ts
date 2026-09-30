@@ -17,8 +17,11 @@ function host(ctx: ToolContext, toolName: string): SubagentHost {
   return ctx.subagents;
 }
 
-// Computed when tools/list is served, so new vendor models and project agent
-// definitions are available to the next caller without restarting Sirus.
+// Computed when tools/list is served, which a runtime asks for once, when it
+// starts: one started later sees new vendor models and project agent
+// definitions without restarting Sirus. One already running keeps the text it
+// read, and the call itself checks the model, naming the runnable ones when
+// it refuses.
 // Only models the user can run are offered: a vendor they are not signed in
 // to lists none, and a worker on one of its models could only fail.
 export function spawnDescription(directory: string): string {

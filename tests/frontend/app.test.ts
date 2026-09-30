@@ -1092,6 +1092,21 @@ describe('session ownership in a window', () => {
     }
   });
 
+  // A startup prompt whose command fails is kept, as a typed one is: in the
+  // input, ready to be corrected and sent again.
+  scenario('keeps a startup prompt in the input when one of its commands fails', async () => {
+    const refresh = holdRefresh();
+    const window = mountApp(directory, null, '/thinking @nobody high fix the parser');
+    try {
+      await until(() => window.screen().includes('Participant nobody not found'), 'the command to fail');
+      await window.flush();
+      expect(window.screen()).toContain('/thinking @nobody high fix the parser');
+    } finally {
+      window.close();
+      refresh.restore();
+    }
+  });
+
   scenario('renames a session nobody has open and leaves it nobody\'s, with nothing of it here to change', async () => {
     const first = snapshotOf('rename-first', 'First');
     const second = snapshotOf('rename-second', 'Second');
@@ -1423,6 +1438,32 @@ describe('session ownership in a window', () => {
       await until(() => holdsSession(broken.id) && window.screen().includes('Broken history'), 'the mended session to open');
       expect(window.screen()).not.toContain('can\'t be opened');
       expect(window.screen()).not.toContain('✕');
+    } finally {
+      window.close();
+      refresh.restore();
+    }
+  });
+
+  // A startup prompt is aimed at the session the window opens on. When that
+  // one cannot be opened the prompt is dropped, and said so, rather than
+  // waiting to go to whichever session is opened next.
+  scenario('drops a startup prompt aimed at a session it cannot open, and says so', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    const broken = snapshotOf('broken', 'Broken');
+    saveSessionSnapshots([mine, broken], null);
+    writeFileSync(join(directory, 'sessions', 'session-broken.json'), '{ not json');
+    const refresh = holdRefresh();
+    const window = mountApp(directory, 'broken', 'Aimed at the broken one');
+    try {
+      await until(() => window.screen().includes('can\'t be opened, so the prompt was not sent'), 'the prompt to be dropped');
+      await window.press('\u0006');
+      await window.press('Mine');
+      await window.press('\r');
+      await until(() => window.screen().includes('Mine history'), 'the other session to open');
+      await window.flush();
+      expect(window.screen()).not.toContain('Aimed at the broken one');
+      expect(built.get(mine.id)?.at(-1)?.getInputContent()).toBe('');
+      expect(built.get(mine.id)?.at(-1)?.getMessages()).toHaveLength(1);
     } finally {
       window.close();
       refresh.restore();

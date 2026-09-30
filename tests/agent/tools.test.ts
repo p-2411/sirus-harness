@@ -237,14 +237,16 @@ describe('tool registry', () => {
     expect(Object.keys(findTool('ListAgents')?.args ?? {})).toEqual([]);
   });
 
-  test('a subagent audience sees no agent tools and disabled memory hides the memory tools', () => {
-    const availableTools = (audience = {}) => visibleTools(toolRegistry, audience, isMemoryAccessEnabled);
+  // A runtime reads the tool list once, so nothing that can change while it
+  // runs may decide what is listed: only the audience does.
+  test('a subagent audience sees no agent tools, and the memory switch hides nothing', () => {
+    const availableTools = (audience = {}) => visibleTools(toolRegistry, audience);
     expect(availableTools().map(tool => tool.name)).toEqual([...MEMORY_TOOLS, ...AGENT_TOOLS]);
     expect(availableTools({ subagent: true }).map(tool => tool.name)).toEqual(MEMORY_TOOLS);
 
     expect(openSettings().set({ memoryEnabled: false })).toBe(true);
-    expect(availableTools().map(tool => tool.name)).toEqual(AGENT_TOOLS);
-    expect(availableTools({ subagent: true })).toEqual([]);
+    expect(availableTools().map(tool => tool.name)).toEqual([...MEMORY_TOOLS, ...AGENT_TOOLS]);
+    expect(availableTools({ subagent: true }).map(tool => tool.name)).toEqual(MEMORY_TOOLS);
   });
 });
 
@@ -392,18 +394,40 @@ describe('Sirus MCP server', () => {
     await expect(connect('sirus', { requester: null })).rejects.toThrow('X-Sirus-Requester');
   });
 
-  test('memory off hides the memory tools and refuses a call with the way to switch it on', async () => {
+  // Claude Code and Codex read a server's tools once, when the runtime
+  // starts, and this server never tells them the list changed. So a runtime
+  // started with memory off must already hold the memory tools for /memory on
+  // to reach it: the switch is enforced call by call, never by the listing.
+  test('memory off keeps the memory tools listed and refuses their calls until /memory on', async () => {
+    const { executeCommand } = await import('../../src/commands/registry');
+    const { Session } = await import('../../src/agent_runtime/session');
+    const { setMemoryAccessEnabled } = await import('../../src/agent_runtime/memory-access');
+    const session = new Session({ directory: testDirectory });
+    const memory = (mode: string) =>
+      executeCommand('memory', [mode], { session, signal: new AbortController().signal, notify() {} });
+    // The switch as the app reads it, not the test's own flag.
+    registerToolSession(SESSION, { directory: testDirectory, memoryEnabled: isMemoryAccessEnabled, hostFor: () => null });
+    setMemoryAccessEnabled(false);
     const client = await connect('sirus');
     try {
-      memoryOn = false;
-      expect(await toolNames(client)).toEqual(AGENT_TOOLS);
-      const result = await call(client, 'GetMemory', { scope: 'global', name: 'anything' });
-      expect(result).toEqual({ isError: true, text: 'Memory access is disabled. Use /memory on to enable it.' });
+      const listed = await toolNames(client);
+      expect(listed).toEqual([...MEMORY_TOOLS, ...AGENT_TOOLS]);
+      const refused = await call(client, 'SaveMemory', { scope: 'global', name: 'tabs', content: 'Prefers tabs', links: [] });
+      expect(refused).toEqual({ isError: true, text: 'Memory access is disabled. Use /memory on to enable it.' });
 
-      memoryOn = true;
-      expect(await toolNames(client)).toEqual([...MEMORY_TOOLS, ...AGENT_TOOLS]);
+      await memory('on');
+      expect(await toolNames(client)).toEqual(listed);
+      const saved = await call(client, 'SaveMemory', { scope: 'global', name: 'tabs', content: 'Prefers tabs', links: [] });
+      expect(saved.isError).toBe(false);
+      expect((await call(client, 'GetMemory', { scope: 'global', name: 'tabs' })).text).toContain('Prefers tabs');
+
+      await memory('off');
+      expect(await toolNames(client)).toEqual(listed);
+      expect((await call(client, 'GetMemory', { scope: 'global', name: 'tabs' })).isError).toBe(true);
     } finally {
+      setMemoryAccessEnabled(true);
       await client.close();
+      await session.dispose();
     }
   });
 

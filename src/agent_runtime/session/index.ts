@@ -99,12 +99,20 @@ export interface SessionOptions {
   participantDrafts?: Record<string, string>;
   // A newly-created session may still take its name from its first prompt.
   autoNamePending?: boolean;
+  // How that name is made from the first prompt as it enters the
+  // conversation, commands already taken out: a model's short title when
+  // absent. Not kept in the snapshot; a restored session names the default way.
+  namePrompt?: SessionNamer;
   // What the session says when it opens, for something the caller had to
   // change: the default participant's model, say, when the one asked for is
   // gone.
   notice?: string;
   timing?: SessionTiming;
 }
+
+// Names a session from the text of its first prompt, or gives null to keep
+// the name it has.
+export type SessionNamer = (text: string, signal: AbortSignal) => Promise<string | null>;
 
 export interface SessionSnapshot {
   remote?: boolean;
@@ -245,6 +253,7 @@ export class Session {
   private selectedParticipant: string;
   private readonly participantDrafts = new Map<string, string>();
   private autoNamePending: boolean;
+  private readonly namePrompt: SessionNamer;
   private namingController: AbortController | null = null;
 
   // Workers that ended while the session was busy, oldest first. Their
@@ -273,6 +282,8 @@ export class Session {
     this.chosenSubagentModel = resolved.subagentModel;
     this.inputContent = resolved.inputContent;
     this.autoNamePending = resolved.autoNamePending;
+    this.namePrompt = options.namePrompt
+      ?? ((text, signal) => generateSessionName(text, this.directory, this.getModel(), signal));
     this.roster = new ParticipantRoster(this.changes, {
       sessionId: this.id,
       model: resolved.model,
@@ -991,7 +1002,7 @@ export class Session {
     this.autoNamePending = false;
     const controller = new AbortController();
     this.namingController = controller;
-    void generateSessionName(text, this.directory, this.getModel(), controller.signal)
+    void this.namePrompt(text, controller.signal)
       .then(name => {
         if (!name || controller.signal.aborted || this.namingController !== controller) return;
         this.name = name;

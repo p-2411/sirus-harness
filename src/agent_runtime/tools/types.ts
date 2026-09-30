@@ -69,8 +69,9 @@ export interface Tool<A = Record<string, unknown>> {
   args: Record<string, ToolArgumentSchema>;
   // Which callers may see and run it. Absent means everyone.
   audience?: ToolAudience;
-  // A capability the tool needs switched on; without it the tool is hidden
-  // and direct calls are refused.
+  // A capability the tool needs switched on; without it every call is
+  // refused, saying how to switch it on. The tool stays listed either way, so
+  // switching the capability on reaches a runtime that is already running.
   requires?: 'memory';
   // How a call reads in the chat and on an approval prompt, from what it was
   // asked: the verb and what it acts on. The vendors know the tool only by

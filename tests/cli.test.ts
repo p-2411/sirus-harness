@@ -151,6 +151,8 @@ describe('sirus CLI', () => {
       await runPrint(parseCliArguments(['-p', '--model', model], directory), '/permissions ask say hello', text => { output += text; });
       expect(output).toContain('Heard: say hello');
       expect(loadSessionSnapshots(undefined, directory).snapshots.map(snapshot => snapshot.permissionMode)).toEqual(['ask']);
+      // Named, as a window names a new session, from what went to the agent.
+      expect(loadSessionSnapshots(undefined, directory).snapshots.map(snapshot => snapshot.name)).toEqual(['say hello']);
     } finally {
       unbindRuntime(model);
       stopSirusMcpServer();

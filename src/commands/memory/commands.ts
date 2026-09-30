@@ -14,8 +14,8 @@ function memoryCommand(mode: string | undefined): Feedback {
   }
   if (mode !== 'on' && mode !== 'off') throw new Error(USAGE);
 
-  // Taken up by the tool server on its next request; nothing a runtime was
-  // started with depends on it.
+  // Taken up by the tool server on the next memory call; nothing a runtime
+  // was started with depends on it, not even its list of tools.
   setMemoryAccessEnabled(mode === 'on');
   return {
     kind: 'success',

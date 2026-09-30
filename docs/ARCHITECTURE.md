@@ -446,10 +446,12 @@ every participant of every session and a call knows who made it. The requester i
 participant's name, or `workerRequester(id)` for a worker, which gets the subagent audience
 and no delegation port. A session joins the server in `Session.mcpServerEntry`, when a
 runtime first asks for its entry, rather than when it is made, so a draft nobody sent to is
-never held in the server's map. The tool list is computed per request, so `/memory on` and
-`off` take effect on the next one; the system prompt carries the memory instructions either
-way, so the switch changes nothing a runtime was started with and no agent loses its vendor
-session to it. `agents.ts` holds the delegation tools, SpawnAgent,
+never held in the server's map. Claude Code and Codex read the tool list once, when a
+runtime starts, and the server never says it changed, so what is listed depends only on
+the caller's audience: the memory tools are listed whether memory is on or off, and the
+server refuses each memory call while it is off. `/memory on` and `off` take effect on the
+next call, the system prompt carries the memory instructions either way, and the switch
+changes nothing a runtime was started with, so no agent loses its vendor session to it. `agents.ts` holds the delegation tools, SpawnAgent,
 CheckAgent, SendMessage, WaitAgent, CancelAgent and ListAgents, whose `audience` hides them from a
 worker, so a subagent cannot spawn one. `tools/calls.ts` reads a vendor's report of a call
 back into the Sirus tool it ran and its arguments (Claude's `mcp__sirus__SaveMemory` with the

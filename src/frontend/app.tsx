@@ -336,7 +336,8 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   const [resumeQuery, setResumeQuery] = useState<string | null>(() => startup?.resume != null && !onScreen(workspace) ? startup.resume : null);
   const [sidebarFocused, setSidebarFocused] = useState(false);
   // The prompt given on the command line, until the conversation first on
-  // screen takes it as if it had been typed there (Chat's `initialPrompt`).
+  // screen takes it as if it had been typed there (Chat's `initialPrompt`),
+  // or it is dropped because that session cannot take it (below).
   const [startupPrompt, setStartupPrompt] = useState(startup?.prompt ?? null);
   const { sessions, saved, selectedSession, draftSession, damaged } = workspace;
   const activeSession = selectedSession ?? draftSession;
@@ -780,11 +781,18 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     return () => { disposed = true; clearInterval(timer); };
   }, [launchDirectory]);
 
+  // The startup prompt is for the session the window opens on. One that
+  // cannot take it, held by another window or unreadable, drops it and says
+  // so, rather than leaving it to go to whichever session is opened next.
   useEffect(() => {
-    if (!startupPrompt || resumeQuery !== null || !readOnly) return;
+    if (!startupPrompt || resumeQuery !== null) return;
+    const refused = readOnly ? openElsewhere(activeSession.getName())
+      : damaged && unreadable ? `${damaged.getName()} can't be opened`
+      : null;
+    if (!refused) return;
     setStartupPrompt(null);
-    flashNotice(`${openElsewhere(activeSession.getName())}, so the prompt was not sent.`);
-  }, [startupPrompt, resumeQuery, readOnly]);
+    flashNotice(`${refused}, so the prompt was not sent.`);
+  }, [startupPrompt, resumeQuery, readOnly, unreadable]);
 
   async function selectSession(listing: SessionListing) {
     if (await show(listing)) setResumeQuery(null);

@@ -20,7 +20,7 @@ import type { SubagentHost, ToolAudience } from './types';
 export interface ToolSessionBinding {
   // Where this session's tool calls run.
   directory: string;
-  // Live lookup, so /memory on and off apply to the next request.
+  // Live lookup, so /memory on and off apply to the next call.
   memoryEnabled: () => boolean;
   // The participant's own delegation port; null when it may not delegate.
   hostFor(participant: string): SubagentHost | null;
@@ -116,8 +116,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
   const requester = req.headers['x-sirus-requester'];
   if (typeof requester !== 'string' || !requester) return refuse(res, 400, 'Missing X-Sirus-Requester header.');
 
-  // A fresh server per request: nothing is kept between calls, and the tool
-  // list is computed as the memory switch stands right now.
+  // A fresh server per request: nothing is kept between calls, and a memory
+  // call is judged by the switch as it stands right now.
   const mcp = serverFor(session.binding, requester);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   // Closing aborts the handlers still running, so a call whose caller went
@@ -170,7 +170,7 @@ function serverFor(binding: ToolSessionBinding, requester: string): Server {
     tool === name || tool === `mcp__sirus__${name}` || tool === 'mcp__sirus__*');
   const mcp = new Server({ name: 'sirus', version: SIRUS_VERSION }, { capabilities: { tools: {} } });
   mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: visibleTools(toolRegistry, audience, binding.memoryEnabled).filter(tool => permitted(tool.name)).map(tool => ({
+    tools: visibleTools(toolRegistry, audience).filter(tool => permitted(tool.name)).map(tool => ({
       name: tool.name,
       description: tool.name === 'SpawnAgent' ? spawnDescription(binding.directory) : tool.description,
       // The argument schemas are JSON Schema as written. An argument is
@@ -185,15 +185,17 @@ function serverFor(binding: ToolSessionBinding, requester: string): Server {
   }));
   mcp.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => {
     const tool = toolRegistry.find(candidate => candidate.name === params.name);
-    // A switched-off capability is named as such, so the model is told how
-    // to get it back rather than that the tool does not exist.
-    if (tool?.requires === 'memory' && !binding.memoryEnabled()) return failure(MEMORY_DISABLED);
-    // Otherwise a tool this caller was never offered does not exist for it:
-    // a subagent asking for SpawnAgent is refused here by the same predicate
+    // A tool this caller was never offered does not exist for it: a
+    // subagent asking for SpawnAgent is refused here by the same predicate
     // that hid it from the listing, not by the listing alone.
-    if (!tool || !permitted(tool.name) || !isVisible(tool, audience, binding.memoryEnabled)) {
+    if (!tool || !permitted(tool.name) || !isVisible(tool, audience)) {
       return failure(`Unknown tool: ${params.name}`);
     }
+    // A switched-off capability is named as such, so the model is told how
+    // to get it back rather than that the tool does not exist. This is the
+    // only place the switch is enforced: the listing ignores it, because a
+    // runtime keeps the list it read at start.
+    if (tool.requires === 'memory' && !binding.memoryEnabled()) return failure(MEMORY_DISABLED);
     try {
       const vendorCallId = params._meta?.[CLAUDE_TOOL_USE_ID];
       const result = await tool.run(params.arguments ?? {}, {
