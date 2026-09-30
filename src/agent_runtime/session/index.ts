@@ -985,12 +985,12 @@ export class Session {
         fork.checkpoints = fork.checkpoints?.slice(0, found.index);
         // The fork opens on the tab the prompt was written in, with the
         // prompt back in that tab's draft. A report is an entry Sirus wrote,
-        // not the user, and leaves the draft empty. The fork keeps every
-        // participant, so a model that introduced one would now be read as
-        // prose.
+        // not the user: there is nothing to put back, and the tab keeps what
+        // was half written in it. The fork keeps every participant, so a
+        // model that introduced one would now be read as prose.
         const tab = this.roster.find(prompt?.shownIn ?? prompt?.to?.[0] ?? '') ?? this.roster.default;
-        const typed = prompt?.role === 'user' && !prompt.hidden ? textOf(withoutCreationModels(prompt)) : '';
-        Object.assign(fork, this.snapshotDrafts(new Map([[keyOf(tab.name), typed]])));
+        const typed = prompt?.role === 'user' && !prompt.hidden ? textOf(withoutCreationModels(prompt)) : null;
+        Object.assign(fork, this.snapshotDrafts(typed === null ? new Map() : new Map([[keyOf(tab.name), typed]])));
         fork.selectedParticipant = tab.name;
       }
       return { checkpoint: found.checkpoint, files, droppedMessages, fork };

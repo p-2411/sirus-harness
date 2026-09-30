@@ -134,8 +134,9 @@ describe('session checkpoint integration', () => {
   });
 
   // A worker's report is a hidden entry Sirus wrote: rewinding to before it
-  // opens the owner's tab with nothing of the report in the input.
-  test('a chat rewind to before a worker report leaves the input empty', async () => {
+  // opens the owner's tab with nothing of the report in the input, and what
+  // was half written there stays.
+  test('a chat rewind to before a worker report keeps the owner tab\'s draft', async () => {
     bindScriptedRuntime(model, async (input, emit, options) => {
       if (!isWorker(options) && input.text === 'Delegate it') {
         await session.subagentHostFor('peer')!.spawn('Look into it', { context: 'fresh' }, { callId: 'spawn' });
@@ -148,11 +149,12 @@ describe('session checkpoint integration', () => {
     await until(() => worker.reported && session.getStatus() === 'idle', 'the report turn');
     const report = session.getCheckpoints().at(-1)!;
     expect(report.summary).toStartWith('Report from');
+    session.setInputContent('half-written for peer', 'peer');
 
     const fork = Session.fromSnapshot((await session.rewind(report.id, { files: false, chat: true })).fork!);
     try {
       expect(fork.getSelectedParticipant()).toBe('peer');
-      expect(fork.getInputContent('peer')).toBe('');
+      expect(fork.getInputContent('peer')).toBe('half-written for peer');
       expect(fork.getInputContent('sirus')).toBe('');
     } finally {
       await fork.dispose();
