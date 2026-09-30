@@ -19,6 +19,7 @@ import App, { REFRESH_MS, createWorkspace, nextSessionName, startSession } from 
 import { changeModel } from '../../src/commands/agents/behavior';
 import { rememberListedModels } from '../../src/agent_runtime/providers/catalog';
 import { openSettings } from '../../src/persistence/settings';
+import { enableCheckpoints } from '../../src/checkpoints';
 import * as sessionFile from '../../src/persistence/sessions';
 import {
   SavedSession, deleteSessionSnapshot, loadSavedSessions, loadSessionRevision, loadSessionSnapshot, loadSessionSnapshots, saveSessionSnapshot,
@@ -216,8 +217,8 @@ describe('app workspace startup', () => {
   // On an empty draft, choosing @sirus's model is saving the default, so the
   // draft goes on following the default: signing out of its vendor forgets
   // it, and the draft moves to a model of a vendor still signed in, or to none
-  // once none is. A model given for one run (`--model`) saves no default and
-  // stays that run's.
+  // once none is. A model given for one run (`--model`) saves no default, and
+  // moves on as well: an empty session is never left on a vendor signed out.
   test('a model chosen on a draft is the default, and signing out of its vendor moves the draft on', async () => {
     rememberListedModels('claude', [{ id: 'opus[1m]', description: 'Opus' }, { id: 'sonnet', description: 'Sonnet' }]);
     const claude = providerFor('claude').sources.addApiKey('test-anthropic-key');
@@ -234,20 +235,90 @@ describe('app workspace startup', () => {
       providerFor('claude').sources.remove(claude.id);
       expect(openSettings().get('sirusModel')).toBeNull();
       expect(draftSession.getModel()).toBe('gpt-6-sol');
-      expect(forThisRun.getModel()).toBe('opus[1m]');
+      expect(forThisRun.getModel()).toBe('gpt-6-sol');
       providerFor('gpt').sources.remove(codex.id);
-      expect(draftSession.getModel()).toBe('');
-      expect(viewOf(draftSession, 'sirus').header.participants[0]).not.toHaveProperty('model');
-      await expect(draftSession.sendMessage({ role: 'user', content: [{ type: 'text', text: 'hi' }] }))
-        .rejects.toThrow('No vendor is signed in yet. Use /login to sign in to Claude or Codex, or add an API key.');
-      expect(draftSession.isEmpty()).toBe(true);
-      await expect(forThisRun.sendMessage({ role: 'user', content: [{ type: 'text', text: 'hi' }] }))
-        .rejects.toThrow('Claude is not signed in. Use /login claude to sign in, or add an API key.');
-      expect(forThisRun.isEmpty()).toBe(true);
+      for (const draft of [draftSession, forThisRun]) {
+        expect(draft.getModel()).toBe('');
+        expect(viewOf(draft, 'sirus').header.participants[0]).not.toHaveProperty('model');
+        await expect(draft.sendMessage({ role: 'user', content: [{ type: 'text', text: 'hi' }] }))
+          .rejects.toThrow('No vendor is signed in yet. Use /login to sign in to Claude or Codex, or add an API key.');
+        expect(draft.isEmpty()).toBe(true);
+      }
+      expect(openSettings().get('sirusModel')).toBeNull();
     } finally {
       await draftSession.dispose();
       await forThisRun.dispose();
     }
+  });
+
+  // An empty session never sits on a model of a vendor the user is signed out
+  // of, however it came by its model: /new and /clear from a conversation
+  // keep the conversation's, and a rewind to before the first prompt leaves
+  // it too. Signing out of that vendor moves each to the model a new session
+  // would start on, and to none once no vendor is signed in, as a fresh start
+  // in that state is; signing back in before a prompt gives it back. Its
+  // first prompt keeps the model it ran on, and a conversation stays on it.
+  test('an empty session holding a model moves off it when its vendor is signed out', async () => {
+    const name = spyOn(naming, 'generateSessionName').mockResolvedValue(null);
+    rememberListedModels('claude', [{ id: 'opus[1m]', description: 'Opus' }, { id: 'sonnet', description: 'Sonnet' }]);
+    const claude = providerFor('claude').sources.addApiKey('test-anthropic-key');
+    const codex = providerFor('gpt').sources.addApiKey('test-openai-key');
+    const project = mkdtempSync(join(tmpdir(), 'sirus-held-'));
+    enableCheckpoints();
+    bindScriptedRuntime('sonnet', textTurn('Done'));
+    const conversation = new Session({ model: 'sonnet', directory: project });
+    await conversation.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Hello' }] });
+    unbindRuntime('sonnet');
+    const [checkpoint] = conversation.getCheckpoints();
+    const rewound = Session.fromSnapshot((await conversation.rewind(checkpoint!.id, { files: false, chat: true })).fork!);
+    const next = conversation.successor('Session 2');
+    const answering = bindScriptedRuntime('gpt-6-sol', textTurn('Done'));
+    const later = conversation.successor('Session 3');
+    try {
+      expect([next.getModel(), rewound.getModel(), rewound.isEmpty()]).toEqual(['sonnet', 'sonnet', true]);
+      providerFor('claude').sources.remove(claude.id);
+      expect(openSettings().get('sirusModel')).toBeNull();
+      for (const empty of [next, rewound, later]) {
+        expect(empty.getModel()).toBe('gpt-6-sol');
+        expect(viewOf(empty, 'sirus').header.participants[0]?.model).toBe('gpt-6-sol');
+      }
+      // The conversation itself stays on its model, and says to sign in.
+      expect(conversation.getModel()).toBe('sonnet');
+      await later.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Hi' }] });
+      expect(answering.starts.map(start => start.model)).toEqual(['gpt-6-sol']);
+      providerFor('claude').sources.addApiKey('test-anthropic-key');
+      expect([later.getModel(), later.toSnapshot().defaultModel.model]).toEqual(['gpt-6-sol', 'gpt-6-sol']);
+      expect(rewound.getModel()).toBe('sonnet');
+      providerFor('claude').sources.remove(providerFor('claude').sources.list()[0]!.id);
+      providerFor('gpt').sources.remove(codex.id);
+      for (const empty of [next, rewound]) {
+        expect(empty.getModel()).toBe('');
+        expect(viewOf(empty, 'sirus').header.participants[0]).not.toHaveProperty('model');
+        await expect(empty.sendMessage({ role: 'user', content: [{ type: 'text', text: 'hi' }] }))
+          .rejects.toThrow('No vendor is signed in yet. Use /login to sign in to Claude or Codex, or add an API key.');
+        expect(empty.isEmpty()).toBe(true);
+      }
+      expect(openSettings().get('sirusModel')).toBeNull();
+    } finally {
+      name.mockRestore();
+      unbindRuntime('gpt-6-sol');
+      enableCheckpoints(false);
+      await Promise.all([conversation, rewound, next, later].map(session => session.dispose()));
+      rmSync(project, { recursive: true, force: true });
+    }
+  });
+
+  // A deleted session is told nothing more, though whoever watched it has
+  // not said they have stopped.
+  test('a deleted session stops watching sign-ins', async () => {
+    const claude = providerFor('claude').sources.addApiKey('test-anthropic-key');
+    const session = new Session();
+    let changes = 0;
+    session.subscribe(() => { changes++; });
+    await session.dispose();
+    changes = 0;
+    providerFor('claude').sources.remove(claude.id);
+    expect(changes).toBe(0);
   });
 
   // A saved default no list names yet, while a vendor that could list it has
@@ -844,7 +915,7 @@ describe('app workspace startup', () => {
     const workspace = asSignedIn(() => createWorkspace([first, second].map(session => new SavedSession(session.toSnapshot(), 'revision')),
       '/projects/current'));
 
-    expect([first, second].map(session => Session.fromSnapshot(session.toSnapshot()).getModel()))
+    expect(asSignedIn(() => [first, second].map(session => Session.fromSnapshot(session.toSnapshot()).getModel())))
       .toEqual(['gpt-5.6-luna', 'gpt-5.6-terra']);
     expect(asSignedIn(() => workspace.draftSession.getModel())).toBe('claude-sonnet-5');
     expect(Session.fromSnapshot(second.toSnapshot()).getParticipants()[1]).toEqual({ name: 'reviewer', model: 'claude-fable-5-1' });

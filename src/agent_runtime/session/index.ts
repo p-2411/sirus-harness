@@ -269,13 +269,10 @@ export class Session {
       defaultParticipant: resolved.defaultParticipant,
       participants: resolved.participants,
       host: this.runtimeHost(),
+      begun: () => !this.isEmpty(),
       ...(options.thinkingLevel ? { thinkingLevel: options.thinkingLevel } : {}),
     });
     this.selectedParticipant = this.roster.find(options.selectedParticipant ?? '')?.name ?? this.roster.default.name;
-    const opening = options.notice
-      ? { participant: this.roster.default.name, title: options.notice }
-      : this.unavailableModel();
-    if (opening) this.notice = { participant: opening.participant, notice: { type: 'notice', severity: 'warning', title: opening.title } };
     for (const [name, draft] of Object.entries(options.participantDrafts ?? {})) {
       if (this.roster.find(name)) this.participantDrafts.set(keyOf(name), draft);
     }
@@ -285,6 +282,12 @@ export class Session {
       lastResponseFinishedAt: resolved.lastResponseFinishedAt,
     });
     this.restore(resolved.messages);
+    // Judged once the history is in: an empty session's model is read by
+    // whether its conversation has begun.
+    const opening = options.notice
+      ? { participant: this.roster.default.name, title: options.notice }
+      : this.unavailableModel();
+    if (opening) this.notice = { participant: opening.participant, notice: { type: 'notice', severity: 'warning', title: opening.title } };
     // A conversation stays on the model it began on, however it began.
     const holdOnceBegun = () => {
       if (this.roster.default.followsStartingModel && !this.isEmpty()) this.roster.default.holdModel();
@@ -503,6 +506,10 @@ export class Session {
         this.startNaming(textOf(queued));
       }
       if (this.activeSends === 1) this.timeline.startConversationIfNeeded(Date.now());
+      // The prompt that begins the conversation keeps the model it was
+      // checked against, taken before its entry: from that entry on, a model
+      // the session held no longer gives way to a sign-out (`SessionAgent.model`).
+      if (this.isEmpty()) this.roster.default.holdModel();
       accepted = true;
       if (queuedMessage) {
         this.queue.take([queuedMessage.id]);
@@ -1447,13 +1454,13 @@ export class Session {
   }
 
   // While anyone watches the session, a sign-in or sign-out is a change to
-  // it when its model is the one a new session starts on, which follows the
-  // vendors the user is signed in to.
+  // it when its model is read by the vendors the user is signed in to: while
+  // it is empty, or runs on the model a new session starts on.
   subscribe(listener: () => void): () => void {
     const stop = this.changes.subscribe(listener);
-    if (this.watchers++ === 0) {
+    if (this.watchers++ === 0 && !this.disposed) {
       this.stopWatchingSignIns = onProviderChange(() => {
-        if (this.roster.default.followsStartingModel) this.changes.notify();
+        if (this.isEmpty() || this.roster.default.followsStartingModel) this.changes.notify();
       });
     }
     let stopped = false;
@@ -1514,6 +1521,7 @@ export class Session {
   // first, so the run it started is among them.
   async dispose(): Promise<void> {
     this.disposed = true;
+    this.stopWatchingSignIns();
     this.cancel();
     this.stopNaming();
     this.roster.resetRuntimes();

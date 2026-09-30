@@ -29,6 +29,9 @@ export interface RosterOptions {
   defaultParticipant: string;
   participants: readonly Participant[];
   host: RuntimeHost;
+  // Whether the session's conversation has begun, for its default agent
+  // (`AgentOptions.begun`).
+  begun: () => boolean;
   // The level a participant new to the session starts at: the user's
   // default from /config. Restored participants keep their own.
   thinkingLevel?: ThinkingLevel;
@@ -104,6 +107,7 @@ export class ParticipantRoster {
   private readonly sessionId: string;
   private readonly defaultName: string;
   private readonly host: RuntimeHost;
+  private readonly begun: () => boolean;
   private readonly agents: SessionAgent[];
   private readonly defaultAgent: SessionAgent;
   private readonly newLevel?: ThinkingLevel;
@@ -112,6 +116,7 @@ export class ParticipantRoster {
     this.sessionId = options.sessionId;
     this.defaultName = options.defaultParticipant;
     this.host = options.host;
+    this.begun = options.begun;
     this.newLevel = options.thinkingLevel;
     const restored = options.participants.map(participant => this.createAgent(participant));
     this.defaultAgent = restored.find(agent => keyOf(agent.name) === keyOf(this.defaultName))
@@ -296,6 +301,7 @@ export class ParticipantRoster {
     return new SessionAgent({
       ...participant,
       host: this.host,
+      ...(isDefault ? { begun: this.begun } : {}),
       runtimeId: isDefault
         ? this.sessionId
         : `${this.sessionId}/participants/${encodeURIComponent(keyOf(participant.name))}`,

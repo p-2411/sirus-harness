@@ -579,7 +579,8 @@ describe('Session model', () => {
 
     expect(session.getThinkingLevel()).toBe('low');
     expect(session.getThinkingLevel('reviewer')).toBe('max');
-    expect(session.getParticipants()).toEqual([
+    // Read signed in: an empty session is not left on a vendor signed out.
+    expect(asSignedIn(() => session.getParticipants())).toEqual([
       { name: 'sirus', model: 'gpt-5.6-luna', thinkingLevel: 'low' },
       { name: 'reviewer', model: 'claude-sonnet-5', thinkingLevel: 'max' },
     ]);
@@ -713,8 +714,7 @@ describe('Session model', () => {
     const a = new Session({ name: 'A', model: 'gpt-5.6-luna' });
     const b = new Session({ name: 'B', model: 'gpt-5.6-luna' });
     asSignedIn(() => a.changeParticipantModel('sirus', 'claude-fable-5-1'));
-    expect(a.getModel()).toBe('claude-fable-5-1');
-    expect(b.getModel()).toBe('gpt-5.6-luna');
+    expect(asSignedIn(() => [a.getModel(), b.getModel()])).toEqual(['claude-fable-5-1', 'gpt-5.6-luna']);
   });
 
   test('keeps the subagent model as a session setting', () => {
@@ -2237,9 +2237,10 @@ describe('Session model', () => {
     const session = new Session({ name: 'Team', model: 'gpt-5.6-luna' });
     session.addParticipant('reviewer', testModel);
 
-    const restored = Session.fromSnapshot(session.toSnapshot());
+    // Signed in: an empty session is not left on a model of a vendor signed out.
+    const restored = asSignedIn(() => Session.fromSnapshot(session.toSnapshot()));
 
-    expect(restored.getParticipants()).toEqual([
+    expect(asSignedIn(() => restored.getParticipants())).toEqual([
       { name: 'sirus', model: 'gpt-5.6-luna' },
       { name: 'reviewer', model: testModel },
     ]);

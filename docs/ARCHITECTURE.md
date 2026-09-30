@@ -407,15 +407,18 @@ it enters the conversation with `noModelMessage`, which names the vendors still 
 where discovery's last probe failed, why. `startingNotice` is the notice for a saved default
 that has gone. A session made without a model does not copy the rule's answer: its default
 agent reads `startingModelOf()` each time its model is asked for (`SessionAgent.model`), so a
-draft follows the saved default, sign-ins and sign-outs and the vendors' lists however the
-window got there, and has no model after the last sign-out as a fresh start would. `/model`
-for `@sirus` on an empty session saves the default, which the session goes on following, so
-signing out of that model's vendor moves the draft on as it moves every new session on.
-`--model` is a choice for one run and saves no default: it makes the model the agent's own,
-and so does the session's first entry, so a conversation stays on the model it began on. A prompt for an agent with no model, or on a
+draft follows the saved default, sign-ins and sign-outs and the vendors' lists, and has no
+model after the last sign-out as a fresh start would. `/model` for `@sirus` on an empty
+session saves the default, which the session goes on following. A model an empty session
+holds instead (the conversation's, which `/new`, `/clear` and a rewind to before the first
+prompt keep; one `--model` gives for the run, which saves no default) gives way to
+`startingModelOf()` while its vendor is signed out, and is back with the sign-in. So an empty
+session is never on a model of a vendor signed out, however the window got there. The
+session's first prompt makes the model it runs on the agent's own, before its entry lands, so
+a conversation stays on the model it began on. A prompt for an agent with no model, or on a
 model of a vendor that is not signed in, is refused before it enters the conversation
-(`signInRefusal`). While anyone watches a session, a sign-in change is a change to it when its
-model is the one it follows, so the terminal and the phone redraw it. `/model` for `@sirus` on
+(`signInRefusal`). While anyone watches a session, a sign-in change is a change to it while
+it is empty or follows, so the terminal and the phone redraw it. `/model` for `@sirus` on
 an empty session is the one writer of `sirusModel`; a source list that loses its vendor's last
 credential clears it when it names that vendor's model, so the saved default is always runnable
 or absent.

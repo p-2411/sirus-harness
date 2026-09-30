@@ -20,7 +20,7 @@ import {
 import { pressAt, releaseAt } from '../../src/frontend/interaction/clickable';
 import { toolCallBlockFrom } from '../../src/agent_runtime/runtime/runtime';
 import { viewOf } from '../../src/remote/view';
-import { asSignedIn, bindScriptedRuntime, unbindRuntime } from '../support/runtime';
+import { asSignedIn, bindScriptedRuntime, signInToVendors, unbindRuntime } from '../support/runtime';
 import * as updater from '../../src/updater';
 
 // A Chat in a terminal the test types into. `frame` is the last frame drawn;
@@ -141,6 +141,8 @@ test('Escape dismisses help, command suggestions, login stages and secret entry'
 });
 
 test('the status row shows the default model immediately and updates when changed', async () => {
+  // Signed in: an empty session is not left on a model of a vendor signed out.
+  const signOut = signInToVendors();
   const session = new Session({ model: 'gpt-5.6-luna' });
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
   const stdout = Object.assign(new PassThrough(), { columns: 140, rows: 40 });
@@ -164,12 +166,13 @@ test('the status row shows the default model immediately and updates when change
     await flush();
     expect(output).toContain('gpt-5.6-luna');
     expect(output).not.toContain('TypeSafe AI API key');
-    asSignedIn(() => session.changeParticipantModel('sirus', 'gpt-5.6-terra'));
+    session.changeParticipantModel('sirus', 'gpt-5.6-terra');
     await flush();
     // No level was chosen, so none is claimed until the model's default is known.
     expect(output).toContain('gpt-5.6-terra');
     expect(output).not.toContain('gpt-5.6-terra · high');
   } finally {
+    signOut();
     app.unmount();
     await app.waitUntilExit();
     app.cleanup();
