@@ -173,7 +173,7 @@ export function startSession(
 // the session whole and synchronously on the thread that reads input, so a
 // session's changes are gathered into one save at most this long after the
 // first.
-const PERSIST_DELAY_MS = 500;
+export const PERSIST_DELAY_MS = 500;
 
 // How often the window looks at the data directory for what other windows
 // changed, and for a session on screen whose owner has gone.

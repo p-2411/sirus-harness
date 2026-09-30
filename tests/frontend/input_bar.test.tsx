@@ -55,6 +55,11 @@ describe('external draft editor', () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
+  // Each editor is a Bun process of its own, which a busy machine can take
+  // seconds to start: more than the default five, which the tests are
+  // otherwise well inside.
+  const EDITOR_BUDGET_MS = 20_000;
+
   function editorCommand(source: string, ...args: string[]): string {
     const script = path.join(directory, 'fake editor.ts');
     writeFileSync(script, source);
@@ -88,7 +93,7 @@ describe('external draft editor', () => {
       fileMode: 0o600, directoryMode: 0o700,
     });
     expect(existsSync(path.dirname(metadata.file))).toBe(false);
-  });
+  }, EDITOR_BUDGET_MS);
 
   test('falls back to EDITOR and preserves an intentionally empty edited draft', async () => {
     delete process.env.VISUAL;
@@ -97,7 +102,7 @@ describe('external draft editor', () => {
       writeFileSync(process.argv.at(-1)!, '');
     `);
     expect(await editInExternalEditor('draft', callback => callback())).toBe('');
-  });
+  }, EDITOR_BUDGET_MS);
 
   test('rejects editor failure after restoring the terminal and removing its draft', async () => {
     const report = path.join(directory, 'draft-path');
@@ -112,7 +117,7 @@ describe('external draft editor', () => {
     })).rejects.toThrow('Editor exited with status 7.');
     expect(restored).toBe(true);
     expect(existsSync(path.dirname(readFileSync(report, 'utf8')))).toBe(false);
-  });
+  }, EDITOR_BUDGET_MS);
 
   test('reports unavailable executables and malformed editor commands', async () => {
     process.env.VISUAL = path.join(directory, 'missing-editor');

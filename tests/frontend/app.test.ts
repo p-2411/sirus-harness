@@ -15,7 +15,7 @@ import * as naming from '../../src/agent_runtime/session/naming';
 import { providerFor } from '../../src/agent_runtime/providers';
 import { asSignedIn, bindScriptedRuntime, signInToVendors, textTurn, unbindRuntime } from '../support/runtime';
 import { isAbortError } from '../../src/abort';
-import App, { REFRESH_MS, createWorkspace, nextSessionName, selectedOf, startSession } from '../../src/frontend/app';
+import App, { PERSIST_DELAY_MS, REFRESH_MS, createWorkspace, nextSessionName, selectedOf, startSession } from '../../src/frontend/app';
 import { changeModel } from '../../src/commands/agents/behavior';
 import { rememberListedModels } from '../../src/agent_runtime/providers/catalog';
 import { openSettings } from '../../src/persistence/settings';
@@ -837,6 +837,7 @@ describe('app workspace startup', () => {
       kind: 'current', running: '1.0.0', installed: '1.0.0', latest: '1.0.0',
     });
     const save = spyOn(sessionFile, 'saveSessionSnapshot');
+    const gathered = holdGatheredSaves();
     const stdin = Object.assign(new PassThrough(), {
       isTTY: true, setRawMode() {}, ref() {}, unref() {},
     });
@@ -865,7 +866,7 @@ describe('app workspace startup', () => {
         await flush();
       }
       expect(save.mock.calls.length).toBe(mounted);
-      await new Promise(resolve => setTimeout(resolve, 600));
+      gathered.due();
       expect(save.mock.calls.length).toBe(mounted + 1);
       expect(loadSessionSnapshot(saved.id)?.inputContent).toBe('draft');
 
@@ -874,12 +875,14 @@ describe('app workspace startup', () => {
       app.unmount();
       expect(save.mock.calls.length).toBe(mounted + 2);
       expect(loadSessionSnapshot(saved.id)?.inputContent).toBe('draft!');
-      await new Promise(resolve => setTimeout(resolve, 600));
+      // Nothing was left waiting to be saved again.
+      gathered.due();
       expect(save.mock.calls.length).toBe(mounted + 2);
     } finally {
       app.unmount();
       stdin.destroy();
       stdout.destroy();
+      gathered.restore();
       save.mockRestore();
       update.mockRestore();
     }
@@ -1012,6 +1015,26 @@ function holdRefresh() {
   }) as typeof setInterval);
   return {
     look: async () => { await looks.at(-1)!(); },
+    restore: () => spy.mockRestore(),
+  };
+}
+
+// The window's gathered saves, run when the test says the half second is up
+// instead of on their timer: a busy machine can take longer than that over a
+// burst of keys, and the save would land in the middle of it.
+function holdGatheredSaves() {
+  const timers = globalThis.setTimeout;
+  const waiting: (() => void)[] = [];
+  const spy = spyOn(globalThis, 'setTimeout').mockImplementation(((handler: () => void, delay?: number, ...rest: unknown[]) => {
+    if (delay !== PERSIST_DELAY_MS) return (timers as (...args: unknown[]) => unknown)(handler, delay, ...rest);
+    waiting.push(handler);
+    // Something for the window to clear when it goes.
+    const placeholder = timers(() => {}, 60_000);
+    placeholder.unref?.();
+    return placeholder;
+  }) as typeof setTimeout);
+  return {
+    due: () => { for (const handler of waiting.splice(0)) handler(); },
     restore: () => spy.mockRestore(),
   };
 }
