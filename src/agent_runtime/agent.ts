@@ -29,11 +29,11 @@ import {
 } from './runtime/runtime';
 import { isReportingCommand, rememberNativeCommands } from './runtime/commands';
 import { Transcript, transcriptText } from './session/transcript';
-import { isSpawnAgentTitle } from './tools/agents';
-import { notifySubagents, resolveSubagent, type SubagentRun } from './tools/subagents';
+import { sirusToolCall } from './tools/calls';
+import { notifySubagents, resolveSubagent, TOOL_WAIT_LIMIT_MS, type SubagentRun } from './tools/subagents';
 import { agentDefinitions, definitionModel, readOnlyTools, type AgentDefinition } from './tools/subagents/definitions';
 import { describeSubagents, workerName, workerReport } from './tools/subagents/report';
-import { awaitForeground, cancelSubagent, checkSubagent, messageSubagent, releaseForegroundResult, startSubagent, TOOL_WAIT_LIMIT_MS, waitSubagents } from './tools/subagents/run';
+import { awaitForeground, cancelSubagent, checkSubagent, messageSubagent, releaseForegroundResult, startSubagent, waitSubagents } from './tools/subagents/run';
 import type { SpawnOptions, SubagentHost } from './tools/types';
 import {
   DEFAULT_PARTICIPANT,
@@ -1109,7 +1109,7 @@ export class SessionAgent {
       const block = blocks[index];
       if (block.type !== 'tool_call' || taken.has(block.id)) continue;
       if (block.status === 'completed' || block.status === 'failed') continue;
-      if (isSpawnAgentTitle(block.title)) {
+      if (sirusToolCall(block)?.tool === 'SpawnAgent') {
         this.claimedSpawnCallIds.add(block.id);
         return block.id;
       }

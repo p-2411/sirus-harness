@@ -1,5 +1,6 @@
 import path from 'path';
 import type { MessageBlock, ToolCallBlock } from '../../types';
+import { sirusToolCall } from '../calls';
 import type { SubagentRun } from './index';
 
 // Everything a worker says about itself: to the model that asked after it,
@@ -170,6 +171,13 @@ export function summarizeChanges(content: readonly MessageBlock[], directory: st
 
   for (const block of content) {
     if (block.type !== 'tool_call' || block.status !== 'completed') continue;
+    // Sirus's own memory tools, whatever kind the vendor gave the call.
+    const own = sirusToolCall(block);
+    if (own?.tool === 'SaveMemory' || own?.tool === 'DeleteMemory') {
+      const verb = own.tool === 'SaveMemory' ? 'Saved' : 'Deleted';
+      memories.push(`${verb} ${String(own.args.scope)} memory "${String(own.args.name)}"`);
+      continue;
+    }
     switch (block.kind) {
       case 'edit':
         for (const target of touchedPaths(block)) touch(target, 'Edited');
@@ -183,12 +191,6 @@ export function summarizeChanges(content: readonly MessageBlock[], directory: st
       case 'execute':
         commands.push(block.title);
         break;
-      default: {
-        // Sirus's own memory tools arrive as ordinary calls named after them.
-        const input = block.input && typeof block.input === 'object' ? block.input as Record<string, unknown> : {};
-        if (/\bSaveMemory\b/.test(block.title)) memories.push(`Saved ${String(input.scope)} memory "${String(input.name)}"`);
-        else if (/\bDeleteMemory\b/.test(block.title)) memories.push(`Deleted ${String(input.scope)} memory "${String(input.name)}"`);
-      }
     }
   }
 

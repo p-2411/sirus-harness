@@ -17,7 +17,8 @@ import type { Draft } from '../../src/agent_runtime/session/timeline';
 import { Session } from '../../src/agent_runtime/session';
 import { sirusMcpServerEntry } from '../../src/agent_runtime/tools/server';
 import { findSubagent } from '../../src/agent_runtime/tools/subagents';
-import { subagentDone, TOOL_WAIT_LIMIT_MS } from '../../src/agent_runtime/tools/subagents/run';
+import { TOOL_WAIT_LIMIT_MS } from '../../src/agent_runtime/tools/subagents';
+import { subagentDone } from '../../src/agent_runtime/tools/subagents/run';
 import * as worktree from '../../src/agent_runtime/tools/subagents/worktree';
 import { textOf } from '../../src/agent_runtime/types';
 import { asSignedIn, bindScriptedRuntime, type ScriptedTurn, textTurn, unbindRuntime, vendorModes } from '../support/runtime';
@@ -1240,7 +1241,7 @@ describe('Session model', () => {
         spawned = true;
         // The vendor reports the SpawnAgent call as a block of the owner's
         // entry; the run is tied to it, and the report lands on it.
-        const call = { type: 'tool_call' as const, id: 'spawn', title: 'sirus - SpawnAgent', kind: 'other' as const, locations: [], content: [] };
+        const call = { type: 'tool_call' as const, id: 'spawn', title: 'mcp__sirus__SpawnAgent', kind: 'other' as const, locations: [], content: [] };
         emit({ type: 'tool_call', call: { ...call, status: 'in_progress' } });
         await session.subagentHostFor('sirus')!.spawn('Rewrite the parser', { context: 'fresh' }, { callId: 'spawn' });
         emit({ type: 'tool_call', call: { ...call, status: 'completed' } });

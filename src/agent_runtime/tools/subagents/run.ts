@@ -7,7 +7,7 @@ import { transcriptText } from '../../session/transcript';
 import type { Message, ThinkingLevel } from '../../types';
 import type { SpawnOptions } from '../types';
 import type { AgentDefinition } from './definitions';
-import { notifySubagentProgress, touchSubagent, registerSubagent, type SubagentRun } from './index';
+import { notifySubagentProgress, touchSubagent, registerSubagent, TOOL_WAIT_LIMIT_MS, type SubagentRun } from './index';
 import { describeRun, finalMessageOf, summarizeChanges } from './report';
 import { createWorktree, removeUnchangedWorktree, worktreeChanges } from './worktree';
 
@@ -98,12 +98,6 @@ export function checkSubagent(run: SubagentRun): Record<string, unknown> {
 export function subagentDone(run: SubagentRun): Promise<void> {
   return completions.get(run.id) ?? Promise.resolve();
 }
-
-// The longest one tool call waits on workers, whatever it asked for. Both
-// vendors give up on an MCP call that has been silent for five minutes, Codex
-// at its tool_timeout_sec and Claude Code at its idle timeout for an HTTP
-// server, and the answer of a call they gave up on reaches nobody.
-export const TOOL_WAIT_LIMIT_MS = 270_000;
 
 export async function waitSubagents(runs: SubagentRun[], timeoutMs: number, signal?: AbortSignal): Promise<Record<string, unknown>[]> {
   let timer: ReturnType<typeof setTimeout> | undefined;

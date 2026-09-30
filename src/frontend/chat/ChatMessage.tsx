@@ -28,7 +28,7 @@ import {
 	subscribeSubagents,
 	type SubagentRun,
 } from '../../agent_runtime/tools/subagents';
-import { isSpawnAgentTitle } from '../../agent_runtime/tools/agents';
+import { callArguments, sirusToolCall } from '../../agent_runtime/tools/calls';
 import { terminalText, singleLine, truncate } from '../terminal/text';
 import type { SubagentStatus } from '../../agent_runtime/types';
 import { INTERRUPTED_REASON } from '../../agent_runtime/tools/subagents/report';
@@ -41,7 +41,6 @@ import {
 } from '../../agent_runtime/permissions/approvals';
 import {
 	argumentLines,
-	callArguments,
 	callLabel,
 	DIFF_PREVIEW_LINES,
 	editCounts,
@@ -83,7 +82,7 @@ function diffLines(sign: '+' | '-' | ' ', text: string): DiffLine[] {
 // the run it started rather than the call, and carries the run's report once
 // there is one.
 function isSpawnAgent(call: ToolCallBlock): boolean {
-	return isSpawnAgentTitle(call.title);
+	return sirusToolCall(call)?.tool === 'SpawnAgent';
 }
 
 // The report the session put on the call when the worker it started ended.
@@ -483,7 +482,7 @@ function SpawnAgentEntry({ call, sessionId }: { call: ToolCallBlock; sessionId?:
 	const [expanded, toggle] = useRowExpansion(`spawn:${call.id}`, false);
 	const ref = useRef<DOMElement>(null);
 	const hovered = useClickable(ref, toggle);
-	const args = callArguments(call);
+	const args = callArguments(call.input);
 	const argument = (key: string) => typeof args[key] === 'string' ? singleLine(args[key] as string) : '';
 	const name = run?.name ?? (argument('name') || 'Agent');
 	const prompt = run?.prompt ?? (typeof args.prompt === 'string' ? args.prompt : '');

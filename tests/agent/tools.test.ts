@@ -522,3 +522,24 @@ test('WaitAgent and SendMessage validate names, timeouts and interrupt flags at 
     await client.close();
   }
 });
+
+// A worker's report lists the memories it changed, read off its calls as each
+// vendor reports them: Claude under `mcp__sirus__…` with the arguments as
+// they are, codex-acp as an execute call under `mcp.sirus.…` with them
+// wrapped in the server and the tool's name.
+test('a worker report lists memory saves and deletions from either vendor', async () => {
+  const { summarizeChanges } = await import('../../src/agent_runtime/tools/subagents/report');
+  const { toolCallBlockFrom } = await import('../../src/agent_runtime/runtime/runtime');
+  const claude = toolCallBlockFrom({
+    toolCallId: 'claude-save', title: 'mcp__sirus__SaveMemory', kind: 'other', status: 'completed',
+    rawInput: { scope: 'project', name: 'test-workflow', content: 'Run bun test', links: [] },
+  });
+  const codex = toolCallBlockFrom({
+    toolCallId: 'codex-delete', title: 'mcp.sirus.DeleteMemory', kind: 'execute', status: 'completed',
+    rawInput: { server: 'sirus', tool: 'DeleteMemory', arguments: { scope: 'global', name: 'old-habit' } },
+  });
+  expect(summarizeChanges([claude, codex], testDirectory)).toEqual([
+    'Saved project memory "test-workflow"',
+    'Deleted global memory "old-habit"',
+  ]);
+});

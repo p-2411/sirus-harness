@@ -5,18 +5,12 @@ import { runnableModelsOf } from '../providers';
 import { parseThinkingLevel, THINKING_LEVELS, WORKER_CONTEXTS, WORKER_ISOLATIONS, type WorkerContext, type WorkerIsolation } from '../types';
 import { labelText, requiredString } from './arguments';
 import { agentDefinitions } from './subagents/definitions';
-import { TOOL_WAIT_LIMIT_MS } from './subagents/run';
+import { TOOL_WAIT_LIMIT_MS } from './subagents';
 import type { SpawnOptions, SubagentHost, Tool, ToolContext } from './types';
 
 // Delegation: starting, watching, steering and stopping subagents. Only a
 // participant with a subagent host can use these, which is why the server
 // hides them from a worker — a subagent cannot spawn a subagent of its own.
-
-// Whether a vendor's title names a SpawnAgent call: the tool's name comes
-// last, after whatever the vendor puts before it for the server.
-export function isSpawnAgentTitle(title: string): boolean {
-  return /(?:^|[^A-Za-z0-9])SpawnAgent\s*$/.test(title);
-}
 
 function host(ctx: ToolContext, toolName: string): SubagentHost {
   if (!ctx.subagents) throw new Error(`${toolName} needs the calling agent`);

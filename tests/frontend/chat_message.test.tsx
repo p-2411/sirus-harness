@@ -74,7 +74,7 @@ async function afterClick(element: Parameters<typeof render>[0], marker: string,
 describe('chat message', () => {
   test('memoises finished content without hiding streamed edits or late worker reports', async () => {
     const text = { type: 'text' as const, text: 'Initial reply' };
-    const call = toolCall({ id: 'memo-worker', title: 'SpawnAgent' });
+    const call = toolCall({ id: 'memo-worker', title: 'mcp__sirus__SpawnAgent' });
     const message: Message = { seq: 0, role: 'assistant', content: [text, call] };
     const markdownRender = spyOn(markdown, 'Markdown');
     const stdout = Object.assign(new PassThrough(), { columns: 120 }) as unknown as NodeJS.WriteStream;
@@ -501,7 +501,7 @@ describe('chat message', () => {
     const spawn = (id: string, worker: string) => toolCall({
       id,
       kind: 'other',
-      title: 'sirus - SpawnAgent',
+      title: 'mcp__sirus__SpawnAgent',
       output: `Subagent ${worker} done after 45s.`,
     });
     const content: MessageBlock[] = [
@@ -602,7 +602,7 @@ describe('chat message', () => {
     const content: MessageBlock[] = [
       { type: 'text', text: 'Checking the corpus.' },
       ...calls,
-      toolCall({ id: 'spawn-spacing', title: 'SpawnAgent', status: 'in_progress', input: { name: 'graphify_docs_1' } }),
+      toolCall({ id: 'spawn-spacing', title: 'mcp__sirus__SpawnAgent', status: 'in_progress', input: { name: 'graphify_docs_1' } }),
       { type: 'notice', severity: 'info', title: 'Background task exec-123' },
       planCall([{ content: 'Build graph', status: 'in_progress' }]),
       ...calls.map(call => ({ ...call, id: `later-${call.id}` })),
@@ -920,7 +920,7 @@ describe('text from outside Sirus', () => {
     registerSubagent(run);
     try {
       expectInert(await afterClick(
-        <ChatMessage message={{ seq: 0, role: 'assistant', content: [toolCall({ id: 'hostile-report', title: 'sirus - SpawnAgent', output: hostile })] }} sessionId="session" live />,
+        <ChatMessage message={{ seq: 0, role: 'assistant', content: [toolCall({ id: 'hostile-report', title: 'mcp__sirus__SpawnAgent', output: hostile })] }} sessionId="session" live />,
         '● Agent',
       ));
     } finally {
@@ -1001,7 +1001,7 @@ function workerRun(run: Partial<SubagentRun> & { id: string; callId: string }): 
 }
 
 describe('the SpawnAgent row', () => {
-  const call: ToolCallBlock = toolCall({ id: 'spawn-call', title: 'sirus - SpawnAgent' });
+  const call: ToolCallBlock = toolCall({ id: 'spawn-call', title: 'mcp__sirus__SpawnAgent' });
   const row = (sessionId?: string) => renderToString(
     <ChatMessage message={{ seq: 0, role: 'assistant', content: [call] }} sessionId={sessionId} />,
     { columns: 140 },
@@ -1092,7 +1092,7 @@ describe('the SpawnAgent row', () => {
   });
 
   test('sits directly under a neighbouring tool row', () => {
-    const twins = [call, toolCall({ id: 'spawn-call-2', title: 'sirus - SpawnAgent' })];
+    const twins = [call, toolCall({ id: 'spawn-call-2', title: 'mcp__sirus__SpawnAgent' })];
     const lines = stripAnsi(renderToString(
       <ChatMessage message={{ seq: 0, role: 'assistant', content: twins }} />,
       { columns: 140 },
@@ -1107,7 +1107,7 @@ describe('a worker report', () => {
   const report = ['Subagent sub-1234 done after 45s on claude-sonnet-5 (medium).', 'Task: Rewrite the loader'];
   const reported = (output: string) => toolCall({
     id: 'reported-call',
-    title: 'sirus - SpawnAgent',
+    title: 'mcp__sirus__SpawnAgent',
     content: [{ type: 'text', text: '{"id":"sub-1234","status":"working"}' }],
     output,
   });

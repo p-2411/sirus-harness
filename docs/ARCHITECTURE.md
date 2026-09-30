@@ -449,7 +449,10 @@ runtime first asks for its entry, rather than when it is made, so a draft nobody
 never held in the server's map. The tool list is computed per request, so `/memory on` and
 `off` take effect on the next one. `agents.ts` holds the delegation tools, SpawnAgent,
 CheckAgent, SendMessage, WaitAgent, CancelAgent and ListAgents, whose `audience` hides them from a
-worker, so a subagent cannot spawn one. The runs themselves live in `tools/subagents/`:
+worker, so a subagent cannot spawn one. `tools/calls.ts` reads a vendor's report of a call
+back into the Sirus tool it ran and its arguments (Claude's `mcp__sirus__SaveMemory` with the
+arguments as they are, codex-acp's `mcp.sirus.SaveMemory` with them wrapped in the server and
+tool), and the SpawnAgent row, a call's label and a worker's report all ask it. The runs themselves live in `tools/subagents/`:
 `index.ts` (the `WorkerRecord` the snapshot keeps, and the process-wide index of runs the
 chat, the strip, the notifications and the rewind interlock read), `run.ts` (lifecycle:
 start, check, steer, cancel, and the report handed to the owner at the end), `report.ts`

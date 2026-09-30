@@ -15,6 +15,15 @@ import type { AgentDefinition } from './definitions';
 // the chat, the notifications and the rewind interlock can see runs they do
 // not own.
 
+// The longest one tool call waits on workers, whatever it asked for. Both
+// vendors give up on an MCP call that has been silent for five minutes, Codex
+// at its tool_timeout_sec and Claude Code at its idle timeout for an HTTP
+// server, and the answer of a call they gave up on reaches nobody.
+// It lives here rather than beside the waiting in `run.ts` because the
+// WaitAgent tool's description reads it as the registry loads, and `run.ts`
+// imports the registry by way of the system prompt.
+export const TOOL_WAIT_LIMIT_MS = 270_000;
+
 // What the session file keeps of a worker: enough to show its record, tell
 // where its branch is, and give its owner the report it never received.
 export interface WorkerRecord {

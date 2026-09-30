@@ -1,6 +1,7 @@
 import path from 'path';
 import { singleLine } from '../terminal/text';
 import { toolRegistry } from '../../agent_runtime/tools';
+import { callArguments, mcpCallOf, sirusToolCall } from '../../agent_runtime/tools/calls';
 import type { ToolCallBlock, ToolCallDiff, ToolKind } from '../../agent_runtime/types';
 
 // How a tool call reads, wherever it is shown: the line that names it in the
@@ -36,13 +37,6 @@ const TITLE_VERB = /^(?:read|edit|editing|write|writing|run|search|searching|fin
 // "Editing files" and "Edit files", Claude's bare "Edit".
 const UNNAMED_EDIT = /^(?:editing files|edit files|edit|preparing file…?)$/i;
 
-// A tool the vendor reached over MCP, under its MCP name: Claude's
-// `mcp__server__tool`, codex-acp's `mcp.server.tool`.
-const MCP_TITLE = /^mcp(?:__(.+?)__|\.([^.\s]+)\.)(\S+)$/;
-
-// The name Sirus's own MCP server goes by (`sirusMcpServerEntry`).
-const SIRUS_SERVER = 'sirus';
-
 // The reviewer codex-acp runs in auto mode reports each review as a call of
 // its own, under this id.
 const REVIEW_ID = 'guardian_assessment:';
@@ -56,19 +50,6 @@ export interface CallLabel {
 
 function relative(text: string, directory?: string): string {
   return directory ? text.split(`${directory}${path.sep}`).join('') : text;
-}
-
-// The arguments of an MCP call: codex-acp wraps them with the server and the
-// tool's name, Claude sends them as they are.
-export function callArguments(call: Pick<ToolCallBlock, 'input'>): Record<string, unknown> {
-  const input = call.input;
-  if (input === null || typeof input !== 'object' || Array.isArray(input)) return {};
-  const wrapped = input as { server?: unknown; tool?: unknown; arguments?: unknown };
-  if (typeof wrapped.server === 'string' && typeof wrapped.tool === 'string') {
-    const args = wrapped.arguments;
-    return args !== null && typeof args === 'object' && !Array.isArray(args) ? args as Record<string, unknown> : {};
-  }
-  return input as Record<string, unknown>;
 }
 
 // The plan a call puts up for approval: Claude's ExitPlanMode. Null for
@@ -118,13 +99,12 @@ function changedFiles(call: NamedCall, directory?: string): string {
 // session's directory made relative to it.
 export function callLabel(call: NamedCall, directory?: string): CallLabel {
   const title = relative(singleLine(call.title), directory);
-  const mcp = MCP_TITLE.exec(title);
+  const mcp = mcpCallOf(title);
   if (mcp) {
-    const server = mcp[1] ?? mcp[2]!;
-    const tool = mcp[3]!;
-    const own = server === SIRUS_SERVER ? toolRegistry.find(candidate => candidate.name === tool) : undefined;
-    if (own) return own.label(callArguments(call));
-    return { verb: '', subject: `${server} - ${tool} (MCP)` };
+    const sirus = sirusToolCall({ title, input: call.input });
+    const own = sirus && toolRegistry.find(candidate => candidate.name === sirus.tool);
+    if (own) return own.label(sirus.args);
+    return { verb: '', subject: `${mcp.server} - ${mcp.tool} (MCP)` };
   }
   const plan = planText(call);
   if (plan !== null) return { verb: '', subject: `Plan: ${firstLine(plan)}` };
@@ -178,7 +158,7 @@ export function argumentLines(call: Pick<ToolCallBlock, 'input'>): string[] {
   if (typeof input !== 'object' || Array.isArray(input)) {
     return (typeof input === 'string' ? input : JSON.stringify(input) ?? String(input)).split('\n');
   }
-  return Object.entries(callArguments(call)).flatMap(([name, value]) => {
+  return Object.entries(callArguments(input)).flatMap(([name, value]) => {
     if (value === undefined || value === '' || value === null) return [];
     const text = typeof value === 'string' ? value : JSON.stringify(value) ?? String(value);
     return text.includes('\n') ? [`${name}:`, ...text.split('\n').map(line => `  ${line}`)] : [`${name}: ${text}`];
@@ -423,7 +403,7 @@ const RUN_WORDS: Record<RunKind, { done: string; doing: string; one: string; man
 };
 
 function runKind(call: Pick<ToolCallBlock, 'kind' | 'title'>): RunKind {
-  if (MCP_TITLE.test(singleLine(call.title))) return 'tool';
+  if (mcpCallOf(singleLine(call.title))) return 'tool';
   switch (call.kind) {
     case 'think': case 'switch_mode': case 'other': return 'tool';
     default: return call.kind;

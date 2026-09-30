@@ -169,7 +169,7 @@ test('the worker strip follows only the displayed session’s workers', async ()
     // The same call id in two sessions decorates only the row of the session
     // whose run it is.
     const call: ToolCallBlock = {
-      type: 'tool_call', id: mine.callId!, kind: 'other', title: 'sirus - SpawnAgent',
+      type: 'tool_call', id: mine.callId!, kind: 'other', title: 'mcp__sirus__SpawnAgent',
       status: 'completed', locations: [], content: [],
       // What the session puts on the call when the run it started ends.
       output: workerReport(mine),

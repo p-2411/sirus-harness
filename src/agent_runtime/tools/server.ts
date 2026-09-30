@@ -7,6 +7,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } fr
 import { SIRUS_VERSION } from '../../version';
 import { errorMessage } from '../../abort';
 import { spawnDescription } from './agents';
+import { SIRUS_SERVER } from './calls';
 import { isVisible, toolRegistry, visibleTools } from './index';
 import type { SubagentHost, ToolAudience } from './types';
 
@@ -60,7 +61,7 @@ export function workerRequester(id: string): string {
 export async function sirusMcpServerEntry(
   sessionId: string,
   requester: string,
-): Promise<{ name: 'sirus'; url: string; headers: { name: string; value: string }[] }> {
+): Promise<{ name: typeof SIRUS_SERVER; url: string; headers: { name: string; value: string }[] }> {
   const session = sessions.get(sessionId);
   if (!session) throw new Error(`Tool session ${sessionId} is not registered`);
   if (!listening) {
@@ -73,7 +74,7 @@ export async function sirusMcpServerEntry(
     });
   }
   return {
-    name: 'sirus',
+    name: SIRUS_SERVER,
     url: await listening,
     headers: [
       { name: 'Authorization', value: `Bearer ${session.token}` },
