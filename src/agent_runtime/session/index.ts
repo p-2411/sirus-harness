@@ -284,6 +284,14 @@ export class Session {
     this.autoNamePending = resolved.autoNamePending;
     this.namePrompt = options.namePrompt
       ?? ((text, signal) => generateSessionName(text, this.directory, this.getModel(), signal));
+    // Before the roster, whose default agent asks whether the conversation has
+    // begun (`begun`), which the timeline answers; the timeline reads the
+    // roster's transcripts only when asked.
+    this.timeline = new Timeline(() => this.roster.transcripts(), this.changes, {
+      updatedAt: resolved.updatedAt,
+      conversationStartedAt: resolved.conversationStartedAt,
+      lastResponseFinishedAt: resolved.lastResponseFinishedAt,
+    });
     this.roster = new ParticipantRoster(this.changes, {
       sessionId: this.id,
       model: resolved.model,
@@ -297,11 +305,6 @@ export class Session {
     for (const [name, draft] of Object.entries(options.participantDrafts ?? {})) {
       if (this.roster.find(name)) this.participantDrafts.set(keyOf(name), draft);
     }
-    this.timeline = new Timeline(() => this.roster.transcripts(), this.changes, {
-      updatedAt: resolved.updatedAt,
-      conversationStartedAt: resolved.conversationStartedAt,
-      lastResponseFinishedAt: resolved.lastResponseFinishedAt,
-    });
     this.restore(resolved.messages);
     // Judged once the history is in: an empty session's model is read by
     // whether its conversation has begun.
