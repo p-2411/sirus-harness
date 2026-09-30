@@ -339,8 +339,11 @@ Reduced to credentials: nothing here knows a wire protocol or runs a turn.
   The lists and facts share `listed-models.json` with every other window through
   `cachedJsonFile`: a read parses the file again once its revision moves, and a write
   changes one vendor's list or one model's facts in the file as it stands. Each list keeps
-  the time it was reported, and `discovery.ts` asks a signed-in vendor again when its list
-  is missing or a day old; a runtime of the vendor starting reports it anyway.
+  the time it was reported and the time discovery last asked for it, and `discovery.ts`
+  asks a signed-in vendor again when its list is missing, or when both times are a day
+  old, so a refresh that fails waits a day in every window like one that answered. Only a
+  vendor with no list is retried sooner, after a short capped backoff. A vendor with a
+  runtime running or opening in the process is left to it, since that reports the list.
 - `sources.ts`: a vendor's credentials, API keys and subscription profiles, in priority
   order, persisted through settings. The head of the list is the preferred one.
   `onProviderChange` is how the sidebar hears that a credential or the one in use changed.

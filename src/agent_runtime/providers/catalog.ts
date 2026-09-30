@@ -398,7 +398,8 @@ export function vendorOf(id: string): Vendor | undefined {
 // Claude Code's aliases (`sonnet`, `opus[1m]`), which always name that line's
 // newest model, and Codex's ids. The last list per vendor is kept, on disk
 // too, so the menu is right before any runtime has started, with the time it
-// was reported, so discovery can ask a vendor nobody has run lately again
+// was reported and the time discovery last asked for it, so discovery can ask
+// a vendor nobody has run lately again, once a day at most
 // (`providers/discovery.ts`). A model only a
 // vendor lists can be chosen and run without a catalog profile. What a
 // runtime shows about its own model (its reasoning depths, its window) is
@@ -430,6 +431,10 @@ interface Listed {
   // When each vendor's list was last reported, in milliseconds since the
   // epoch. A list from before this was kept has no time, and counts as old.
   listedAt: Partial<Record<Vendor, number>>;
+  // When discovery last asked each vendor for its list, answered or not, so
+  // that a vendor that keeps failing is asked no more often than one that
+  // answers, by any window.
+  askedAt: Partial<Record<Vendor, number>>;
   facts: Record<string, ModelFacts>;
 }
 
@@ -451,18 +456,23 @@ function isModelFacts(value: unknown): value is ModelFacts {
 // vendor's list or one model's facts in the file as it stands, so windows
 // never put back each other's older copies.
 const listedFile = cachedJsonFile<Listed>('listed-models.json', stored => {
-  const read = stored as { version?: unknown; vendors?: Record<string, unknown>; listedAt?: Record<string, unknown>; facts?: Record<string, unknown> } | null;
-  const listed: Listed = { byVendor: {}, listedAt: {}, facts: {} };
+  const read = stored as {
+    version?: unknown; vendors?: Record<string, unknown>; listedAt?: Record<string, unknown>;
+    askedAt?: Record<string, unknown>; facts?: Record<string, unknown>;
+  } | null;
+  const listed: Listed = { byVendor: {}, listedAt: {}, askedAt: {}, facts: {} };
   if (read?.version !== LISTED_FILE_VERSION || !read.vendors) return listed;
   for (const vendor of VENDORS) {
     const models = read.vendors[vendor];
     if (Array.isArray(models)) listed.byVendor[vendor] = models.filter(isListedModel);
     const at = read.listedAt?.[vendor];
     if (typeof at === 'number') listed.listedAt[vendor] = at;
+    const asked = read.askedAt?.[vendor];
+    if (typeof asked === 'number') listed.askedAt[vendor] = asked;
   }
   for (const [id, value] of Object.entries(read.facts ?? {})) if (isModelFacts(value)) listed.facts[id] = value;
   return listed;
-}, listed => ({ version: LISTED_FILE_VERSION, vendors: listed.byVendor, listedAt: listed.listedAt, facts: listed.facts }));
+}, listed => ({ version: LISTED_FILE_VERSION, vendors: listed.byVendor, listedAt: listed.listedAt, askedAt: listed.askedAt, facts: listed.facts }));
 
 function listedModels(): Partial<Record<Vendor, ListedModel[]>> {
   return listedFile.read().byVendor;
@@ -472,6 +482,18 @@ function listedModels(): Partial<Record<Vendor, ListedModel[]>> {
 // (or was before Sirus kept the time).
 export function modelsListedAt(vendor: Vendor): number | undefined {
   return listedFile.read().listedAt[vendor];
+}
+
+// When discovery last asked the vendor for its list, or undefined when it
+// never has.
+export function modelsAskedAt(vendor: Vendor): number | undefined {
+  return listedFile.read().askedAt[vendor];
+}
+
+// Notes that discovery is asking the vendor for its list now, before it
+// knows whether the vendor will answer.
+export function rememberAskingForModels(vendor: Vendor): void {
+  listedFile.update(current => ({ ...current, askedAt: { ...current.askedAt, [vendor]: Date.now() } }));
 }
 
 export function modelFacts(id: string): ModelFacts {

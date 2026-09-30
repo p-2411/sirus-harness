@@ -262,6 +262,8 @@ export const boundRuntimes: Record<string, (options: RuntimeOptions) => Runtime 
 
 const live = new Set<Runtime>();
 const starting = new Set<AbortController>();
+// The vendor of each runtime being opened, once for each.
+const opening: Vendor[] = [];
 
 // Every runtime the process started and has not yet disposed. The app tears
 // them all down when Ink exits, so their stdio cannot keep the CLI alive; an
@@ -282,6 +284,21 @@ export function disposeAllRuntimes(): void {
   for (const controller of starting) controller.abort(new TurnCancelledError('Runtimes stopped'));
   for (const runtime of [...live]) runtime.dispose();
   live.clear();
+}
+
+// Counts a runtime of the vendor as opening until `work` settles. Starting
+// one counts itself; an agent counts from when it sets out to open one, which
+// begins with steps of its own (its MCP server) before the start.
+export function openingOn<T>(vendor: Vendor, work: Promise<T>): Promise<T> {
+  opening.push(vendor);
+  return work.finally(() => { opening.splice(opening.indexOf(vendor), 1); });
+}
+
+// Whether this process has a runtime of the vendor running or opening. A
+// running one reported the vendor's list as its session opened and an opening
+// one is about to, so model discovery leaves such a vendor to it.
+export function runsVendor(vendor: Vendor): boolean {
+  return opening.includes(vendor) || [...live].some(runtime => runtime.vendor === vendor);
 }
 
 // Bumped whenever something every runtime has baked in changes, such as the
@@ -318,7 +335,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
   const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
   options = { ...options, signal };
   starting.add(controller);
-  const started = Promise.resolve().then(async () => {
+  const started = openingOn(options.vendor, Promise.resolve().then(async () => {
     throwIfAborted(signal);
     const runtime = bound ? await bound(options) : await startAcpRuntime(options);
     if (signal.aborted) {
@@ -326,7 +343,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
       throw abortReason(signal);
     }
     return trackRuntime(runtime);
-  }).finally(() => starting.delete(controller));
+  }).finally(() => starting.delete(controller)));
   return abortable(started, signal);
 }
 

@@ -1276,13 +1276,17 @@ export class Session {
     return this.roster.default.model;
   }
 
+  // The agent sets out to open its runtime before discovery looks, so that
+  // discovery sees it opening and leaves its vendor to the list it reports,
+  // rather than starting a second adapter of the same vendor beside it.
   async warmup(): Promise<void> {
     if (this.disposed) return;
+    const opening = this.isEmpty() ? this.roster.default.warmup() : Promise.resolve();
     await Promise.all([
+      opening,
       discoverModels(this.getDirectory()).then(changed => {
         if (changed && !this.disposed) this.changes.notify();
       }),
-      this.isEmpty() ? this.roster.default.warmup() : Promise.resolve(),
     ]);
   }
 

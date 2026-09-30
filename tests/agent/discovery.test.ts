@@ -6,12 +6,17 @@ import * as launch from '../../src/agent_runtime/runtime/launch';
 import { discoverModels } from '../../src/agent_runtime/providers/discovery';
 import { modelIds, rememberListedModels } from '../../src/agent_runtime/providers/catalog';
 import { providerFor } from '../../src/agent_runtime/providers';
-import { vendorModes } from '../support/runtime';
+import { boundRuntimes, createRuntime, disposeAllRuntimes } from '../../src/agent_runtime/runtime/runtime';
+import { Session } from '../../src/agent_runtime/session';
+import { bindScriptedRuntime, textTurn, unbindRuntime, vendorModes } from '../support/runtime';
 
 let directory: string;
 let previous: Record<string, string | undefined>;
 
 beforeEach(() => {
+  // Discovery leaves a vendor with a runtime in the process to that runtime,
+  // so a runtime another test file left running must not decide these.
+  disposeAllRuntimes();
   directory = mkdtempSync(join(tmpdir(), 'sirus-model-discovery-'));
   previous = {
     SIRUS_DATA_DIR: process.env.SIRUS_DATA_DIR,
@@ -192,5 +197,99 @@ test('a list older than a day is discovered again, and a fresh one is not', asyn
   } finally {
     now.mockRestore();
     spec.mockRestore();
+  }
+});
+
+// Refreshing a list the picker already has is worth one probe a day, and a
+// probe that fails (offline, an expired subscription, a missing adapter)
+// spends that day as surely as one that answers. The warm-up that asks runs
+// on every session change, and every window runs its own, so the attempt is
+// kept beside the list, where every window reads it.
+test('a stale list whose refresh fails is asked for at most once a day, by any window', async () => {
+  process.env.ANTHROPIC_API = 'one-key';
+  const spec = spyOn(launch, 'launchFor').mockImplementation(() => { throw new Error('offline'); });
+  const day = 24 * 60 * 60 * 1000;
+  const start = 1_000_000_000;
+  const now = spyOn(Date, 'now').mockReturnValue(start);
+  // Another window: the same data directory, with its own copy of discovery.
+  const otherWindow: typeof import('../../src/agent_runtime/providers/discovery') =
+    await import(`${require.resolve('../../src/agent_runtime/providers/discovery')}?other-window`);
+  try {
+    rememberListedModels('claude', [{ id: 'older-model', description: 'Older model' }]);
+    // A warm-up every minute for most of a day, in both windows.
+    for (let minute = 0; minute < 23 * 60; minute++) {
+      now.mockReturnValue(start + day + minute * 60_000);
+      expect(await discoverModels(directory)).toBe(false);
+      expect(await otherWindow.discoverModels(directory)).toBe(false);
+    }
+    expect(spec).toHaveBeenCalledTimes(1);
+    expect(modelIds()).toEqual(['older-model']);
+    now.mockReturnValue(start + 2 * day);
+    expect(await otherWindow.discoverModels(directory)).toBe(false);
+    expect(spec).toHaveBeenCalledTimes(2);
+  } finally {
+    now.mockRestore();
+    spec.mockRestore();
+  }
+});
+
+// A runtime of the vendor that is starting or running in this process
+// reports the vendor's list as its session opens, so discovery leaves the
+// vendor to it rather than starting a second adapter beside it.
+test('discovery leaves a vendor whose runtime is starting or running to report its list', async () => {
+  process.env.ANTHROPIC_API = 'one-key';
+  const spec = spyOn(launch, 'launchFor').mockImplementation(() => { throw new Error('offline'); });
+  const model = 'claude-opus-5-5';
+  bindScriptedRuntime(model, textTurn('Ready'));
+  const scripted = boundRuntimes[model];
+  let open!: () => void;
+  const opened = new Promise<void>(resolve => { open = resolve; });
+  boundRuntimes[model] = async options => { await opened; return scripted(options); };
+  const day = 24 * 60 * 60 * 1000;
+  const now = spyOn(Date, 'now').mockReturnValue(1_000_000_000);
+  try {
+    rememberListedModels('claude', [{ id: 'older-model', description: 'Older model' }]);
+    now.mockReturnValue(1_000_000_000 + day);
+    const starting = createRuntime({
+      vendor: 'claude', model, directory, systemPrompt: '', env: {}, mcpServer: null, permissionMode: 'ask',
+      onPermission: async () => ({ outcome: { outcome: 'cancelled' } }), onUpdate: () => {},
+    });
+    expect(await discoverModels(directory)).toBe(false);
+    open();
+    const runtime = await starting;
+    expect(await discoverModels(directory)).toBe(false);
+    expect(spec).not.toHaveBeenCalled();
+    runtime.dispose();
+    expect(await discoverModels(directory)).toBe(false);
+    expect(spec).toHaveBeenCalledTimes(1);
+  } finally {
+    now.mockRestore();
+    spec.mockRestore();
+    unbindRuntime(model);
+  }
+});
+
+// A new session opens its agent's runtime and asks for the lists together.
+// The runtime's own report refreshes its vendor's list, so the warm-up does
+// not probe that vendor as well.
+test('warming a session does not probe the vendor its agent is opening a runtime of', async () => {
+  process.env.ANTHROPIC_API = 'one-key';
+  const spec = spyOn(launch, 'launchFor').mockImplementation(() => { throw new Error('offline'); });
+  const model = 'claude-opus-5-5';
+  const binding = bindScriptedRuntime(model, textTurn('Ready'));
+  const day = 24 * 60 * 60 * 1000;
+  const now = spyOn(Date, 'now').mockReturnValue(1_000_000_000);
+  rememberListedModels('claude', [{ id: model, description: 'Opus' }]);
+  now.mockReturnValue(1_000_000_000 + day);
+  const session = new Session({ model });
+  try {
+    await session.warmup();
+    expect(binding.starts).toHaveLength(1);
+    expect(spec).not.toHaveBeenCalled();
+  } finally {
+    await session.dispose();
+    now.mockRestore();
+    spec.mockRestore();
+    unbindRuntime(model);
   }
 });

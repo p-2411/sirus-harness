@@ -16,6 +16,7 @@ import { RefusalError, turnFailure, type TurnFailure } from './runtime/errors';
 import { startingMode } from './runtime/launch';
 import {
   createRuntime,
+  openingOn,
   runtimeGeneration,
   trackRuntime,
   type BackgroundTask,
@@ -687,7 +688,8 @@ export class SessionAgent {
         promise: null as unknown as Promise<Runtime>,
       };
       this.opening = opening;
-      opening.promise = (async () => {
+      // Counted as opening from here, so discovery leaves its vendor to it.
+      opening.promise = openingOn(vendor, (async () => {
         const profileHome = sourceProfileHome(vendor, source);
         let resume = this.savedSession;
         if (resume) {
@@ -763,7 +765,7 @@ export class SessionAgent {
         this.saveNativeSession(runtime, source, profileHome, resume?.directory);
         if (source) this.provider?.markActive(this.runtimeId, source);
         return runtime;
-      })().finally(() => { if (this.opening === opening) this.opening = null; });
+      })()).finally(() => { if (this.opening === opening) this.opening = null; });
     }
     const runtime = await abortable(this.opening.promise, signal);
     return { runtime, fresh: !this.seededRuntime };
