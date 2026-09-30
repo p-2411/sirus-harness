@@ -483,7 +483,10 @@ describe('app workspace startup', () => {
       stdout.destroy();
       update.mockRestore();
     }
-  });
+  // Some thirty keys, each drawing the whole window, and six pauses for Ink to
+  // take a lone Escape as a key: over a second on an idle machine, several
+  // times that on a busy one, so the default five would not do.
+  }, 15_000);
   test('reloads inactive sessions, preserves other files, and never resurrects an external deletion', async () => {
     const first = new Session({ id: 'external-first', name: 'Original title', directory: settingsDirectory, model: SESSION_MODEL,
       messages: [{ role: 'user', content: [{ type: 'text', text: 'First history' }] }] }).toSnapshot();
