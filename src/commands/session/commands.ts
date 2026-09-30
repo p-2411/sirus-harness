@@ -11,6 +11,7 @@ const newSessionCommand = (name: string): CommandSpec => ({
   name,
   description: 'start a new session, keeping this conversation',
   standalone: true,
+  waitsFor: 'session',
   run: (_args, context) => {
     if (!context.newSession) throw new Error(`/${name} is not available here.`);
     context.newSession();
@@ -28,6 +29,7 @@ export const compactCommandSpec: CommandSpec = {
 
 export const statusCommandSpec: CommandSpec = {
   name: 'status',
+  waitsFor: 'nothing',
   description: 'the session, and each agent\'s model, context, tokens and login',
   run: (args, context) => {
     if (args.length > 0) throw new Error('Usage: /status');
@@ -37,6 +39,7 @@ export const statusCommandSpec: CommandSpec = {
 
 export const mcpCommandSpec: CommandSpec = {
   name: 'mcp',
+  waitsFor: 'nothing',
   description: 'each agent\'s MCP servers and whether they connected',
   run: (args, context) => {
     if (args.length > 0) throw new Error('Usage: /mcp. To manage a server, use /claude:mcp or /codex:mcp.');
@@ -84,6 +87,7 @@ export const quitCommand: CommandSpec = {
 
 export const permissionsCommandSpec: CommandSpec = {
   name: 'permissions',
+  waitsFor: 'nothing',
   args: '[ask|auto|bypass]',
   description: 'show or set how tool calls are approved',
   run: (args, context) => permissionsCommand(args[0], context.session),
@@ -102,7 +106,7 @@ export const resumeCommand: CommandSpec = {
 };
 
 export const deleteCommand: CommandSpec = {
-  name: 'delete', description: 'delete this session after confirmation', standalone: true,
+  name: 'delete', description: 'delete this session after confirmation', standalone: true, waitsFor: 'session',
   run: async (_args, context) => {
     if (!context.deleteSession || !context.confirm) throw new Error('/delete is not available here.');
     if (await context.confirm(`Delete “${context.session.getName()}”? This cannot be undone.`)) context.deleteSession();
@@ -110,7 +114,7 @@ export const deleteCommand: CommandSpec = {
 };
 
 export const forkCommand: CommandSpec = {
-  name: 'fork', description: 'continue a copy of this conversation', standalone: true,
+  name: 'fork', description: 'continue a copy of this conversation', standalone: true, waitsFor: 'session',
   run: (_args, context) => {
     if (!context.openSession) throw new Error('/fork is not available here.');
     context.openSession(context.session.fork());

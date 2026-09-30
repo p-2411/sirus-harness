@@ -1,13 +1,14 @@
 import path from 'node:path';
 import type { Session } from '../agent_runtime/session';
-import { commandTokenAt, isSirusCommand, matchCommands, type CommandMenuEntry } from '../commands/registry';
+import { commandTokenAt, isSirusCommand, matchCommands } from '../commands/registry';
 import { commandUsage } from '../commands/types';
 import { activeFileMention, fileSearchDirectory, listMentionFiles, matchFileSuggestions } from '../fileSearch';
 import { mentionMenuItems } from '../frontend/chat/MentionMenu';
 
-// The phone's menus, worked out by the TUI's own rules so the app only draws
-// them: what the `/` or `@` being typed at the cursor offers, and the picker a
-// command such as `/model` opens instead of running.
+// The phone's `/` and `@` menu, worked out by the TUI's own rules so the app
+// only draws it: what the `/` or `@` being typed at the cursor offers. The
+// picker a command such as `/model` opens is a question of the session, which
+// the phone is shown among its requests (`src/input.ts`).
 
 // One row of the `/` or `@` menu: choosing it puts `insert` in place of the
 // input from `start` to `end`, in UTF-16 offsets as the TUI counts them.
@@ -46,25 +47,4 @@ export async function completions(session: Session, participant: string, text: s
     kind: item.kind, label: item.label, description: item.description,
     start: mention.start, end: mention.end, insert: item.replacement,
   }));
-}
-
-// A command's picker as the TUI's menu lists it. An item either is a
-// command to send, or asks for one more value first, which is sent after
-// the command as its last argument.
-export type PickerEntry =
-  | { kind: 'heading' | 'info'; label: string }
-  | { kind: 'item'; label: string; description?: string; command: string; current?: boolean;
-      prompt?: { text: string; secret: boolean } };
-
-export function pickerEntries(entries: readonly CommandMenuEntry[]): PickerEntry[] {
-  return entries.map((entry): PickerEntry => {
-    if (entry.type !== 'item') return { kind: entry.type, label: entry.label };
-    const asks = entry.secret ?? entry.input;
-    return {
-      kind: 'item', label: entry.label, command: entry.command,
-      ...(entry.description ? { description: entry.description } : {}),
-      ...(entry.current ? { current: true } : {}),
-      ...(asks ? { prompt: { text: asks.prompt, secret: Boolean(entry.secret) } } : {}),
-    };
-  });
 }

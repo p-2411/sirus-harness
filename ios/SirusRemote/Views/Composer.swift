@@ -1,10 +1,10 @@
 import SwiftUI
 
 // The input bar, drawn on the glass the conversation gives it. While the
-// agent works, an empty draft turns send into stop; a message typed then is
-// queued or steers, as in the terminal. The conversation sends what it is
-// given, so a picker it opens lands where the conversation keeps them, and
-// shows the notes.
+// agent works, an empty draft turns send into stop, and stop is never held
+// back: Sirus takes a message at once and runs what it starts on its own. A
+// message typed then is queued or steers, as in the terminal. The
+// conversation sends what it is given and shows the notes.
 struct Composer: View {
     let client: RemoteClient
     let sessionId: String
@@ -31,9 +31,7 @@ struct Composer: View {
 
     private var text: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var empty: Bool { text.isEmpty }
-    // Stop only once a message has gone: sending empties the draft, and a
-    // second tap then must not cancel the turn it was meant to reach.
-    private var stops: Bool { working && empty && !sending }
+    private var stops: Bool { working && empty }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 4) {
@@ -54,7 +52,7 @@ struct Composer: View {
             Button { if stops { stop() } else { submit() } } label: { trailing }
             .buttonStyle(.plain)
             .disabled(!stops && (empty || sending))
-            .accessibilityLabel(sending ? "Sending" : stops ? "Stop" : "Send")
+            .accessibilityLabel(stops ? "Stop" : sending ? "Sending" : "Send")
             .padding(.trailing, 1)
         }
         // Send turning into stop springs; lighting up, and turning to the
@@ -97,7 +95,7 @@ struct Composer: View {
     private var trailing: some View {
         let lit = stops || !empty || sending
         return Group {
-            if sending {
+            if sending && !stops {
                 ProgressView().controlSize(.small).tint(Palette.ground)
             } else {
                 Image(systemName: stops ? "stop.fill" : "arrow.up")

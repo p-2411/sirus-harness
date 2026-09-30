@@ -4,11 +4,11 @@ import type { ServerWebSocket } from 'bun';
 import type { Session } from '../agent_runtime/session';
 import { pendingApprovals, resolveApproval, subscribePermissions } from '../agent_runtime/permissions/approvals';
 import { pendingQuestions, resolveQuestion, subscribeQuestions, type QuestionAnswer } from '../agent_runtime/permissions/questions';
-import { sendTyped } from '../frontend/chat/send';
+import { submit } from '../input';
 import { APNS_ENVIRONMENTS, openSettings } from '../persistence/settings';
 import { subscribeSubagents } from '../agent_runtime/tools/subagents';
 import { SIRUS_VERSION } from '../version';
-import { completions, pickerEntries, type PickerEntry } from './menus';
+import { completions } from './menus';
 import { sessionEntry, viewOf } from './view';
 
 // Remote control: the sessions this process has /rc on, served to the phone
@@ -47,23 +47,17 @@ interface Subscription {
   // What the phone has of each row, as sent, and of the rest of the frame.
   rows: Map<string, string>;
   rest: string;
+  // The number of the last thing said in the conversation the phone has
+  // been sent (`Session.getSaid`).
+  said: number;
 }
 
 interface SocketData {
   ip: string;
   subscription: Subscription | null;
-  // Commands the phone started on this socket, by session and by the agent
-  // whose conversation they were sent from, so Stop on the phone and a
-  // dropped connection can end them.
-  running: Set<{ sessionId: string; participant: string; controller: AbortController }>;
   // The `/` or `@` menu being worked out; a newer keystroke ends it.
   completing: AbortController | null;
 }
-
-// A command's picker, sent back in place of running it, with what was left
-// of the message to go back in the phone's input until a choice is made.
-interface Picker { title: string; entries: PickerEntry[] }
-interface SendReply { feedback?: string; picker?: Picker; draft?: string }
 
 type Socket = ServerWebSocket<SocketData>;
 
@@ -216,6 +210,18 @@ function viewChanged(socket: Socket): void {
   }, VIEW_THROTTLE_MS);
 }
 
+// What Sirus says in the conversation the phone shows, such as what a
+// command came to, goes to the phone as it is said, whoever typed the
+// command, and the phone shows it as a note.
+function sendSaid(socket: Socket): void {
+  const subscription = socket.data.subscription;
+  const said = subscription?.session.getSaid(subscription.participant);
+  if (!subscription || !said || said.id <= subscription.said) return;
+  subscription.said = said.id;
+  socket.send(JSON.stringify({ type: 'feedback', sessionId: subscription.session.getId(), participant: subscription.participant,
+    text: said.feedback.text, failed: said.feedback.kind === 'error' }));
+}
+
 function unsubscribe(socket: Socket): void {
   const subscription = socket.data.subscription;
   if (!subscription) return;
@@ -225,8 +231,13 @@ function unsubscribe(socket: Socket): void {
 }
 
 function subscribe(socket: Socket, session: Session, participant: string, rows = new Map<string, string>()): void {
+  const said = socket.data.subscription?.session === session && socket.data.subscription.participant === participant
+    ? socket.data.subscription.said : session.getSaid(participant)?.id ?? 0;
   unsubscribe(socket);
-  socket.data.subscription = { session, participant, rows, rest: '', timer: null, stop: session.subscribe(() => viewChanged(socket)) };
+  socket.data.subscription = { session, participant, rows, rest: '', timer: null, said, stop: session.subscribe(() => {
+    viewChanged(socket);
+    sendSaid(socket);
+  }) };
 }
 
 // Approvals and questions belong to no one session's change feed.
@@ -248,28 +259,15 @@ subscribeSubagents(() => {
 
 type Frame = Record<string, unknown>;
 
-// Text from the phone, taken as if typed into that participant's
-// conversation in the terminal (`sendTyped`). What the commands and a
-// reporting vendor command say comes back as feedback.
-async function sendText(socket: Socket, session: Session, participant: string, text: string): Promise<SendReply> {
-  const outcome = await sendTyped(session, participant, text, work => tracked(socket, session, participant, work));
-  return {
-    ...(outcome.said.length ? { feedback: outcome.said.join('\n') } : {}),
-    ...(outcome.picker ? { picker: { title: `/${outcome.picker.command}`, entries: pickerEntries(outcome.picker.entries) } } : {}),
-    ...(outcome.draft ? { draft: outcome.draft } : {}),
-  };
-}
-
-// A controller for work the phone started from one agent's conversation,
-// ended by Stop on the phone or by its socket closing.
-async function tracked<T>(socket: Socket, session: Session, participant: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const entry = { sessionId: session.getId(), participant, controller: new AbortController() };
-  socket.data.running.add(entry);
-  try {
-    return await work(entry.controller.signal);
-  } finally {
-    socket.data.running.delete(entry);
-  }
+// Text from the phone, taken as typed into that participant's conversation
+// (`submit`), and answered once the session has taken it: whatever it
+// starts is the session's, and goes on whether or not the phone stays. What
+// goes back into the phone's input comes back as its draft; what the
+// commands say, the phone is sent as they say it (`sendSaid`).
+async function sendText(session: Session, participant: string, text: string): Promise<{ draft?: string }> {
+  const submission = submit(session, participant, { text });
+  await submission.sent;
+  return submission.kept ? { draft: submission.kept } : {};
 }
 
 function remoteSession(id: unknown): Session {
@@ -307,7 +305,7 @@ async function handle(socket: Socket, frame: Frame): Promise<void> {
       case 'send': {
         const session = remoteSession(frame.sessionId);
         if (typeof frame.text !== 'string' || !frame.text.trim()) throw new Error('There is nothing to send.');
-        reply = await sendText(socket, session, participantOf(session, frame.participant), frame.text);
+        reply = await sendText(session, participantOf(session, frame.participant), frame.text);
         break;
       }
       case 'complete': {
@@ -326,11 +324,7 @@ async function handle(socket: Socket, frame: Frame): Promise<void> {
         // Stop ends the agent the phone is showing and no other. A phone
         // build from before Stop named its agent gets the one it has open.
         const open = socket.data.subscription;
-        const participant = participantOf(session, frame.participant ?? (open?.session === session ? open.participant : undefined));
-        session.cancelParticipant(participant);
-        for (const entry of socket.data.running) {
-          if (entry.sessionId === session.getId() && entry.participant === participant) entry.controller.abort();
-        }
+        session.cancelParticipant(participantOf(session, frame.participant ?? (open?.session === session ? open.participant : undefined)));
         break;
       }
       case 'approve': {
@@ -393,7 +387,7 @@ function listen(self: { ip: string; host: string; user: string }): Listener {
           const { pathname } = new URL(request.url);
           if (request.method === 'GET' && pathname === '/v1/hello') return Response.json({ protocol: 1, sirus: SIRUS_VERSION, pid: process.pid });
           if (request.method === 'GET' && pathname === '/v1/socket') {
-            if (server.upgrade(request, { data: { ip, subscription: null, running: new Set(), completing: null } })) return undefined;
+            if (server.upgrade(request, { data: { ip, subscription: null, completing: null } })) return undefined;
             return new Response('Expected a WebSocket', { status: 400 });
           }
           return new Response('Not found', { status: 404 });
@@ -412,7 +406,6 @@ function listen(self: { ip: string; host: string; user: string }): Listener {
           },
           close(socket) {
             unsubscribe(socket);
-            for (const { controller } of socket.data.running) controller.abort();
             socket.data.completing?.abort();
             sockets.delete(socket);
           },

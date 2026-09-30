@@ -90,7 +90,8 @@ function subscribeQuestionNotifications(getSessions: () => readonly Session[], s
   return subscribeQuestions(() => {
     const current = pendingQuestions();
     for (const request of current) {
-      if (seen.has(request.id)) continue;
+      // What a command asks is the answer to what the user just did.
+      if (seen.has(request.id) || request.prompt) continue;
       const session = getSessions().find(candidate => candidate.getId() === request.sessionId);
       const title = `Sirus · ${session?.getName() ?? 'question'}`;
       const body = `${titleText(questionTitle(request))}: ${firstLine(questionText(request, request.fields[0]).question)}`;

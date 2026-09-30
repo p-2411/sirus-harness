@@ -377,10 +377,28 @@ struct CommandPicker: Decodable {
     }
 }
 
+// What Sirus said in a conversation, such as what a command came to,
+// whichever device typed the command: shown as a note.
+struct FeedbackFrame: Decodable {
+    let sessionId: String
+    let participant: String
+    let text: String
+    let failed: Bool
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        sessionId = try c.decode(String.self, forKey: "sessionId")
+        participant = try c.decode(String.self, forKey: "participant")
+        text = c.take("text") ?? ""
+        failed = c.take("failed") ?? false
+    }
+}
+
 enum ServerFrame {
     case sessions(SessionsFrame)
     case view(ViewFrame)
     case result(ResultFrame)
+    case feedback(FeedbackFrame)
 
     // Nil for a frame of a type this app does not know, or one it cannot read.
     static func decode(_ data: Data) -> ServerFrame? {
@@ -390,6 +408,7 @@ enum ServerFrame {
         case "sessions": return (try? decoder.decode(SessionsFrame.self, from: data)).map(Self.sessions)
         case "view": return (try? decoder.decode(ViewFrame.self, from: data)).map(Self.view)
         case "result": return (try? decoder.decode(ResultFrame.self, from: data)).map(Self.result)
+        case "feedback": return (try? decoder.decode(FeedbackFrame.self, from: data)).map(Self.feedback)
         default: return nil
         }
     }

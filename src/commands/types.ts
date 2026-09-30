@@ -113,7 +113,8 @@ export interface QuitsApp {
 
 // Capabilities beyond the conversation are opt-in: a caller that cannot
 // quit or open another session simply leaves them out, and the command
-// that needs each says so.
+// that needs each says so. A confirmation is asked through the session, as
+// a question any device showing it can answer (`src/input.ts`).
 export type CommandCapabilities = Partial<QuitsApp & {
   newSession(): void;
   openSession(snapshot: SessionSnapshot): void;
@@ -149,6 +150,12 @@ export interface CommandSpec {
   // stranded: it is a command only at the start of a prompt, and anywhere
   // else its name is prose.
   standalone?: true;
+  // What it waits for before it runs. Unset, the agent it is for: the one its
+  // first argument names with @, else the one whose conversation it was typed
+  // in. `session`: every agent, for a command that acts on the whole session.
+  // `nothing`: it runs whatever the agents are doing, since it only reads
+  // them or sets what a turn under way does not mind.
+  waitsFor?: 'session' | 'nothing';
 }
 
 // The grammar of a command whose one argument is a word it can parse.

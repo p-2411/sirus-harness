@@ -56,6 +56,8 @@ export interface UserRequestQueue<Request extends { id: string; sessionId: strin
   pending(sessionId?: string): Request[];
   // Answers the request with this id. False when it is no longer waiting.
   resolve(id: string, answer: Answer): boolean;
+  // Puts a changed request in place of the one with its id, while it waits.
+  update(request: Request): void;
   // Queues the request and turns the user's answer into the vendor's reply.
   // A cancelled turn withdraws it and replies `cancelled` instead of
   // throwing: the vendor is waiting on a reply and the runtime has to send
@@ -91,11 +93,17 @@ export function userRequestQueue<Request extends { id: string; sessionId: string
       entry.settle(answer);
       return true;
     },
+    update(request) {
+      const entry = waiting.find(candidate => candidate.request.id === request.id);
+      if (!entry) return;
+      entry.request = request;
+      changed();
+    },
     ask(request, signal, reply, cancelled) {
       if (signal?.aborted) return Promise.resolve(cancelled);
       return new Promise(resolve => {
         const onAbort = () => {
-          take(waitingRequest => waitingRequest === request);
+          take(waitingRequest => waitingRequest.id === request.id);
           changed();
           resolve(cancelled);
         };

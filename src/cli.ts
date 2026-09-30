@@ -6,6 +6,7 @@ import packageManifest from '../package.json';
 import { errorMessage } from './abort';
 import { parsePermissionMode } from './agent_runtime/permissions/policy';
 import type { SavedSession } from './persistence/sessions';
+import type { Session } from './agent_runtime/session';
 import type { PermissionMode } from './agent_runtime/types';
 
 export const USAGE = `Usage: sirus [directory] [prompt] [options]
@@ -142,6 +143,21 @@ export function resolveResumeSelection(
   return matches[0];
 }
 
+// Once the session has nothing running, commands included, and nothing
+// waiting to run.
+function settled(session: Session): Promise<void> {
+  const done = () => session.getStatus() !== 'working' && session.getQueuedMessageCount() === 0
+    && session.getParticipants().every(participant => !session.isParticipantWorking(participant.name));
+  if (done()) return Promise.resolve();
+  return new Promise(resolve => {
+    const stop = session.subscribe(() => {
+      if (!done()) return;
+      stop();
+      resolve();
+    });
+  });
+}
+
 export async function runPrint(
   options: CliOptions,
   prompt: string,
@@ -150,13 +166,13 @@ export async function runPrint(
   if (!prompt.trim()) throw new Error('--print requires a prompt argument or piped input.');
   const [
     { Session, startingNotice }, persistence, owners, { openSettings, loadSessionDefaults }, permissions, questions, { textOf },
-    { startingModelOf }, { discoverModels }, { sendTyped },
+    { startingModelOf }, { discoverModels }, { submit },
   ] = await Promise.all([
     import('./agent_runtime/session'), import('./persistence/sessions'), import('./persistence/sessionOwners'),
     import('./persistence/settings'), import('./agent_runtime/permissions/approvals'),
     import('./agent_runtime/permissions/questions'), import('./agent_runtime/types'),
     import('./agent_runtime/providers'), import('./agent_runtime/providers/discovery'),
-    import('./frontend/chat/send'),
+    import('./input'),
   ]);
   const saved = persistence.loadSavedSessions(undefined, options.directory!).sessions;
   // Why a session whose file this build cannot read cannot be resumed.
@@ -212,31 +228,52 @@ export async function runPrint(
   const unsubscribe = session.subscribe(() => {
     if (!session.isEmpty()) persistence.saveSessionSnapshot(session.toSnapshot());
   });
-  // Stops a command under way as well as the agents' turn.
-  const stop = new AbortController();
-  const interrupt = () => { process.exitCode = 130; stop.abort(); session.cancel(); };
-  const terminate = () => { process.exitCode = 143; stop.abort(); session.cancel(); };
+  // Stops a command under way as well as the agents' turns.
+  const interrupt = () => { process.exitCode = 130; session.cancel(); };
+  const terminate = () => { process.exitCode = 143; session.cancel(); };
   process.once('SIGINT', interrupt);
   process.once('SIGTERM', terminate);
   const stopPermissions = permissions.subscribePermissions(() => {
     for (const request of permissions.pendingApprovals(session.getId())) permissions.resolveApproval(request.id, 'deny');
   });
+  // No one is there to answer: a question is declined, and a command's
+  // picker ends the run with what to type instead.
+  let picker: string | null = null;
   const stopQuestions = questions.subscribeQuestions(() => {
-    for (const request of questions.pendingQuestions(session.getId())) questions.resolveQuestion(request.id, { action: 'decline' });
+    for (const request of questions.pendingQuestions(session.getId())) {
+      if (request.prompt?.kind === 'menu') picker ??= request.prompt.command;
+      questions.resolveQuestion(request.id, { action: 'decline' });
+    }
+  });
+  const participant = session.getParticipants()[0].name;
+  // What the commands say, in order; the first failure ends the run.
+  const said: string[] = [];
+  let failure: string | null = null;
+  let heard = session.getSaid(participant)?.id ?? 0;
+  const stopSaid = session.subscribe(() => {
+    const latest = session.getSaid(participant);
+    if (!latest || latest.id === heard) return;
+    heard = latest.id;
+    if (latest.feedback.kind === 'error') failure ??= latest.feedback.text;
+    else said.push(latest.feedback.text);
   });
   try {
     // Read as a prompt typed into the default agent's conversation is: its
     // commands run and say what they say, and what is left goes to the agents.
-    const outcome = await sendTyped(session, session.getParticipants()[0].name, prompt, work => work(stop.signal));
-    if (outcome.picker) throw new Error(`/${outcome.picker.command} asks for a choice, which --print cannot show. Name it after the command.`);
-    if (outcome.said.length) write(`${outcome.said.join('\n')}\n`);
-    await outcome.turn;
+    const submission = submit(session, participant, { text: prompt });
+    await submission.sent;
+    await submission.turn;
+    await settled(session);
+    if (picker) throw new Error(`${picker} asks for a choice, which --print cannot show. Name it after the command.`);
+    if (failure) throw new Error(failure);
+    if (said.length) write(`${said.join('\n')}\n`);
     const reply = session.getMessages().filter(message => message.seq > lastSeq && message.role === 'assistant' && !message.hidden)
       .map(textOf).filter(Boolean).join('\n\n');
     if (reply) write(`${reply}\n`);
   } finally {
     process.off('SIGINT', interrupt);
     process.off('SIGTERM', terminate);
+    stopSaid();
     unsubscribe();
     stopPermissions();
     stopQuestions();

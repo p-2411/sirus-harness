@@ -6,6 +6,7 @@ export const rewindCommandSpec: CommandSpec = {
   args: '[n] [all|files|chat]',
   description: 'preview agent file changes and fork before the last turn or an earlier one',
   standalone: true,
+  waitsFor: 'session',
   run: (args, context) => rewindCommand(args, context.session, context),
   menu: rewindMenuItems,
 };

@@ -21,6 +21,7 @@ import { TOOL_WAIT_LIMIT_MS } from '../../src/agent_runtime/tools/subagents';
 import { subagentDone } from '../../src/agent_runtime/tools/subagents/run';
 import * as worktree from '../../src/agent_runtime/tools/subagents/worktree';
 import { textOf } from '../../src/agent_runtime/types';
+import { submit } from '../../src/input';
 import { asSignedIn, bindScriptedRuntime, type ScriptedTurn, textTurn, unbindRuntime, vendorModes } from '../support/runtime';
 
 const testModel = 'test-session-model';
@@ -1148,15 +1149,11 @@ describe('Session model', () => {
     session.queueMessage('first');
     session.queueMessage('second');
 
-    expect(session.getQueuedMessageCount()).toBe(2);
-    expect(session.shiftQueuedMessage()).toBe('first');
-    expect(session.getQueuedMessageCount()).toBe(1);
+    expect(session.getQueuedMessages().map(item => item.text)).toEqual(['first', 'second']);
     // The queue is not persisted: round-tripping a session with a message
     // still queued restores none of it.
     expect(Session.fromSnapshot(session.toSnapshot()).getQueuedMessageCount()).toBe(0);
-    expect(session.getQueuedMessageCount()).toBe(1);
-    expect(session.shiftQueuedMessage()).toBe('second');
-    expect(session.getQueuedMessageCount()).toBe(0);
+    expect(session.getQueuedMessageCount()).toBe(2);
   });
 
   test('drains queued prompts in order without a mounted chat', async () => {
@@ -1191,22 +1188,40 @@ describe('Session model', () => {
     expect(session.getStatus()).toBe('idle');
   });
 
-  test('pauses the background queue at commands that may need user input', async () => {
+  // Nothing needs to show the session for what was typed into it to run.
+  test('runs a queued command itself, and a picker holds nothing up', async () => {
     let finish!: () => void;
     const gate = new Promise<void>(resolve => { finish = resolve; });
-    bindScriptedRuntime(testModel, async (_input, emit) => {
-      await gate;
+    const prompts: string[] = [];
+    bindScriptedRuntime(testModel, async (input, emit) => {
+      prompts.push(input.text);
+      if (input.text === 'first') await gate;
       emit({ type: 'text', text: 'Done' });
     });
     const session = new Session({ id: 'command-queue', name: 'Queue', model: testModel });
     const turn = session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'first' }] });
-    session.queueMessage('/login');
-    session.queueMessage('after login');
-    finish();
-    await turn;
-    expect(session.getStatus()).toBe('idle');
-    expect(session.shiftQueuedMessage()).toBe('/login');
-    expect(session.shiftQueuedMessage()).toBe('after login');
+    try {
+      submit(session, 'sirus', { text: '/rename Queued' });
+      submit(session, 'sirus', { text: 'after rename' });
+      expect(session.getQueuedMessages().map(item => item.text)).toEqual(['/rename Queued', 'after rename']);
+      finish();
+      await turn;
+      await until(() => prompts.length === 2 && session.getStatus() === 'idle', 'what followed the command');
+      expect(session.getName()).toBe('Queued');
+      expect(prompts).toEqual(['first', 'after rename']);
+
+      // A picker is asked of the user, and only reads the session: what is
+      // sent while it is open goes at once.
+      submit(session, 'sirus', { text: '/login' });
+      expect(pendingQuestions(session.getId())[0]).toMatchObject({ requester: { participant: 'sirus' }, prompt: { kind: 'menu', command: '/login' } });
+      submit(session, 'sirus', { text: 'during login' });
+      await until(() => prompts.length === 3, 'what was sent during the picker');
+      expect(prompts.at(-1)).toBe('during login');
+      resolveQuestion(pendingQuestions(session.getId())[0].id, { action: 'decline' });
+    } finally {
+      finish();
+      await session.dispose();
+    }
   });
 
   test('retains a queued file mention that fails before acceptance and retries it once fixed', async () => {
@@ -3175,25 +3190,33 @@ test('steering records the injection boundary before the runtime streams its con
   }
 });
 
-test('a queued command blocks later text at a tool boundary', async () => {
+// A line that starts with a slash is a command to whoever reads it, which a
+// running turn cannot take: it waits for the turn to end, and so does what
+// was queued behind it. Nothing else about a line holds it back.
+test('a queued slash line blocks later text at a tool boundary, and both go when the turn ends', async () => {
   let emit!: (update: RuntimeUpdate) => void;
   let finish!: () => void;
   const gate = new Promise<void>(resolve => { finish = resolve; });
-  const binding = bindScriptedRuntime(testModel, async (_input, update) => { emit = update; await gate; });
+  const binding = bindScriptedRuntime(testModel, async (input, update) => {
+    if (input.text !== 'Work') return;
+    emit = update;
+    await gate;
+  });
   const session = new Session({ model: testModel });
   const turn = session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Work' }] });
   try {
     await until(() => !!emit, 'runtime to start');
-    session.queueMessage('/help');
+    session.queueMessage('/vendor-command');
     session.queueMessage('Later');
     emit({ type: 'tool_call', call: {
       type: 'tool_call', id: 'done', title: 'Done', kind: 'execute', status: 'completed', locations: [], content: [],
     } });
     expect(binding.runtimes[0].steers).toEqual([]);
-    expect(session.getQueuedMessages().map(item => item.text)).toEqual(['/help', 'Later']);
+    expect(session.getQueuedMessages().map(item => item.text)).toEqual(['/vendor-command', 'Later']);
     finish();
     await turn;
-    expect(session.getQueuedMessageCount()).toBe(2);
+    await until(() => binding.runtimes[0].prompts.length === 3, 'the queue to drain');
+    expect(binding.runtimes[0].prompts.map(prompt => prompt.text)).toEqual(['Work', '/vendor-command', 'Later']);
   } finally {
     finish();
     await turn;

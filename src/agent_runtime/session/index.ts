@@ -42,7 +42,8 @@ import { isAbortError, TurnCancelledError } from '../../abort';
 import type { Checkpoint } from '../../checkpoints';
 import { ChangeFeed } from './changeFeed';
 import { CheckpointLog, type RewindOptions, type RewindPreview, type RewindResult } from './checkpointLog';
-import { MessageQueue, isCommandLine, type QueuedMessage } from './messageQueue';
+import { MessageQueue, isCommandLine, type QueuedMessage, type TaskScope } from './messageQueue';
+import type { Feedback } from '../../commands/feedback';
 import { generateSessionName } from './naming';
 import { loadSessionDefaults } from '../../persistence/settings';
 import { keyOf, NAME_PATTERN_SOURCE, ParticipantRoster } from './roster';
@@ -51,6 +52,26 @@ import { Timeline, type Draft } from './timeline';
 import { TurnRunner, withIntroductions, type Invocation } from './turnRunner';
 
 export type SessionStatus = 'idle' | 'working' | 'error';
+
+export type { TaskScope } from './messageQueue';
+
+// What a piece of work the session runs for the user (`runTask`) is handed:
+// the signal that Stop, Esc or deleting the session ends it by, and the way
+// to wait on the user's answer, during which it is not working but waiting.
+export interface TaskControl {
+  signal: AbortSignal;
+  waitOnUser<T>(answer: Promise<T>): Promise<T>;
+}
+
+interface Task {
+  agent: SessionAgent;
+  scope: TaskScope;
+  // What it is, as the user typed it.
+  text: string;
+  controller: AbortController;
+  // How many answers it is waiting on.
+  asking: number;
+}
 
 
 // A notice for the user, and the agents it concerns: its tab is theirs, and
@@ -284,6 +305,12 @@ export class Session {
   private rewinding = false;
   // The agents folding their own context now (`compact`).
   private readonly compacting = new Set<SessionAgent>();
+  // The work running for the user now (`runTask`).
+  private readonly tasks = new Set<Task>();
+  // What Sirus last said in each agent's conversation, by key, and how many
+  // things it has said, which numbers each one.
+  private readonly said = new Map<string, { id: number; feedback: Feedback }>();
+  private saidCount = 0;
   private disposed = false;
   private watchers = 0;
   private stopWatchingSignIns: () => void = () => {};
@@ -575,7 +602,8 @@ export class Session {
       // Only a turn under way takes a message in, and only its text: a
       // command line or an image needs a turn of its own, and an agent
       // folding its context is given the message once that is done.
-      const steered = images.length > 0 || isCommandLine(messageText) ? [] : busy.filter(target => !this.compacting.has(target));
+      const steered = images.length > 0 || isCommandLine(messageText) ? []
+        : busy.filter(target => (target.busy || this.starting.has(target)) && !this.compacting.has(target));
       const waiting = busy.filter(target => !steered.includes(target));
       if (waiting.length > 0) {
         const to = waiting.map(target => target.name);
@@ -678,7 +706,8 @@ export class Session {
     this.drain();
   }
 
-  // Working while any agent has a turn or is folding its context.
+  // Working while any agent has a turn or is folding its context: what the
+  // session's agents do, not a command of the user's.
   private refreshStatus(): void {
     this.setStatus(this.activeSends > 0 || this.compacting.size > 0 ? 'working'
       : this.turnFailed ? 'error' : 'idle');
@@ -700,9 +729,77 @@ export class Session {
   }
 
   // Whether a turn could start for the agent now: it has none, none is about
-  // to start, it is not folding its context, and no rewind is under way.
+  // to start, it is not folding its context, no work for the user holds it or
+  // the whole session, and no rewind is under way.
   private canStart(agent: SessionAgent): boolean {
-    return !agent.busy && !this.starting.has(agent) && !this.compacting.has(agent) && !this.rewinding;
+    return !agent.busy && !this.starting.has(agent) && !this.compacting.has(agent) && !this.rewinding
+      && ![...this.tasks].some(task => task.scope === 'session' || (task.scope === 'agent' && task.agent === agent));
+  }
+
+  // Whether work that waits for `scope` could start for the agent now.
+  canRun(scope: TaskScope, participantName: string): boolean {
+    if (scope === 'nothing') return true;
+    if (scope === 'agent') return this.canStart(this.roster.require(participantName));
+    return this.roster.all().every(agent => this.canStart(agent));
+  }
+
+  // Runs a piece of work for the user in one agent's conversation, other
+  // than a turn: a command, or a vendor command that only reports. It is the
+  // session's, whoever asked for it and whether or not they stay. It holds
+  // what its scope says (the agent it is for, every agent, or nothing) until
+  // it ends, so what is sent to them meanwhile waits for it; the agent shows
+  // as working while the work is not waiting on the user; and Stop or Esc on
+  // that agent ends it as they end a turn. Nothing checks here that what it
+  // holds is free: whoever starts it has (`canRun`), or queued it
+  // (`queueTask`). The work reports its own failures.
+  runTask(participantName: string, text: string, scope: TaskScope, work: (task: TaskControl) => void | Promise<void>): void {
+    const task: Task = { agent: this.roster.require(participantName), scope, text, controller: new AbortController(), asking: 0 };
+    this.tasks.add(task);
+    this.changes.notify();
+    const end = () => {
+      this.tasks.delete(task);
+      this.changes.notify();
+      this.drain();
+    };
+    const waitOnUser = async <T>(answer: Promise<T>): Promise<T> => {
+      task.asking++;
+      this.changes.notify();
+      try {
+        return await answer;
+      } finally {
+        task.asking--;
+        this.changes.notify();
+      }
+    };
+    let running: void | Promise<void>;
+    try {
+      running = work({ signal: task.controller.signal, waitOnUser });
+    } catch {
+      running = undefined;
+    }
+    if (running) void running.catch(() => {}).finally(end);
+    else end();
+  }
+
+  // The work running for an agent that is not waiting on the user, as it was
+  // typed; null while there is none.
+  getTask(participantName: string): string | null {
+    const agent = this.roster.require(participantName);
+    return [...this.tasks].find(task => task.agent === agent && task.asking === 0)?.text ?? null;
+  }
+
+  // What Sirus says in an agent's conversation: what a command came to, or
+  // what a vendor command that only reports printed. Every device showing the
+  // conversation shows it, whoever typed the command.
+  say(participantName: string, feedback: Feedback): void {
+    this.said.set(keyOf(this.roster.require(participantName).name), { id: ++this.saidCount, feedback });
+    this.changes.notify();
+  }
+
+  // The last thing said in an agent's conversation, numbered so that a
+  // device can tell what it has shown; null before anything was.
+  getSaid(participantName: string): { id: number; feedback: Feedback } | null {
+    return this.said.get(keyOf(this.roster.require(participantName).name)) ?? null;
   }
 
   getActiveSubagentCount(): number {
@@ -846,19 +943,28 @@ export class Session {
     this.sendGeneration++;
     this.turns.cancel();
     const cancelled = this.roster.cancel();
-    return cancelled || this.activeSends > 0;
+    const tasks = [...this.tasks];
+    for (const task of tasks) task.controller.abort(new TurnCancelledError());
+    return cancelled || this.activeSends > 0 || tasks.length > 0;
   }
 
   // Stops one participant's turn, and whatever is waiting to start one for
-  // it: a send still taking its checkpoint, a steer. Its peers carry on, their
-  // replies still reach whoever they mention, and the session stays working
-  // until they are done. A peer that mentions the participant later wakes it
-  // as it would any idle one. Its workers keep working, as with `cancel`. A
-  // participant with no turn, and none about to start, has nothing to stop
-  // and is left as it is, whatever its peers are doing: false.
+  // it: a send still taking its checkpoint, a steer; and a command the
+  // session runs for it. Its peers carry on, their replies still reach
+  // whoever they mention, and the session stays working until they are done.
+  // A peer that mentions the participant later wakes it as it would any idle
+  // one. Its workers keep working, as with `cancel`. A participant with
+  // nothing running, and nothing about to start, has nothing to stop and is
+  // left as it is, whatever its peers are doing: false.
   cancelParticipant(participantName: string): boolean {
-    if (!this.isParticipantWorking(participantName)) return false;
-    this.roster.require(participantName).cancel();
+    const agent = this.roster.require(participantName);
+    // Work waiting on the user's answer ends with the answer, or with the
+    // question put away.
+    const tasks = [...this.tasks].filter(task => task.agent === agent && task.asking === 0);
+    const working = agent.busy || this.starting.has(agent);
+    if (!working && tasks.length === 0) return false;
+    if (working) agent.cancel();
+    for (const task of tasks) task.controller.abort(new TurnCancelledError());
     return true;
   }
 
@@ -870,7 +976,9 @@ export class Session {
   // carry on meanwhile, and what is sent to the agent waits for it to end.
   async compact(signal?: AbortSignal, participantName = this.selectedParticipant, instructions: string = ''): Promise<void> {
     const agent = this.roster.require(participantName);
-    if (!this.canStart(agent)) throw new Error(`Wait for @${agent.name} to finish before compacting.`);
+    if (agent.busy || this.starting.has(agent) || this.compacting.has(agent) || this.rewinding) {
+      throw new Error(`Wait for @${agent.name} to finish before compacting.`);
+    }
     if (agent.transcript.entries().length === 0) throw new Error('There is no history to compact.');
     this.compacting.add(agent);
     this.refreshStatus();
@@ -1071,27 +1179,50 @@ export class Session {
     this.changes.notify();
   }
 
-  // The agents a queued message goes to, by the rule `sendMessage` routes by.
-  private recipientsOfQueued(item: QueuedMessage): SessionAgent[] {
+  // Work for the user (see `runTask`) that has to wait: `start` is called
+  // when the agent it is for, or for `session` every agent, is free, and it
+  // is its turn in that agent's queue. It stays queued, as typed, for the
+  // input bar to show and to take back.
+  queueTask(text: string, participantName: string, scope: TaskScope, start: () => void): void {
+    this.queue.push(text, undefined, undefined, [this.roster.require(participantName).name], { scope, start });
+    this.changes.notify();
+  }
+
+  // The agents a queued item waits for: the ones a message goes to, by the
+  // rule `sendMessage` routes by, or the one agent a task is for, and every
+  // agent for one that acts on the whole session.
+  private agentsOf(item: QueuedMessage): SessionAgent[] {
+    if (item.task?.scope === 'session') return [...this.roster.all()];
     return this.recipientsOf(item.text, item.to).map(name => this.roster.require(name));
   }
 
-  // A queued message as the user entry it becomes.
-  private draftOf(item: QueuedMessage): Draft {
-    return { role: 'user', ...(item.to ? { to: [...item.to] } : {}),
-      content: item.content ? [...item.content] : [{ type: 'text', text: item.text }, ...(item.images ?? [])] };
+  // Whether a queued item could go now, its place in the queue aside.
+  private canGo(item: QueuedMessage, agents: readonly SessionAgent[]): boolean {
+    if (item.id === this.blockedQueuedPromptId) return false;
+    return item.task ? this.canRun(item.task.scope, agents[0].name) : agents.every(agent => this.canStart(agent));
+  }
+
+  // Sends a queued message, or starts a queued task.
+  private deliver(item: QueuedMessage): Promise<unknown> {
+    if (item.task) {
+      this.queue.take([item.id]);
+      this.changes.notify();
+      item.task.start();
+      return Promise.resolve();
+    }
+    return this.sendMessage({ role: 'user', ...(item.to ? { to: [...item.to] } : {}),
+      content: item.content ? [...item.content] : [{ type: 'text', text: item.text }, ...(item.images ?? [])] }, item);
   }
 
   // Whatever waits for an agent goes as soon as that agent is free, whatever
   // its peers are doing: its workers' reports first, which it needs before
   // it answers anything the user typed meanwhile, then what was queued for
-  // it, oldest first, a turn at a time. Called whenever something that held
-  // an agent lets go of it. A message waits for every agent it goes to, and
-  // what was queued after it for any of them waits behind it. A command line
-  // waits for the chat to run it (`nextQueuedPromptForChat`). A deleted
-  // session sends nothing: deleting it cancels its turns, and this runs as
-  // they end. Another session restoring the files here is asked to call back
-  // when it is done.
+  // it, oldest first, a turn or a command at a time. Called whenever
+  // something that held an agent lets go of it. A message waits for every
+  // agent it goes to, and what was queued after it for any of them waits
+  // behind it. A deleted session sends nothing: deleting it cancels its
+  // turns, and this runs as they end. Another session restoring the files
+  // here is asked to call back when it is done.
   private drain(): void {
     if (this.disposed || this.rewinding) return;
     if (this.draining) {
@@ -1112,13 +1243,12 @@ export class Session {
         const held = new Set<SessionAgent>();
         for (const item of [...this.queue.all()]) {
           if (!this.queue.has(item)) continue;
-          const agents = this.recipientsOfQueued(item);
-          const ready = item.id !== this.blockedQueuedPromptId && !isCommandLine(item.text)
-            && agents.every(agent => !held.has(agent) && this.canStart(agent));
+          const agents = this.agentsOf(item);
+          const ready = agents.every(agent => !held.has(agent)) && this.canGo(item, agents);
           for (const agent of agents) held.add(agent);
           // A refusal before it was accepted marks it, and it waits to be
           // sent again or taken back.
-          if (ready) void this.sendMessage(this.draftOf(item), item).catch(() => {});
+          if (ready) this.deliver(item).catch(() => {});
         }
       } while (this.drainAgain && !this.disposed);
     } finally {
@@ -1130,8 +1260,8 @@ export class Session {
   // text queued for it, oldest first, up to anything that needs a turn of
   // its own or waits on another agent. Ctrl+Enter calls this without a
   // boundary to deliver the queue now: text is steered into the turns it is
-  // for, and what cannot be steered stops the agents it waits for, and goes
-  // once they have stopped.
+  // for, and what cannot be steered stops only what it waits for, and goes
+  // once that has stopped.
   async deliverQueuedMessages(atSafePoint?: SessionAgent): Promise<void> {
     if (this.deliveringQueue || this.disposed) return;
     this.deliveringQueue = true;
@@ -1146,18 +1276,24 @@ export class Session {
     }
   }
 
+  // Whether an item has to start a turn, or a command, of its own: it cannot
+  // be steered into one under way.
+  private needsOwnTurn(item: QueuedMessage): boolean {
+    return Boolean(item.task || item.images?.length || isCommandLine(item.text));
+  }
+
   private async steerAtBoundary(agent: SessionAgent): Promise<void> {
     if (agent.activeReply?.content.some(block => block.type === 'tool_call'
       && (block.status === 'pending' || block.status === 'in_progress'))) return;
     for (const item of [...this.queue.all()]) {
       if (!this.queue.has(item)) continue;
-      const recipients = this.recipientsOfQueued(item);
-      if (!recipients.includes(agent)) continue;
-      const busy = recipients.filter(recipient => !this.canStart(recipient));
+      const agents = this.agentsOf(item);
+      if (!agents.includes(agent)) continue;
+      const busy = agents.filter(recipient => !this.canStart(recipient));
       // A tool boundary for one agent must not interrupt another.
-      if (item.id === this.blockedQueuedPromptId || isCommandLine(item.text) || item.images?.length
+      if (item.id === this.blockedQueuedPromptId || this.needsOwnTurn(item)
         || !busy.includes(agent) || busy.some(recipient => recipient !== agent)) return;
-      await this.sendMessage(this.draftOf(item), item);
+      await this.deliver(item);
       // A refused delivery was put back at the front: it waits for the turn to end.
       if (this.queue.has(item)) return;
     }
@@ -1167,56 +1303,36 @@ export class Session {
     this.blockedQueuedPromptId = null;
     // Agents with something earlier in the queue still waiting for them.
     const held = new Set<SessionAgent>();
+    const hold = (agents: readonly SessionAgent[]) => { for (const agent of agents) held.add(agent); };
     for (const item of [...this.queue.all()]) {
       if (!this.queue.has(item)) continue;
-      const recipients = this.recipientsOfQueued(item);
-      const busy = recipients.filter(recipient => !this.canStart(recipient));
-      if (recipients.some(recipient => held.has(recipient))) {
-        for (const recipient of recipients) held.add(recipient);
+      const agents = this.agentsOf(item);
+      if (agents.some(agent => held.has(agent))) {
+        hold(agents);
         continue;
       }
-      if (isCommandLine(item.text)) {
-        // The chat runs a command once the session has no turn.
-        this.cancel();
-        return;
-      }
-      if (item.images?.length && busy.length > 0) {
-        for (const recipient of busy) this.cancelParticipant(recipient.name);
-        for (const recipient of recipients) held.add(recipient);
+      const busy = agents.filter(agent => !this.canStart(agent));
+      if (this.needsOwnTurn(item) && !this.canGo(item, agents)) {
+        // What it waits for stops, and it goes once that has.
+        for (const agent of busy) this.cancelParticipant(agent.name);
+        hold(agents);
         continue;
       }
-      // An idle agent it goes to starts a turn on it, and what was queued
-      // for that agent after it waits for that turn; steering is waited for,
-      // to keep the queue's order.
-      const delivery = this.sendMessage(this.draftOf(item), item);
-      for (const recipient of recipients) if (!busy.includes(recipient)) held.add(recipient);
-      if (busy.length === 0) {
+      // An idle agent it goes to starts a turn or a command on it, and what
+      // was queued for that agent after it waits for that; steering is
+      // waited for, to keep the queue's order.
+      const delivery = this.deliver(item);
+      hold(agents.filter(agent => !busy.includes(agent)));
+      if (busy.length === 0 || item.task) {
         delivery.catch(() => {});
         continue;
       }
       await delivery;
       if (this.queue.has(item)) {
-        for (const recipient of busy) this.cancelParticipant(recipient.name);
-        for (const recipient of recipients) held.add(recipient);
+        for (const agent of busy) this.cancelParticipant(agent.name);
+        hold(agents);
       }
     }
-  }
-
-  shiftQueuedMessage(): string | undefined {
-    return this.shiftQueuedPrompt()?.text;
-  }
-
-  shiftQueuedPrompt(): QueuedMessage | undefined {
-    const next = this.queue.shift();
-    if (next) this.changes.notify();
-    return next;
-  }
-
-  // Chat handles commands once visible; a failed prompt stays
-  // offered for editing, but is not sent again on every status repaint.
-  nextQueuedPromptForChat(): QueuedMessage | undefined {
-    const next = this.queue.all()[0];
-    return next?.id === this.blockedQueuedPromptId ? undefined : next;
   }
 
   // ↑ in the input bar takes the messages it shows back into its draft.
@@ -1347,9 +1463,11 @@ export class Session {
     return shown.size === own.length ? [...own] : [...shown].sort((left, right) => left.seq - right.seq);
   }
 
+  // Whether the agent has a turn, one about to start, or work for the user
+  // that is not waiting on the user.
   isParticipantWorking(participantName: string): boolean {
     const agent = this.roster.require(participantName);
-    return agent.busy || this.starting.has(agent);
+    return agent.busy || this.starting.has(agent) || [...this.tasks].some(task => task.agent === agent && task.asking === 0);
   }
 
   getSelectedParticipant(): string {

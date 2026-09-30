@@ -17,15 +17,17 @@ implementation.
 | Persistence | `src/persistence/settings.ts`, `sessions.ts`, `sessionOwners.ts` | Settings and session snapshots on disk, and which window owns each session, each file imported directly. Knows nothing about the runtime. |
 | Memory | `src/memory/store.ts` | Long-term memories in SQLite with vector search. |
 | Commands | `src/commands/registry.ts` | Slash commands the user types. |
+| Input | `src/input.ts` | The one way a line typed on any device reaches a session: its commands run as the session's own work, what they ask is asked as the session's questions, and the rest is routed, steered or queued. |
 | Remote control | `src/remote/index.ts` | Tailscale listener, protocol views, and APNs for the sessions with `/rc` on that this window owns. |
-| Frontend | `src/frontend/app.tsx` | The Ink UI, worker strip included. Consumes the facades above; owns no runtime logic. |
+| Frontend | `src/frontend/app.tsx` | The Ink UI, worker strip included. Consumes the facades above; owns no runtime logic and no input logic: it draws the session and answers what it asks. |
 
 ## Tracing one message
 
 One user prompt, in the order a reader opens the files:
 
-1. `frontend/chat/Chat.tsx`: `send()` builds the user entry and calls
-   `session.sendMessage(draft)`.
+1. `frontend/chat/Chat.tsx`: `send()` hands the line to `submit` (`src/input.ts`), as the
+   phone and `sirus -p` do, which runs its commands and calls `session.sendMessage(draft)`
+   with what is left, or queues it for an agent that is busy.
 2. `agent_runtime/session/index.ts`: `Session.sendMessage` reads the mentions through
    `ParticipantRoster`, stamps the entry with the session-wide sequence number and puts it
    in the transcript of every participant it addresses, and nothing else's. The entry keeps
@@ -95,8 +97,8 @@ facade over collaborators in the same folder, each constructible on its own:
 - `CheckpointLog`: directory snapshots taken before each turn, and the cross-session
   interlock that makes restoring one safe. Injectable `DirectoryActivity`; the default is
   process-wide.
-- `MessageQueue`: prompts queued for agents that are busy. `isCommandLine` is the one rule
-  for which of them a turn under way cannot take in.
+- `MessageQueue`: what waits for agents that are busy, prompts and commands alike.
+  `isCommandLine` is the one rule for which prompts a turn under way cannot take in.
 - `ChangeFeed`: listeners, version counters, and the 50 ms streaming throttle.
 
 A checkpoint records the sequence number of the prompt that started its turn. Rewinding the
@@ -262,15 +264,15 @@ The vendors' own commands, skills included, are what each runtime reports in
 is kept on disk. The `/` menu shows those of every vendor a participant runs on after Sirus's
 commands, tagged "(claude)" or "(codex)", the selected agent's vendor first; one whose
 name a Sirus command or an earlier vendor already has is listed and reached with the
-vendor's prefix, `/claude:agents` or `/codex:status` (`vendorCommandNames`). `Chat.send`
+vendor's prefix, `/claude:agents` or `/codex:status` (`vendorCommandNames`). `submit`
 sends such a line as a prompt to the selected agent when it is on that vendor, else to one
 that is (`participantOn`), and `TurnRunner` puts it in
 that vendor's words (`nativePrompt`): the prefix goes, and a Codex skill reads `$name`. A
 command that only reports and takes no arguments (`isReportingCommand`: Claude's `/context`,
 Codex's `/status`) is not sent at all: `SessionAgent.runAside` runs it on a throwaway fork of
 the participant's runtime, or on a fresh runtime while the vendor holds no conversation yet,
-and the chat shows what it printed as a panel, so it leaves no turn, no checkpoint and nothing
-in any record. The entry point accepts only the vendor's known reporting commands without
+and the session says what it printed in the conversation (`Session.say`), which the chat shows as
+a panel, so it leaves no turn, no checkpoint and nothing in any record. The entry point accepts only the vendor's known reporting commands without
 arguments. These sessions receive no Sirus MCP endpoint and an empty native tool list;
 permissions and questions are declined. A cold report tries the configured credentials in
 order, while a live fork uses its owner's actual credential. `/mcp` distinguishes the
@@ -751,6 +753,26 @@ session manager's `newSession`, `openSession`, `resumeSession`, `deleteSession` 
 `CommandSession` is the structural subset of `Session` that commands use, so
 the command layer never depends on the class. The registry array fixes the user-visible
 order. See `src/commands/README.md` for the file-layout rule.
+
+Commands have no device of their own. `submit` in `src/input.ts` is the one entry point for a
+line typed into an agent's conversation, from the terminal, the phone or `sirus -p`: it reads
+the line's commands (`splitPrompt`), runs each as a task of the session (`Session.runTask`)
+and sends or queues what is left for the agents. A task is the session's whoever typed it and
+whether or not they stay: it holds what its `waitsFor` says (the agent it is for, the one its
+first argument names with @ or the tab it was typed on; every agent, for `/rewind`, `/fork`,
+`/new`, `/clear` and `/delete`; or nothing, for the commands that only read or set what a turn
+under way does not mind), what is sent to that meanwhile waits for it, and Stop or Esc on its
+agent ends it as they end a turn. A command whose agent is busy waits in that agent's queue,
+and the session's `drain` runs it when its turn comes, whether or not any frontend shows the
+session; a command's picker opens at once whatever the agents are doing, since it only reads,
+and what is chosen in it waits its turn. What a command needs of the user (its picker, the one
+value an item needs, a confirmation) is asked as a question of the session
+(`askQuestion` in `permissions/questions.ts`, with `prompt` saying which), so whichever device
+shows the session answers it: the terminal draws it as the command's menu, entry or
+confirmation, the phone as a question. What a command comes to, the session says in the
+conversation it was typed in (`Session.say`), for every device to show. Only what a single
+window can do (open, resume or delete a session, quit) is the window's, passed to `submit`
+as `WindowCapabilities`; the phone and `--print` pass none.
 
 `/agents` is the user's side of the workers: `agents/behavior.ts` lists the session's runs,
 shows one's record as a panel, cancels it, dismisses its line, or sends it a message. That

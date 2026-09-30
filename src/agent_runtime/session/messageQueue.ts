@@ -1,12 +1,22 @@
 import crypto from 'crypto';
 import type { ImageBlock, MessageBlock } from '../types';
 
+// What a piece of work the session does for the user (`Session.runTask`)
+// waits for before it starts, and holds while it runs: the agent it is for,
+// every agent, for work that acts on the whole session, or nothing, for work
+// that only reads or sets what a turn under way does not mind; queued, it
+// still keeps its place in that agent's queue.
+export type TaskScope = 'agent' | 'session' | 'nothing';
+
 export interface QueuedMessage {
   readonly id: string;
   readonly text: string;
   readonly images?: readonly ImageBlock[];
   readonly content?: readonly MessageBlock[];
+  // The agents it goes to; for a task, the one agent it is for.
   readonly to?: readonly string[];
+  // Work rather than a message: a command, started when its turn comes.
+  readonly task?: { readonly scope: TaskScope; start(): void };
 }
 
 // A line that opens with `/name`: a command to whoever reads it, Sirus or the
@@ -16,7 +26,8 @@ export function isCommandLine(text: string): boolean {
   return /^\/[^/\s]+(?:\s|$)/.test(text);
 }
 
-// Messages typed while the agents work, oldest first.
+// What the user typed for agents that are busy, and the commands waiting on
+// them, oldest first.
 export class MessageQueue {
   private items: QueuedMessage[] = [];
 
@@ -32,13 +43,9 @@ export class MessageQueue {
     return this.items.some(item => item.id === message.id);
   }
 
-  push(text: string, images?: readonly ImageBlock[], content?: readonly MessageBlock[], to?: readonly string[]): void {
+  push(text: string, images?: readonly ImageBlock[], content?: readonly MessageBlock[], to?: readonly string[], task?: QueuedMessage['task']): void {
     this.items.push({ id: crypto.randomUUID(), text, ...(images?.length ? { images } : {}),
-      ...(content ? { content } : {}), ...(to ? { to } : {}) });
-  }
-
-  shift(): QueuedMessage | undefined {
-    return this.items.shift();
+      ...(content ? { content } : {}), ...(to ? { to } : {}), ...(task ? { task } : {}) });
   }
 
   prepend(message: QueuedMessage): void {

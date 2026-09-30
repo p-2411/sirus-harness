@@ -20,6 +20,8 @@ import {
 import { pressAt, releaseAt } from '../../src/frontend/interaction/clickable';
 import { toolCallBlockFrom } from '../../src/agent_runtime/runtime/runtime';
 import { viewOf } from '../../src/remote/view';
+import { submit } from '../../src/input';
+import { pendingQuestions } from '../../src/agent_runtime/permissions/questions';
 import { asSignedIn, bindScriptedRuntime, signInToVendors, unbindRuntime } from '../support/runtime';
 import * as updater from '../../src/updater';
 
@@ -137,6 +139,27 @@ test('Escape dismisses help, command suggestions, login stages and secret entry'
     app.unmount();
     stdin.destroy();
     stdout.destroy();
+  }
+});
+
+// A command has no device of its own: what it asks, the terminal shows
+// whoever typed it, and an answer there runs what was chosen.
+test('a picker a command typed on the phone opens is answered in the terminal', async () => {
+  const session = new Session({ permissionMode: 'auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'Earlier' }] }] });
+  const chat = mountChat(session);
+  try {
+    await chat.flush();
+    submit(session, 'sirus', { text: '/permissions' });
+    await chat.flush();
+    expect(chat.frame()).toContain('enter to select');
+    expect(chat.frame()).toContain('› ask for approval');
+    await chat.press('\r');
+    expect(session.getPermissionMode()).toBe('ask');
+    expect(pendingQuestions(session.getId())).toEqual([]);
+    expect(chat.frame()).not.toContain('enter to select');
+  } finally {
+    await chat.unmount();
+    await session.dispose();
   }
 });
 
@@ -441,6 +464,41 @@ test('Esc twice on an empty draft opens the rewind picker', async () => {
     checkpoints.mockRestore();
     await chat.close();
     await session.dispose();
+  }
+});
+
+// A picker only reads the session, so it opens whatever the agents are
+// doing; a rewind that is chosen waits for them, in the queue where it shows.
+test('Esc twice opens the rewind picker at once while a peer works', async () => {
+  const peerModel = 'test-chat-rewind-peer';
+  let release!: () => void;
+  const peerGate = new Promise<void>(resolve => { release = resolve; });
+  bindScriptedRuntime(peerModel, async (_input, emit) => { await peerGate; emit({ type: 'text', text: 'Done.' }); });
+  const session = new Session();
+  asSignedIn(() => session.addParticipant('peer', peerModel));
+  const checkpoints = spyOn(session, 'getCheckpoints').mockReturnValue([
+    { id: '1'.repeat(40), seq: 0, summary: 'first turn', createdAt: Date.now() },
+  ]);
+  const peerTurn = session.sendMessage({ role: 'user', to: ['peer'], content: [{ type: 'text', text: 'Take your time' }] }).catch(() => {});
+  const chat = renderChat(session);
+  try {
+    await chat.flush();
+    await chat.type('\u001b');
+    await chat.type('\u001b');
+    await chat.waitFor('Rewind to before…');
+    expect(session.getQueuedMessageCount()).toBe(0);
+    await chat.type('\r');
+    await chat.waitFor('Restore files and chat');
+    await chat.type('\r');
+    expect(session.getQueuedMessages().map(item => item.text)).toEqual(['/rewind 1 all']);
+    expect(chat.output()).toContain('/rewind 1 all');
+  } finally {
+    release();
+    checkpoints.mockRestore();
+    await chat.close();
+    await session.dispose();
+    await peerTurn;
+    unbindRuntime(peerModel);
   }
 });
 

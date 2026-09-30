@@ -12,7 +12,7 @@ import { updateCommandSpec, versionCommandSpec } from './update/commands';
 import { rewindCommandSpec } from './checkpoints/commands';
 import { notifyCommandSpec } from './notifications/commands';
 import { rcCommandSpec } from './remote/commands';
-import { isCommandLine } from '../agent_runtime/session/messageQueue';
+import { isCommandLine, type TaskScope } from '../agent_runtime/session/messageQueue';
 import { commandUsage } from './types';
 import { VENDOR_INFO, type Vendor } from '../agent_runtime/providers/catalog';
 import { isReportingCommand, vendorPrefixed, type NativeCommand } from '../agent_runtime/runtime/commands';
@@ -28,6 +28,7 @@ import type {
 } from './types';
 
 export type {
+  CommandCapabilities,
   CommandContext,
   CommandMenuEntry,
   CommandMenuItem,
@@ -261,16 +262,20 @@ export function isSirusCommand(text: string, nativeCommands: readonly NativeComm
   return isCommandLine(text) && !isNativeCommand(text, nativeCommands);
 }
 
-// Commands that can run while another turn is active. Native /effort and
-// /fast keep their existing immediate behavior without becoming Sirus specs.
-const IMMEDIATE_COMMAND_NAMES = new Set([
-  'model', 'thinking', 'effort', 'fast', 'status', 'usage', 'mcp',
-  'permissions', 'agents',
-]);
+// The vendors' own commands that go to an agent whatever it is doing, as
+// Sirus's that wait for nothing do.
+const IMMEDIATE_VENDOR_COMMANDS = new Set(['effort', 'fast']);
 
+// What a command waits for before it runs (`CommandSpec.waitsFor`).
+export function commandScope(name: string): TaskScope {
+  const spec = commandRegistry.find(candidate => candidate.name === name);
+  return spec ? spec.waitsFor ?? 'agent' : IMMEDIATE_VENDOR_COMMANDS.has(name) ? 'nothing' : 'agent';
+}
+
+// A command line that runs whatever the agents are doing.
 export function isImmediateCommand(text: string): boolean {
   const name = /^\/(\S+)/.exec(text)?.[1];
-  return name !== undefined && IMMEDIATE_COMMAND_NAMES.has(name);
+  return name !== undefined && commandScope(name) === 'nothing';
 }
 
 // The `/name` being typed where the cursor is: at the start of the draft or

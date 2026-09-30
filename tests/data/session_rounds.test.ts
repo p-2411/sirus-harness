@@ -445,7 +445,10 @@ describe('Session rounds', () => {
       expect(session.getMessages().find(entry => textOf(entry) === 'Inspect this')!.content).toEqual([
         image, { type: 'text', text: 'Inspect this' },
       ]);
-      expect(session.shiftQueuedMessage()).toBe('/vendor-command');
+      // Each needs a turn of its own, and has one, in the order queued.
+      await waitFor(() => binding.runtimes[0]!.prompts.length === 3 && session.getStatus() === 'idle');
+      expect(binding.runtimes[0]!.prompts[2]!.text).toBe('/vendor-command');
+      expect(session.getQueuedMessageCount()).toBe(0);
     } finally {
       release();
       await turn;

@@ -26,6 +26,7 @@ export const logoutCommandSpec: CommandSpec = {
 
 export const usageCommandSpec: CommandSpec = {
   name: 'usage',
+  waitsFor: 'nothing',
   description: 'remaining subscription allowance and each participant\'s context',
   run: (_args, context) => usageCommand(context.signal, context.session),
   menu: usageMenuItems,

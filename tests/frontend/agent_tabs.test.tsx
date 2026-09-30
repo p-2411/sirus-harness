@@ -218,6 +218,8 @@ test('a queued command keeps explicit recipients when its text mentions other ag
   session.queueMessage('/inspect @sirus and @reviewer', undefined, undefined, ['reviewer']);
   const chat = screen(session);
   try {
+    // Ctrl+Enter: deliver the queue now.
+    await session.deliverQueuedMessages();
     await chat.waitFor(() => session.getStatus() === 'idle' && calls.length > 0);
     expect(calls).toEqual(['reviewer']);
     expect(session.getMessages('sirus')).toHaveLength(0);

@@ -3,6 +3,7 @@ import type { CreateElicitationRequest, CreateElicitationResponse } from '@agent
 import { QUESTION_CANCELLED, QUESTION_DECLINED } from '../runtime/runtime';
 import type { PermissionContext } from './policy';
 import { userRequestQueue, type Requester } from './approvals';
+import type { CommandMenuEntry } from '../../commands/types';
 
 // Questions an agent puts to the user: Claude's AskUserQuestion, Codex's
 // request_user_input, and forms an MCP server raises through either. Both
@@ -45,7 +46,18 @@ export interface QuestionRequest {
   requester: Requester;
   message: string;
   fields: QuestionField[];
+  // Set on a question one of Sirus's commands asks (`askQuestion`): the
+  // terminal draws it as that command's menu, entry or confirmation, and
+  // anything else, the phone included, as the question its fields make.
+  prompt?: CommandPrompt;
 }
+
+// What a command of Sirus's asks the user: to pick from its menu, to type the
+// one value an item needs (a secret is echoed as dots), or to confirm.
+export type CommandPrompt =
+  | { kind: 'menu'; command: string; entries: readonly CommandMenuEntry[] }
+  | { kind: 'entry'; text: string; secret: boolean }
+  | { kind: 'confirm'; text: string };
 
 export type QuestionAnswer =
   | { action: 'accept'; content: Record<string, string | number | boolean | string[]> }
@@ -57,6 +69,23 @@ export const subscribeQuestions = questions.subscribe;
 export const getQuestionsVersion = questions.version;
 export const pendingQuestions = questions.pending;
 export const resolveQuestion = questions.resolve;
+
+// A question Sirus puts to the user for one of its commands, whichever device
+// answers it: the answer, null once the signal ends it, and a way to change
+// the question while it waits, as a menu that was loading has loaded.
+export function askQuestion(request: Omit<QuestionRequest, 'id'>, signal: AbortSignal): {
+  answer: Promise<QuestionAnswer | null>;
+  update(change: Partial<Pick<QuestionRequest, 'fields' | 'prompt'>>): void;
+} {
+  let asked: QuestionRequest = { ...request, id: crypto.randomUUID() };
+  return {
+    answer: questions.ask<QuestionAnswer | null>(asked, signal, answer => answer, null),
+    update(change) {
+      asked = { ...asked, ...change };
+      questions.update(asked);
+    },
+  };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

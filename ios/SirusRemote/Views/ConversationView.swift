@@ -191,6 +191,10 @@ private struct Conversation: View {
                 // A picker belongs to the agent it was opened for.
                 closePicker()
             }
+            // What a command came to arrives when it ends, whoever typed it.
+            .onChange(of: client.said?.number) { _, _ in
+                if let said = client.said, !said.text.isEmpty { show(said.text, failed: said.failed) }
+            }
             .onChange(of: showsMenu, initial: true) { _, shown in menuOpen = shown }
             .onDisappear {
                 menuOpen = false

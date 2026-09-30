@@ -32,7 +32,8 @@ aesthetic in Sirus's own design language, near-zero maintenance.
   process is working, and while any session of this process has `/rc` on.
 - No `/rc always`. No session creation, files, diffs, images, rewind or Live
   Activities from the phone (model, thinking and permission mode change
-  through the command pickers described under `send`). No background session host
+  through the command pickers, asked as questions as described under
+  `Request`). No background session host
   (sessions still die with their terminal; deferred to a later version).
 
 ## Sirus side
@@ -107,6 +108,11 @@ Server → client:
     "thinking": "high" | null },              // the participant's level, none for a model without levels
   "rows": [ Row ], "removed": [ "rowId" ],
   "requests": [ Request ] }                  // the whole pending list for this session, every frame
+
+// What Sirus said in the subscribed conversation, as it says it: what a
+// command came to, or what a vendor command that only reports printed,
+// whichever device typed it. The app shows it as a note.
+{ "type": "feedback", "sessionId": "…", "participant": "sirus", "text": "…", "failed": false }
 ```
 
 `Row` (the last 200 visible rows of the participant's conversation, in order;
@@ -141,25 +147,28 @@ mention colour.
   "fields": [ QuestionField ] }             // exactly src/agent_runtime/permissions/questions.ts QuestionField
 ```
 
+A command of Sirus's asks what it needs of the user as a question of the
+session (`src/input.ts`): its picker as one `choice` field of its items, the
+one value an item needs as a `text` field (`secret` for a key), its
+confirmation as a choice of Confirm or Cancel. Whichever device answers it,
+the terminal or the phone, answers it for both.
+
 Client → server:
 
 ```jsonc
 { "type": "subscribe", "id": "1", "sessionId": "…", "participant": "sirus" }   // replaces the previous subscription
 { "type": "send", "id": "2", "sessionId": "…", "participant": "sirus", "text": "…" }
-    // Routed exactly as the TUI routes a message typed in that participant's
-    // conversation (same draft building as Chat.tsx send(): @mentions, queueing
-    // while busy, steering). Text starting with `/` runs through the command
-    // registry like the TUI; a command that needs the terminal fails with its
-    // own message. Feedback text comes back as the result's "feedback" string.
-    // A command that opens a picker in the TUI (`/model`, `/thinking`,
-    // `/permissions`…) returns it instead of running: the result carries
-    // "picker": { "title": "/model", "entries": [
-    //   { "kind": "heading" | "info", "label": "…" } |
-    //   { "kind": "item", "label": "…", "description"?: "…", "command": "/model @sirus opus",
-    //     "current"?: true, "prompt"?: { "text": "API key", "secret": true } } ] }
-    // and, when the message had words after the command, "draft" with them to
-    // put back in the input. Choosing an item sends its command (after the
-    // prompt's value, as its last argument, when it has one).
+    // Taken exactly as a line typed in that participant's conversation in the
+    // TUI is, through the one entry point both use (`submit` in src/input.ts):
+    // @mentions, queueing while busy, steering, and Sirus's commands, which the
+    // session runs as its own work. The result comes back as soon as the
+    // session has taken the line: what it starts goes on whether or not the
+    // phone stays, and Stop (`cancel`) ends it as it ends a turn. A command
+    // that needs the terminal fails with its own message. What the commands
+    // say arrives as `feedback` frames; a picker or confirmation arrives as a
+    // question among the view's requests. When the line keeps something for
+    // the input (a command in it failed at once, or opened its picker before
+    // the words after it), the result carries "draft" with it.
 { "type": "complete", "id": "7", "sessionId": "…", "participant": "sirus", "text": "fix /mo", "cursor": 7 }
     // The `/` or `@` menu for the input at the cursor (UTF-16 offsets), by the
     // TUI's own rules: result "items": [ { "kind": "command" | "participant" |

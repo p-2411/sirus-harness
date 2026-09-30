@@ -22,6 +22,9 @@ import Observation
     // Whether the subscribed conversation's first view has arrived, so an
     // empty list is known to be empty rather than still on its way.
     private(set) var loaded = false
+    // The last thing Sirus said in the subscribed conversation, numbered so
+    // that saying the same words again is still news.
+    private(set) var said: (number: Int, text: String, failed: Bool)?
 
     @ObservationIgnored var onSessions: (@MainActor (RemoteClient) -> Void)?
     @ObservationIgnored var onLive: (@MainActor (RemoteClient) -> Void)?
@@ -146,6 +149,9 @@ import Observation
             if focus != frame.focus { focus = frame.focus }
             onSessions?(self)
         case .view(let frame): apply(frame)
+        case .feedback(let frame):
+            guard subscription?.sessionId == frame.sessionId, subscription?.participant == frame.participant else { return }
+            said = ((said?.number ?? 0) + 1, frame.text, frame.failed)
         case .result(let result):
             guard let continuation = pending.removeValue(forKey: result.id) else { return }
             if result.ok { continuation.resume(returning: result) }

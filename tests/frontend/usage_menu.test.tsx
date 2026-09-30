@@ -121,7 +121,9 @@ test('Escape cancels a pending usage menu without interrupting a running turn or
   } finally { release(); await turn; await chat.close(); await session.dispose(); }
 });
 
-test('a failed menu stays dismissible and unmounting cancels its next request', async () => {
+// A picker is the session's, which any device showing it can answer: it
+// outlives the chat that drew it, and goes with the session.
+test('a failed menu stays dismissible, and a loading menu goes with its session rather than its chat', async () => {
   let signal!: AbortSignal;
   const menu = spyOn(usageCommandSpec, 'menu').mockImplementation(() => Promise.reject(new Error('Usage could not be loaded')));
   const session = new Session({ directory, model });
@@ -137,6 +139,8 @@ test('a failed menu stays dismissible and unmounting cancels its next request', 
     });
     await chat.press('/usage'); await chat.press('\r');
     await chat.close(); closed = true;
+    expect(signal.aborted).toBe(false);
+    await session.dispose();
     expect(signal.aborted).toBe(true);
   } finally { if (!closed) await chat.close(); await session.dispose(); }
 });

@@ -16,6 +16,7 @@ import { DEFAULT_PARTICIPANT } from '../../agent_runtime/types';
 
 export const modelCommand: CommandSpec = {
   name: 'model',
+  waitsFor: 'nothing',
   args: '[agent|subagent] <model> [thinking]',
   description: 'set an agent\'s model and thinking, or the model subagents run on',
   run: (args, context) => {
@@ -39,6 +40,7 @@ export const modelCommand: CommandSpec = {
 
 export const agentsCommandSpec: CommandSpec = {
   name: 'agents',
+  waitsFor: 'nothing',
   args: '[show|message|cancel|dismiss] [name]',
   description: 'watch, steer, stop or clear the session\'s background workers',
   run: (args, context) => agentsCommand(args, context.session, context.participant),
@@ -47,6 +49,7 @@ export const agentsCommandSpec: CommandSpec = {
 
 export const thinkingCommandSpec: CommandSpec = {
   name: 'thinking',
+  waitsFor: 'nothing',
   args: '[agent] [default|low|medium|high|xhigh|max]',
   description: 'show or set an agent\'s reasoning depth',
   run: (args, context) => {
