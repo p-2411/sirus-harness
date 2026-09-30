@@ -447,6 +447,8 @@ describe('executeCommand', () => {
     const signInToCodex = 'Codex is not signed in. Use /login codex to sign in, or add an API key.';
     expect(menuItems('model', []).map(item => item.key)).not.toContain('gpt-6-sol');
     expect(() => runCommand('model', ['gpt-6-sol'], session)).toThrow(signInToCodex);
+    // Part of a name as well, when only that vendor's models have it.
+    expect(() => runCommand('model', ['sol'], session)).toThrow(signInToCodex);
     expect(() => runCommand('model', ['subagent', 'gpt-6-sol'], session)).toThrow(signInToCodex);
     expect(() => session.addParticipant('reviewer', 'gpt-6-sol')).toThrow(signInToCodex);
     await expect(session.sendMessage({ role: 'user', content: [{ type: 'text', text: '@reviewer gpt-6-sol look' }] }))

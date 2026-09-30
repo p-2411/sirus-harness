@@ -40,26 +40,29 @@ function compareModelVersions(left: string, right: string): number {
   return left.localeCompare(right, undefined, { numeric: true, sensitivity: 'base' });
 }
 
+// The models of `ids` a typed name can mean: the one it names, else every
+// one it is part of.
+function modelsMatching(reference: string, ids: readonly string[]): string[] {
+  // Claude may list a family alias with a context qualifier, e.g. opus[1m].
+  // Prefer that vendor alias over matching the same family's pinned versions.
+  const named = modelNamed(reference, ids);
+  if (named) return [named];
+  const normalized = reference.toLocaleLowerCase();
+  return ids.filter(model => model.toLocaleLowerCase().includes(normalized));
+}
+
 // A typed name is matched against the models the user can run: those the
-// vendors they are signed in to list. A name another vendor lists is refused
-// for the sign-in it needs.
+// vendors they are signed in to list. A name that only another vendor's
+// models match, in whole or in part, is refused for the sign-in it needs.
 export function resolveModelReference(
   reference: string,
   availableModels: readonly string[] = runnableModelIds(),
 ): string {
-  // Claude may list a family alias with a context qualifier, e.g. opus[1m].
-  // Prefer that vendor alias over matching the same family's pinned versions.
-  const named = modelNamed(reference, availableModels);
-  if (named) return named;
-  const normalized = reference.toLocaleLowerCase();
-
-  const matches = availableModels.filter(model =>
-    model.toLocaleLowerCase().includes(normalized),
-  );
+  const matches = modelsMatching(reference, availableModels);
   if (matches.length === 0) {
-    const listedElsewhere = modelNamed(reference);
-    const vendor = listedElsewhere === undefined ? undefined : vendorOf(listedElsewhere);
-    if (vendor && !isSignedIn(vendor)) throw new Error(notSignedInMessage(vendor));
+    const vendors = new Set(modelsMatching(reference, modelIds()).map(vendorOf));
+    const [vendor] = vendors;
+    if (vendors.size === 1 && vendor && !isSignedIn(vendor)) throw new Error(notSignedInMessage(vendor));
     if (availableModels.length === 0) {
       throw new Error('No vendor models available yet. Use /login to connect a provider and let its model list load.');
     }
