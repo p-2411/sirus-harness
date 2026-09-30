@@ -5,10 +5,11 @@ import type { Notify } from '../../agent_runtime/providers/login';
 import type { CommandSpec } from '../types';
 
 async function updateCommand(notify: Notify, signal?: AbortSignal): Promise<Feedback> {
-  const result = await updateSirus(notify, signal);
-  return result.updated
-    ? { kind: 'success', text: `Updated ${result.currentVersion} → ${result.latestVersion}. Restart to use it.` }
-    : { kind: 'info', text: `Up to date (${result.currentVersion}).` };
+  const { updated, state } = await updateSirus(notify, signal);
+  if (updated) return { kind: 'success', text: `Updated ${state.running} → ${state.latest}. Restart to use it.` };
+  return state.kind === 'restart'
+    ? { kind: 'info', text: `Sirus ${state.installed} is already installed. Restart to use it.` }
+    : { kind: 'info', text: `Up to date (${state.running}).` };
 }
 
 export const updateCommandSpec: CommandSpec = {

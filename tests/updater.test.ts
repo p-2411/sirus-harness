@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync } from 'fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import {
   checkSirusUpdate,
   isNewerVersion,
+  onUpdateState,
   parsePublishedVersion,
   updateSirus,
   type UpdateCommandRunner,
+  type UpdateState,
 } from '../src/updater';
 
 const temporaryDirectories: string[] = [];
@@ -49,16 +51,13 @@ describe('update availability', () => {
     const calls: string[][] = [];
     const result = await checkSirusUpdate(undefined, {
       currentVersion: '0.0.3',
+      packageRoot: packageRoot(),
       run: async args => {
         calls.push([...args]);
         return { code: 0, stdout: '"0.1.0"', stderr: '' };
       },
     });
-    expect(result).toEqual({
-      updateAvailable: true,
-      currentVersion: '0.0.3',
-      latestVersion: '0.1.0',
-    });
+    expect(result).toEqual({ kind: 'available', running: '0.0.3', installed: '0.0.3', latest: '0.1.0' });
     expect(calls).toEqual([['view', 'sirus-harness', 'version', '--json']]);
   });
 });
@@ -78,8 +77,7 @@ describe('updateSirus', () => {
       run,
     })).resolves.toEqual({
       updated: false,
-      currentVersion: '0.0.3',
-      latestVersion: '0.0.3',
+      state: { kind: 'current', running: '0.0.3', installed: '0.0.3', latest: '0.0.3' },
     });
     expect(calls).toEqual([['view', 'sirus-harness', 'version', '--json']]);
     expect(notices).toEqual(['Checking npm for a newer Sirus release…']);
@@ -99,11 +97,7 @@ describe('updateSirus', () => {
       currentVersion: '0.0.3',
       packageRoot: packageRoot(),
       run,
-    })).resolves.toEqual({
-      updated: true,
-      currentVersion: '0.0.3',
-      latestVersion: '0.1.0',
-    });
+    })).resolves.toMatchObject({ updated: true, state: { running: '0.0.3', latest: '0.1.0' } });
     expect(calls).toEqual([
       ['view', 'sirus-harness', 'version', '--json'],
       ['install', '--global', 'sirus-harness@0.1.0', '--no-fund', '--no-audit'],
@@ -143,5 +137,54 @@ describe('updateSirus', () => {
         ? { code: 0, stdout: '"0.1.0"', stderr: '' }
         : { code: 1, stdout: '', stderr: 'permission denied' },
     })).rejects.toThrow('Sirus update failed: permission denied');
+  });
+});
+
+// The sidebar's notice and `/update` read one state: what runs, what is
+// installed on disk, and what npm has. An install npm makes replaces the
+// package this process was started from, so its package.json says what the
+// next start runs.
+describe('update state', () => {
+  function installedRoot(version: string): string {
+    const root = packageRoot();
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'sirus-harness', version }));
+    return root;
+  }
+
+  test('after an install the check asks for a restart and /update installs nothing more', async () => {
+    const root = installedRoot('0.0.3');
+    const calls: string[][] = [];
+    const run: UpdateCommandRunner = async args => {
+      calls.push([...args]);
+      if (args[0] === 'install') writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'sirus-harness', version: '0.1.0' }));
+      return { code: 0, stdout: args[0] === 'view' ? '"0.1.0"\n' : '', stderr: '' };
+    };
+    const options = { currentVersion: '0.0.3', packageRoot: root, run };
+    const published: UpdateState[] = [];
+    const stop = onUpdateState(state => published.push(state));
+    try {
+      expect(await checkSirusUpdate(undefined, options)).toEqual({ kind: 'available', running: '0.0.3', installed: '0.0.3', latest: '0.1.0' });
+      expect(await updateSirus(undefined, undefined, options)).toMatchObject({ updated: true });
+      const restart: UpdateState = { kind: 'restart', running: '0.0.3', installed: '0.1.0', latest: '0.1.0' };
+      // The sidebar hears the install at once, without waiting for its next check.
+      expect(published.at(-1)).toEqual(restart);
+      expect(await checkSirusUpdate(undefined, options)).toEqual(restart);
+      expect(await updateSirus(undefined, undefined, options)).toEqual({ updated: false, state: restart });
+      expect(calls.filter(call => call[0] === 'install')).toHaveLength(1);
+    } finally {
+      stop();
+    }
+  });
+
+  test('a source checkout is offered no update and npm is never asked', async () => {
+    const root = installedRoot('0.0.3');
+    mkdirSync(join(root, '.git'));
+    let ran = false;
+    const run: UpdateCommandRunner = async () => {
+      ran = true;
+      return { code: 0, stdout: '"0.1.0"', stderr: '' };
+    };
+    expect(await checkSirusUpdate(undefined, { currentVersion: '0.0.3', packageRoot: root, run })).toEqual({ kind: 'source', running: '0.0.3' });
+    expect(ran).toBe(false);
   });
 });

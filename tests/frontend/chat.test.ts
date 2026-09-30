@@ -336,7 +336,7 @@ test('/update shows its own progress and reserves thinking for an actual agent t
     notify = onProgress!;
     notify('Checking npm for a newer Sirus release…');
     await updating;
-    return { updated: true, currentVersion: '1.0.0', latestVersion: '1.0.1' };
+    return { updated: true, state: { kind: 'restart', running: '1.0.0', installed: '1.0.1', latest: '1.0.1' } };
   });
   const model = 'test-update-progress';
   let finishTurn!: () => void;

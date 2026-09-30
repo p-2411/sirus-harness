@@ -290,6 +290,34 @@ describe('sidebar header', () => {
     expect(content.trimEnd()).toMatch(/\d{1,2}:\d{2} (?:AM|PM)$/);
   });
 
+  // The clock's place says what the update state asks of the user: to run
+  // /update, or, once a newer version is installed, to restart into it. A
+  // source checkout is updated with git, and keeps its clock.
+  test.each([
+    [{ kind: 'available', running: '1.0.0', installed: '1.0.0', latest: '1.2.13' }, '/update'],
+    [{ kind: 'restart', running: '1.0.0', installed: '1.2.13', latest: '1.2.13' }, 'restart → 1.2.13'],
+  ] as const)('shows %o as "%s" in the clock\'s place', (updateState, notice) => {
+    const output = stripAnsi(renderToString(
+      <Sidebar sessions={[]} currSession={null} selectSession={noOp} focusDraftSession={noOp}
+        deleteSession={noOp} renameSession={noOp} updateState={updateState} />,
+      { columns: 40 },
+    ));
+    const line = output.split('\n').find(candidate => candidate.includes('sirus'))!;
+    expect(line).toBe(` sirus ${' '.repeat(23 - 'sirus'.length - notice.length - 1)}${notice} │`);
+  });
+
+  test.each([
+    { kind: 'source', running: '1.0.0' },
+    { kind: 'current', running: '1.2.13', installed: '1.2.13', latest: '1.2.13' },
+  ] as const)('keeps the clock for %o', updateState => {
+    const output = stripAnsi(renderToString(
+      <Sidebar sessions={[]} currSession={null} selectSession={noOp} focusDraftSession={noOp}
+        deleteSession={noOp} renameSession={noOp} updateState={updateState} />,
+      { columns: 40 },
+    ));
+    expect(output).toMatch(/^ sirus +\d{1,2}:\d{2} (?:AM|PM) │/m);
+  });
+
   test('formats midnight and afternoon with AM/PM', () => {
     expect(formatSidebarTime(new Date(2026, 0, 1, 0, 5))).toBe('12:05 AM');
     expect(formatSidebarTime(new Date(2026, 0, 1, 13, 7))).toBe('1:07 PM');

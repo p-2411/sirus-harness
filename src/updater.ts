@@ -4,6 +4,7 @@ import { fileURLToPath } from 'url';
 import path from 'path';
 import manifest from '../package.json';
 import { abortReason, throwIfAborted } from './abort';
+import { readJson } from './persistence/atomicJson';
 
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const UPDATE_TIMEOUT_MS = 5 * 60 * 1000;
@@ -20,16 +21,27 @@ export type UpdateCommandRunner = (
   signal?: AbortSignal,
 ) => Promise<CommandResult>;
 
+// Where this Sirus stands on updates, the one state the sidebar's notice and
+// `/update` both read. `running` is the version this process started as;
+// `installed` is the one its package holds on disk now, which an npm install
+// replaces under a running process, so it is what the next start runs.
+export type UpdateState =
+  // Running from a git checkout, which git updates: nothing is offered.
+  | { kind: 'source'; running: string }
+  // Nothing newer anywhere.
+  | { kind: 'current'; running: string; installed: string; latest: string }
+  // npm has a release newer than the one installed: `/update` installs it.
+  | { kind: 'available'; running: string; installed: string; latest: string }
+  // The newest release is installed, and a restart runs it.
+  | { kind: 'restart'; running: string; installed: string; latest: string };
+
+// The state of an installed Sirus, which `/update` can act on.
+export type InstallState = Exclude<UpdateState, { kind: 'source' }>;
+
+// What `/update` did, and where that leaves Sirus.
 export interface UpdateOutcome {
   updated: boolean;
-  currentVersion: string;
-  latestVersion: string;
-}
-
-export interface UpdateCheck {
-  updateAvailable: boolean;
-  currentVersion: string;
-  latestVersion: string;
+  state: InstallState;
 }
 
 export interface UpdateOptions {
@@ -87,6 +99,8 @@ async function runNpm(
   });
 }
 
+const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
 export function parsePublishedVersion(output: string): string {
   let value: unknown;
   try {
@@ -94,7 +108,7 @@ export function parsePublishedVersion(output: string): string {
   } catch {
     value = output.trim();
   }
-  if (typeof value !== 'string' || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(value)) {
+  if (typeof value !== 'string' || !VERSION_PATTERN.test(value)) {
     throw new Error(`npm returned an invalid Sirus version: ${output.trim() || '(empty output)'}`);
   }
   return value;
@@ -137,22 +151,57 @@ export function isNewerVersion(candidate: string, current: string): boolean {
   return false;
 }
 
-export async function checkSirusUpdate(
+// The version the package on disk holds; the running one when it cannot be
+// read, as when the package is not where this process was started from.
+function installedVersion(packageRoot: string, running: string): string {
+  const version = (readJson(path.join(packageRoot, 'package.json')) as { version?: unknown } | null)?.version;
+  return typeof version === 'string' && VERSION_PATTERN.test(version) ? version : running;
+}
+
+function stateOf(running: string, installed: string, latest: string): InstallState {
+  if (isNewerVersion(latest, installed)) return { kind: 'available', running, installed, latest };
+  if (isNewerVersion(installed, running)) return { kind: 'restart', running, installed, latest };
+  return { kind: 'current', running, installed, latest };
+}
+
+// Everything that shows the update state hears each new one: a check, and an
+// install `/update` just made, which the sidebar shows at once rather than at
+// its next hourly check.
+const listeners = new Set<(state: UpdateState) => void>();
+
+export function onUpdateState(listener: (state: UpdateState) => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function published<T extends UpdateState>(state: T): T {
+  for (const listener of listeners) listener(state);
+  return state;
+}
+
+// What npm has, against what is installed and running. Never for a source
+// checkout, which npm does not update.
+async function installState(
+  running: string,
+  packageRoot: string,
+  run: UpdateCommandRunner,
   signal?: AbortSignal,
-  options: Pick<UpdateOptions, 'currentVersion' | 'run'> = {},
-): Promise<UpdateCheck> {
-  const currentVersion = options.currentVersion ?? manifest.version;
-  const run = options.run ?? ((args, runnerSignal) => runNpm(args, runnerSignal, 10_000));
+): Promise<InstallState> {
   const lookup = await run(['view', manifest.name, 'version', '--json'], signal);
   if (lookup.code !== 0) {
     throw new Error(`Could not check for updates: ${lookup.stderr.trim() || lookup.stdout.trim() || `npm exited ${lookup.code}`}`);
   }
-  const latestVersion = parsePublishedVersion(lookup.stdout);
-  return {
-    updateAvailable: isNewerVersion(latestVersion, currentVersion),
-    currentVersion,
-    latestVersion,
-  };
+  return published(stateOf(running, installedVersion(packageRoot, running), parsePublishedVersion(lookup.stdout)));
+}
+
+export async function checkSirusUpdate(
+  signal?: AbortSignal,
+  options: UpdateOptions = {},
+): Promise<UpdateState> {
+  const running = options.currentVersion ?? manifest.version;
+  const packageRoot = options.packageRoot ?? PACKAGE_ROOT;
+  if (isSourceCheckout(packageRoot)) return published({ kind: 'source', running });
+  return installState(running, packageRoot, options.run ?? ((args, runnerSignal) => runNpm(args, runnerSignal, 10_000)), signal);
 }
 
 export async function updateSirus(
@@ -160,7 +209,7 @@ export async function updateSirus(
   signal?: AbortSignal,
   options: UpdateOptions = {},
 ): Promise<UpdateOutcome> {
-  const currentVersion = options.currentVersion ?? manifest.version;
+  const running = options.currentVersion ?? manifest.version;
   const packageRoot = options.packageRoot ?? PACKAGE_ROOT;
   const run = options.run ?? runNpm;
 
@@ -169,18 +218,15 @@ export async function updateSirus(
   }
 
   notify('Checking npm for a newer Sirus release…');
-  const check = await checkSirusUpdate(signal, { currentVersion, run });
-  const { latestVersion } = check;
-  if (!check.updateAvailable) {
-    return { updated: false, currentVersion, latestVersion };
-  }
+  const state = await installState(running, packageRoot, run, signal);
+  if (state.kind !== 'available') return { updated: false, state };
 
-  notify(`Updating Sirus ${currentVersion} → ${latestVersion}…`);
+  notify(`Updating Sirus ${state.installed} → ${state.latest}…`);
   const install = await run([
-    'install', '--global', `${manifest.name}@${latestVersion}`, '--no-fund', '--no-audit',
+    'install', '--global', `${manifest.name}@${state.latest}`, '--no-fund', '--no-audit',
   ], signal);
   if (install.code !== 0) {
     throw new Error(`Sirus update failed: ${install.stderr.trim() || install.stdout.trim() || `npm exited ${install.code}`}`);
   }
-  return { updated: true, currentVersion, latestVersion };
+  return { updated: true, state: published(stateOf(running, installedVersion(packageRoot, running), state.latest)) };
 }

@@ -36,7 +36,7 @@ import ResumePicker from './ResumePicker';
 import UnreadableSession from './UnreadableSession';
 import type { CliOptions } from '../cli';
 import type { SessionSnapshot } from '../agent_runtime/session';
-import { checkSirusUpdate } from '../updater';
+import { checkSirusUpdate, onUpdateState, type UpdateState } from '../updater';
 import { onProviderChange } from '../agent_runtime/providers/sources';
 import { keepAwake, type KeepAwake } from '../keepAwake';
 import { setRemoteFocus, syncRemoteSessions } from '../remote';
@@ -352,7 +352,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   const listings = useMemo(() => listed(workspace), [sessions, saved]);
   const { stdout } = useStdout();
   const [terminalHeight, setTerminalHeight] = useState(() => stdout.rows ?? 24);
-  const [updateAvailable, setUpdateAvailable] = useState(false);
+  const [updateState, setUpdateState] = useState<UpdateState | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const sidebarWidth = sidebarCollapsed ? COLLAPSED_SIDEBAR_WIDTH : SIDEBAR_WIDTH;
   // tracked so width-only resizes also re-render (the header rule spans the width)
@@ -419,15 +419,19 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       activeController?.abort();
       activeController = new AbortController();
       void checkSirusUpdate(activeController.signal)
-        .then(result => {
-          if (!disposed) setUpdateAvailable(result.updateAvailable);
+        .then(state => {
+          if (!disposed) setUpdateState(state);
         })
         .catch(() => void 0);
     };
+    // `/update` publishes what its install left, so the header asks for a
+    // restart at once rather than at the next hourly check.
+    const stopListening = onUpdateState(setUpdateState);
     checkForUpdate();
     const timer = setInterval(checkForUpdate, 60 * 60 * 1000);
     return () => {
       disposed = true;
+      stopListening();
       clearInterval(timer);
       activeController?.abort();
     };
@@ -918,7 +922,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       <Sidebar isActive={resumeQuery === null} sessions={listings} directory={launchDirectory} onFocusChange={focused => {
         setSidebarFocused(focused);
         if (focused) setSidebarCollapsed(false);
-      }} currSession={onScreen(workspace)} selectSession={selectSession} focusDraftSession={focusDraftSession} deleteSession={deleteSession} renameSession={renameSession} collapsed={sidebarCollapsed} updateAvailable={updateAvailable} ownedElsewhere={ownedElsewhere} onRefuse={refuseElsewhere} />
+      }} currSession={onScreen(workspace)} selectSession={selectSession} focusDraftSession={focusDraftSession} deleteSession={deleteSession} renameSession={renameSession} collapsed={sidebarCollapsed} updateState={updateState} ownedElsewhere={ownedElsewhere} onRefuse={refuseElsewhere} />
       <Box flexDirection="column" flexGrow={1} flexBasis={0} minWidth={0}>
       {claimsNotice && <Text color="yellow">{claimsNotice}</Text>}
       {storageNotice && <Text color="yellow">{storageNotice}</Text>}

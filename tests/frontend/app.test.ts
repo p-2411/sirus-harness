@@ -55,7 +55,7 @@ describe('app workspace startup', () => {
     ['Kitty repeat', '\u001b[99;5:2u'],
   ])('%s Ctrl+C exits only on the second press', async (_name, sequence) => {
     const update = spyOn(updater, 'checkSirusUpdate').mockResolvedValue({
-      updateAvailable: false, currentVersion: '1.0.0', latestVersion: '1.0.0',
+      kind: 'current', running: '1.0.0', installed: '1.0.0', latest: '1.0.0',
     });
     const stdin = Object.assign(new PassThrough(), {
       isTTY: true, setRawMode() {}, ref() {}, unref() {},
@@ -131,7 +131,7 @@ describe('app workspace startup', () => {
     });
     saveSessionSnapshots(sessions.filter(s => !s.isEmpty()).map(s => s.toSnapshot()), null);
     const update = spyOn(updater, 'checkSirusUpdate').mockResolvedValue({
-      updateAvailable: true, currentVersion: '1.0.0', latestVersion: '1.2.9',
+      kind: 'available', running: '1.0.0', installed: '1.0.0', latest: '1.2.9',
     });
     const stdin = Object.assign(new PassThrough(), {
       isTTY: true, setRawMode() {}, ref() {}, unref() {},
@@ -265,7 +265,7 @@ describe('app workspace startup', () => {
     saveSessionSnapshots([first, second], null);
     const revision = loadSessionRevision(second.id);
     const update = spyOn(updater, 'checkSirusUpdate').mockResolvedValue({
-      updateAvailable: false, currentVersion: '1.0.0', latestVersion: '1.0.0',
+      kind: 'current', running: '1.0.0', installed: '1.0.0', latest: '1.0.0',
     });
     const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
     const stdout = Object.assign(new PassThrough(), { columns: 100, rows: 40 });
@@ -325,7 +325,7 @@ describe('app workspace startup', () => {
     const revision = loadSessionRevision(owned.id);
     const owner = await otherWindow(owned.id, settingsDirectory);
     const update = spyOn(updater, 'checkSirusUpdate').mockResolvedValue({
-      updateAvailable: false, currentVersion: '1.0.0', latestVersion: '1.0.0',
+      kind: 'current', running: '1.0.0', installed: '1.0.0', latest: '1.0.0',
     });
     const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
     const stdout = Object.assign(new PassThrough(), { columns: 100, rows: 40 });
@@ -399,7 +399,7 @@ describe('app workspace startup', () => {
       return session;
     });
     const update = spyOn(updater, 'checkSirusUpdate').mockResolvedValue({
-      updateAvailable: false, currentVersion: '1.0.0', latestVersion: '1.0.0',
+      kind: 'current', running: '1.0.0', installed: '1.0.0', latest: '1.0.0',
     });
     providerFor('gpt').sources.addApiKey('test-openai-key');
     let started = false;
@@ -472,7 +472,7 @@ describe('app workspace startup', () => {
       return session;
     });
     const update = spyOn(updater, 'checkSirusUpdate').mockResolvedValue({
-      updateAvailable: false, currentVersion: '1.0.0', latestVersion: '1.0.0',
+      kind: 'current', running: '1.0.0', installed: '1.0.0', latest: '1.0.0',
     });
     providerFor('gpt').sources.addApiKey('test-openai-key');
     const binding = bindScriptedRuntime(DEFAULT_MODEL, (_input, emit) => {
@@ -530,7 +530,7 @@ describe('app workspace startup', () => {
       return session;
     });
     const update = spyOn(updater, 'checkSirusUpdate').mockResolvedValue({
-      updateAvailable: false, currentVersion: '1.0.0', latestVersion: '1.0.0',
+      kind: 'current', running: '1.0.0', installed: '1.0.0', latest: '1.0.0',
     });
     providerFor('gpt').sources.addApiKey('test-openai-key');
     let emitChunk: ((text: string) => void) | undefined;
@@ -600,7 +600,7 @@ describe('app workspace startup', () => {
       messages: [{ role: 'user', content: [{ type: 'text', text: 'Existing history' }] }] }).toSnapshot();
     saveSessionSnapshots([saved], null);
     const update = spyOn(updater, 'checkSirusUpdate').mockResolvedValue({
-      updateAvailable: false, currentVersion: '1.0.0', latestVersion: '1.0.0',
+      kind: 'current', running: '1.0.0', installed: '1.0.0', latest: '1.0.0',
     });
     const save = spyOn(sessionFile, 'saveSessionSnapshot');
     const stdin = Object.assign(new PassThrough(), {
@@ -806,7 +806,7 @@ describe('session ownership in a window', () => {
     previousDirectory = process.env.SIRUS_DATA_DIR;
     process.env.SIRUS_DATA_DIR = directory;
     updates = spyOn(updater, 'checkSirusUpdate').mockResolvedValue({
-      updateAvailable: false, currentVersion: '1.0.0', latestVersion: '1.0.0',
+      kind: 'current', running: '1.0.0', installed: '1.0.0', latest: '1.0.0',
     });
     built = new Map();
     const originalRestore = Session.fromSnapshot;

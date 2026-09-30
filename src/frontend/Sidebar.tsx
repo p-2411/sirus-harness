@@ -15,6 +15,7 @@ import { parseMouseWheel } from './interaction/mouse';
 import { rowToLine } from './terminal/screen';
 import SubscriptionLimits from './SubscriptionLimits';
 import type { SessionFileProblem } from '../persistence/sessions';
+import type { UpdateState } from '../updater';
 import { applyInputEdit, createInputHistory, inputEditForKey, isTerminalReport, type InputState } from './chat/editor';
 
 export const SIDEBAR_WIDTH = 26;
@@ -110,15 +111,24 @@ function useMinuteClock(): number {
   return now;
 }
 
-// A newer release takes the clock's place with the command that installs it.
-function SidebarHeader({ updateAvailable }: { updateAvailable: boolean }) {
+// What the update state asks of the user takes the clock's place: the
+// command that installs a newer release, and once one is installed, a restart
+// into it. A source checkout is updated with git and keeps its clock.
+function updateNotice(state: UpdateState | null): string | null {
+  if (state?.kind === 'available') return '/update';
+  if (state?.kind === 'restart') return `restart → ${state.installed}`;
+  return null;
+}
+
+function SidebarHeader({ updateState }: { updateState: UpdateState | null }) {
   const now = useMinuteClock();
+  const notice = updateNotice(updateState);
 
   return (
     <Box justifyContent="space-between">
       <Text color={theme.accent}>sirus</Text>
-      {updateAvailable
-        ? <Text color={theme.success}>/update</Text>
+      {notice
+        ? <Text color={theme.success} wrap="truncate">{notice}</Text>
         : <Text color={theme.textSubtle} dimColor>{formatSidebarTime(now)}</Text>}
     </Box>
   );
@@ -245,10 +255,10 @@ export function SessionItem<T extends SessionListing>({ session, isSelected, onS
 
 const NO_SESSIONS: ReadonlySet<string> = new Set();
 
-export default function SideBar<T extends SessionListing>({ sessions, currSession, selectSession, focusDraftSession, deleteSession, renameSession: commitRename, collapsed = false, directory = process.cwd(), onFocusChange, isActive = true, updateAvailable = false, ownedElsewhere = NO_SESSIONS, onRefuse }: {
+export default function SideBar<T extends SessionListing>({ sessions, currSession, selectSession, focusDraftSession, deleteSession, renameSession: commitRename, collapsed = false, directory = process.cwd(), onFocusChange, isActive = true, updateState = null, ownedElsewhere = NO_SESSIONS, onRefuse }: {
   sessions: readonly T[]; currSession: SessionListing | null; selectSession: (session: T) => void; focusDraftSession: () => void;
   deleteSession: (session: T) => void; renameSession: (session: T, name: string) => void; collapsed?: boolean;
-  directory?: string; onFocusChange?: (focused: boolean) => void; isActive?: boolean; updateAvailable?: boolean;
+  directory?: string; onFocusChange?: (focused: boolean) => void; isActive?: boolean; updateState?: UpdateState | null;
   // The sessions another Sirus window owns, which this one can show and select
   // but not rename or delete; `onRefuse` says so.
   ownedElsewhere?: ReadonlySet<string>; onRefuse?: (session: T, action: string) => void;
@@ -397,7 +407,7 @@ export default function SideBar<T extends SessionListing>({ sessions, currSessio
     >
       <Box flexDirection="column" flexShrink={0}>
         <Box height={1} flexShrink={0} flexDirection="column">
-          {!collapsed && <SidebarHeader updateAvailable={updateAvailable} />}
+          {!collapsed && <SidebarHeader updateState={updateState} />}
         </Box>
         {!collapsed && <SubscriptionLimits />}
         <Box height={2} flexShrink={0} flexDirection="column" justifyContent="flex-end">

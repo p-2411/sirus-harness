@@ -46,7 +46,7 @@ test.skipIf(process.platform === 'win32').each(['idle', 'adapter startup', 'hear
       if (${scenario === 'adapter startup'}) openSettings().set({ providerSources: {
         claude: [{ id: 'first', type: 'api', key: 'test-key' }, { id: 'fallback', type: 'api', key: 'fallback-key' }],
       } });
-      spyOn(updater, 'checkSirusUpdate').mockResolvedValue({ updateAvailable: false, currentVersion: '1', latestVersion: '1' });
+      spyOn(updater, 'checkSirusUpdate').mockResolvedValue({ kind: 'current', running: '1.0.0', installed: '1.0.0', latest: '1.0.0' });
       spyOn(launch, 'launchFor').mockImplementation(async options => ({
         command: process.execPath,
         args: ['-e', ${JSON.stringify(`
