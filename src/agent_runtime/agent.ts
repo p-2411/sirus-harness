@@ -18,7 +18,6 @@ import { startingMode } from './runtime/launch';
 import {
   createRuntime,
   openingOn,
-  runtimeGeneration,
   trackRuntime,
   type BackgroundTask,
   type McpServerState,
@@ -170,7 +169,6 @@ export class SessionAgent {
   private runtime: Runtime | null = null;
   private opening: { controller: AbortController; promise: Promise<Runtime>; model: string; source: string } | null = null;
   private seededRuntime = false;
-  private generation = runtimeGeneration();
   private savedSession?: NativeSession;
   // The credential the runtime is on; a source that worked stays first.
   private source: Source | null = null;
@@ -253,14 +251,11 @@ export class SessionAgent {
   }
 
   get nativeSession(): NativeSession | undefined {
-    // Invalidating the system prompt also invalidates idle persisted handles.
-    if (this.generation !== runtimeGeneration()) return undefined;
     return this.savedSession ? { ...this.savedSession } : undefined;
   }
 
   restoreNativeSession(session: NativeSession): void {
     this.savedSession = { ...session };
-    this.generation = runtimeGeneration();
   }
 
   get subagent(): boolean {
@@ -488,7 +483,6 @@ export class SessionAgent {
       }
       this.noteMode(startingMode({ readOnly, permissionMode }), forked.mode, false);
       this.runtime = trackRuntime(forked);
-      this.generation = runtimeGeneration();
       // The fork runs on the credential the owner's process was started on,
       // so the next turn does not mistake it for a runtime on another one.
       this.source = owner.source;
@@ -720,8 +714,7 @@ export class SessionAgent {
     const identity = JSON.stringify(source);
     const systemPrompt = this.systemPrompt();
     const promptHash = createHash('sha256').update(systemPrompt).digest('hex');
-    if (this.generation !== runtimeGeneration()
-      || (this.savedSession?.systemPromptHash && this.savedSession.systemPromptHash !== promptHash)
+    if ((this.savedSession?.systemPromptHash && this.savedSession.systemPromptHash !== promptHash)
       || (this.runtime && !this.runsOn(this.runtime.model))) {
       this.resetRuntime();
     } else if (this.runtime?.lost || (this.runtime && JSON.stringify(this.source) !== identity)
@@ -733,10 +726,6 @@ export class SessionAgent {
       const controller = new AbortController();
       const model = this.model;
       const vendor = this.vendor;
-      const generation = runtimeGeneration();
-      // A new opening belongs to the current generation, including when a
-      // first prompt joins a draft warmup after system-prompt invalidation.
-      this.generation = generation;
       const opening = {
         controller, model, source: identity,
         promise: null as unknown as Promise<Runtime>,
@@ -807,12 +796,11 @@ export class SessionAgent {
           runtime.dispose();
           throw error;
         }
-        if (controller.signal.aborted || generation !== runtimeGeneration()) {
+        if (controller.signal.aborted) {
           runtime.dispose();
           throw abortReason(controller.signal);
         }
         this.runtime = runtime;
-        this.generation = generation;
         this.source = source;
         this.context = this.fitContext(runtime.context);
         this.seededRuntime = !!resume;

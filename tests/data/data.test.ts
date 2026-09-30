@@ -12,7 +12,7 @@ import * as launch from '../../src/agent_runtime/runtime/launch';
 import * as acp from '../../src/agent_runtime/runtime/acp';
 import { startAcpRuntime } from '../../src/agent_runtime/runtime/acp';
 import { pendingQuestions, questionFields, requestAnswers, resolveQuestion } from '../../src/agent_runtime/permissions/questions';
-import { invalidateAllRuntimes, type PermissionRequest, type Runtime, type RuntimeOptions, type RuntimeUpdate } from '../../src/agent_runtime/runtime/runtime';
+import { type PermissionRequest, type Runtime, type RuntimeOptions, type RuntimeUpdate } from '../../src/agent_runtime/runtime/runtime';
 import type { Draft } from '../../src/agent_runtime/session/timeline';
 import { Session } from '../../src/agent_runtime/session';
 import { sirusMcpServerEntry } from '../../src/agent_runtime/tools/server';
@@ -889,33 +889,6 @@ describe('Session model', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(binding.runtimes).toHaveLength(2);
     expect(binding.runtimes[1].disposed).toBe(false);
-  });
-
-  // /memory on or off changes the system prompt under every runtime. The
-  // turn running then finishes on the one it has; the next turn gets a new one.
-  test('an invalidated runtime finishes its turn and is rebuilt for the next', async () => {
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => { release = resolve; });
-    let first = true;
-    const binding = bindScriptedRuntime(testModel, async (_input, emit) => {
-      if (first) {
-        first = false;
-        await gate;
-      }
-      emit({ type: 'text', text: 'Done' });
-    });
-    const session = new Session({ id: 'invalidated', name: 'Invalidated', model: testModel });
-    const turn = session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'First' }] });
-    await until(() => binding.runtimes[0]?.prompts.length === 1, 'the first prompt');
-    invalidateAllRuntimes();
-    expect(binding.runtimes[0].disposed).toBe(false);
-    release();
-    await turn;
-    expect(session.getMessages().at(-1)).toMatchObject({ content: [{ type: 'text', text: 'Done' }] });
-
-    await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Second' }] });
-    expect(binding.starts).toHaveLength(2);
-    expect(binding.runtimes[0].disposed).toBe(true);
   });
 
   test('makes a streaming assistant response visible before the runtime finishes', async () => {
@@ -3496,6 +3469,46 @@ describe('native participant sessions', () => {
     } finally {
       await restored?.dispose();
       await original.dispose();
+      if (previousHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previousHome;
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  // /memory on and off change nothing a runtime has baked in: the memory
+  // instructions are always there, and the tool server gates the tools on
+  // every request. Flipping it costs no agent its conversation.
+  test('turning memory off and on keeps every agent on its native session', async () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'sirus-native-memory-'));
+    const previousHome = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = directory;
+    const { executeCommand } = await import('../../src/commands/registry');
+    const { isMemoryAccessEnabled, setMemoryAccessEnabled } = await import('../../src/agent_runtime/memory-access');
+    const memoryWas = isMemoryAccessEnabled();
+    const binding = bindScriptedRuntime(testModel, textTurn('Noted'), true);
+    const session = new Session({ model: testModel, directory });
+    let restored: Session | undefined;
+    const memory = (target: Session, mode: string) =>
+      executeCommand('memory', [mode], { session: target, signal: new AbortController().signal, notify() {} });
+    try {
+      await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'First' }] });
+      const native = session.toSnapshot().participants[0].nativeSession!;
+      await memory(session, memoryWas ? 'off' : 'on');
+      expect(session.toSnapshot().participants[0].nativeSession).toEqual(native);
+      await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Second' }] });
+      expect(binding.starts).toHaveLength(1);
+      expect(binding.runtimes[0].prompts.map(prompt => prompt.text)).toEqual(['First', 'Second']);
+      // Reopened after the switch goes back, it resumes the same conversation.
+      const snapshot = session.toSnapshot();
+      await session.dispose();
+      await memory(session, memoryWas ? 'on' : 'off');
+      restored = Session.fromSnapshot(snapshot);
+      await restored.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Third' }] });
+      expect(binding.starts[1].resume).toEqual(native);
+      expect(binding.runtimes[1].prompts).toEqual([{ text: 'Third', images: [] }]);
+    } finally {
+      setMemoryAccessEnabled(memoryWas);
+      await restored?.dispose();
+      await session.dispose();
       if (previousHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previousHome;
       rmSync(directory, { recursive: true, force: true });
     }

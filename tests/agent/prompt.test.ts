@@ -156,15 +156,18 @@ describe('system prompt', () => {
     }
   });
 
-  test('omits memory guidance when memory access is off', () => {
+  // The switch is read by the tool server on every request, so the prompt
+  // never changes with it and no runtime has to start again.
+  test('keeps the same memory guidance whether memory access is on or off', () => {
     const directory = mkdtempSync(join(tmpdir(), 'sirus-memory-prompt-'));
     const previousDirectory = process.env.SIRUS_DATA_DIR;
     process.env.SIRUS_DATA_DIR = directory;
     try {
+      expect(openSettings(directory).set({ memoryEnabled: true })).toBe(true);
+      const on = sirusPrompt();
       expect(openSettings(directory).set({ memoryEnabled: false })).toBe(true);
-      const prompt = sirusPrompt();
-      expect(prompt.toLowerCase()).not.toContain('persistent memory');
-      expect(prompt).not.toContain('SaveMemory');
+      expect(sirusPrompt()).toBe(on);
+      expect(on).toContain('While access is off the memory tools are not listed and refuse any call');
     } finally {
       if (previousDirectory === undefined) delete process.env.SIRUS_DATA_DIR;
       else process.env.SIRUS_DATA_DIR = previousDirectory;

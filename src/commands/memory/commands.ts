@@ -1,5 +1,4 @@
 import { isMemoryAccessEnabled, setMemoryAccessEnabled } from '../../agent_runtime/memory-access';
-import { invalidateAllRuntimes } from '../../agent_runtime/runtime/runtime';
 import { memoryStoreFor, memoryTarget, type Memory } from '../../memory/store';
 import type { Feedback } from '../feedback';
 import type { CommandMenuEntry, CommandSpec } from '../types';
@@ -15,11 +14,9 @@ function memoryCommand(mode: string | undefined): Feedback {
   }
   if (mode !== 'on' && mode !== 'off') throw new Error(USAGE);
 
-  const enabled = mode === 'on';
-  const changed = isMemoryAccessEnabled() !== enabled;
-  setMemoryAccessEnabled(enabled);
-  // The system prompt changed under every runtime; each starts afresh.
-  if (changed) invalidateAllRuntimes();
+  // Taken up by the tool server on its next request; nothing a runtime was
+  // started with depends on it.
+  setMemoryAccessEnabled(mode === 'on');
   return {
     kind: 'success',
     text: `Memory access set to ${mode}.`,

@@ -1,4 +1,3 @@
-import { isMemoryAccessEnabled } from './memory-access';
 import { agentTools } from './tools/agents';
 import { DEFAULT_PARTICIPANT } from './types';
 
@@ -58,9 +57,12 @@ You were started by another agent and see only the task it gave you, unless it c
 // agent's tools and that agent's idea of who it is talking to.
 export const FORKED_WORKER_HANDOVER = `You are now a Sirus subagent, forked from the conversation above to carry out one delegated task on your own. Whatever part you were playing in that conversation is over and this contract replaces it: the conversation is background, the task below is the work, and the user is no longer reading. ${workerObligations}`;
 
+// Always part of the prompt, whether memory access is on or off: the tool
+// server reads the switch on every request, so /memory on and off change
+// nothing a runtime has baked in and no agent loses its vendor session.
 const memoryInstructions = `# Persistent memory
-Persistent memory is enabled with two scopes. Global memories are shared across every project. Project memories are visible only to sessions owned by the current working directory. You may read and modify global memories and this project's memories, but never memories belonging to another directory.
-- Memories survive new sessions and are retrieved through tools; do not assume the full store is already in your context. Use the memory tools rather than reading or editing Sirus's internal database with file or shell tools. The user can inspect access with /memory, disable it with /memory off, or enable it with /memory on; these are interface commands. Disabling access does not delete saved memories, and workspace checkpoints do not undo memory changes.
+Persistent memory has two scopes. Global memories are shared across every project. Project memories are visible only to sessions owned by the current working directory. You may read and modify global memories and this project's memories, but never memories belonging to another directory.
+- Memories survive new sessions and are retrieved through tools; do not assume the full store is already in your context. Use the memory tools rather than reading or editing Sirus's internal database with file or shell tools. The user can inspect access with /memory, disable it with /memory off, or enable it with /memory on; these are interface commands. While access is off the memory tools are not listed and refuse any call: do without memory rather than looking for another way to it. Disabling access does not delete saved memories, and workspace checkpoints do not undo memory changes.
 - Use global scope for durable cross-project user context: preferences and dislikes; standing instructions; communication or accessibility needs; important people and relationships; meaningful events, dates, plans, and goals; and stable cross-project workflow conventions.
 - Use project scope for durable facts tied to this directory: architecture, paths, dependencies, commands, implementation decisions, conventions, recurring bugs, and project-specific workflow. Do not save transient task progress or facts that are cheap to rediscover.
 - Do not infer a global preference from a one-off request or a convention observed in one project. When scope is uncertain, prefer project scope unless the user makes the cross-project intent clear.
@@ -93,11 +95,10 @@ function toolsLine(subagent: boolean): string {
 // The addendum a participant's runtime starts with, or a worker's that has a
 // runtime of its own.
 export function sirusPrompt(participantName: string = DEFAULT_PARTICIPANT, subagent: boolean = false): string {
-  const sections = [
+  return [
     identity(participantName, subagent),
     subagent ? subagentContract : sharedSessionContract,
     toolsLine(subagent),
-  ];
-  if (isMemoryAccessEnabled()) sections.push(memoryInstructions);
-  return sections.join('\n\n');
+    memoryInstructions,
+  ].join('\n\n');
 }

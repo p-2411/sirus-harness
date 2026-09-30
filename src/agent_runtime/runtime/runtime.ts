@@ -301,23 +301,6 @@ export function runsVendor(vendor: Vendor): boolean {
   return opening.includes(vendor) || [...live].some(runtime => runtime.vendor === vendor);
 }
 
-// Bumped whenever something every runtime has baked in changes, such as the
-// system prompt after /memory on or off. A participant whose runtime predates
-// the current generation rebuilds it on its next turn.
-let generation = 0;
-
-export function runtimeGeneration(): number {
-  return generation;
-}
-
-// Nothing is disposed here: a runtime may be in the middle of a turn, a
-// worker's included, and ending its process would fail that turn as if its
-// credential had. Each one is rebuilt when its participant next prompts it,
-// and the tool server reads memory access on every request anyway.
-export function invalidateAllRuntimes(): void {
-  generation++;
-}
-
 // Starts a runtime for the model: a scripted one when the test suite bound
 // it, otherwise the vendor's adapter process. A model no vendor knows, such
 // as one a vendor has since stopped listing that a restored session or the
