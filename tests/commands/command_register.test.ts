@@ -594,6 +594,26 @@ describe('executeCommand', () => {
     expect(session.getMessages()[0].content).toHaveLength(1);
   });
 
+  // /copy is typed on one agent's tab and copies that agent's last reply.
+  test('/copy copies the last reply of the agent whose tab it is typed on', () => {
+    signIn();
+    const session = new Session({ name: 'Tabs', directory: settingsDirectory });
+    session.addParticipant('peer', 'claude-sonnet-5');
+    session.addParticipant('other', 'claude-sonnet-5');
+    session.append({ role: 'user', content: [{ type: 'text', text: 'Hello' }] });
+    session.append({ role: 'assistant', content: [{ type: 'text', text: 'Sirus reply.' }] });
+    session.append({ role: 'assistant', participant: 'peer', content: [{ type: 'text', text: 'Peer reply.' }] });
+    let copied = '';
+    const context = (participant?: string) => ({
+      session, participant, signal: new AbortController().signal, notify() {}, copy(text: string) { copied = text; },
+    });
+    executeCommand('copy', [], context('sirus'));
+    expect(copied).toBe('Sirus reply.');
+    executeCommand('copy', [], context('Peer'));
+    expect(copied).toBe('Peer reply.');
+    expect(() => executeCommand('copy', [], context('other'))).toThrow('no reply');
+  });
+
   test('/delete requires confirmation', async () => {
     let removed = 0;
     for (const accepted of [false, true]) {

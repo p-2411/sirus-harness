@@ -5,6 +5,7 @@ import { isMemoryAccessEnabled } from '../../agent_runtime/memory-access';
 import { parsePermissionMode } from '../../agent_runtime/permissions/policy';
 import { textOf } from '../../agent_runtime/types';
 import { generateSessionName } from '../../agent_runtime/session/naming';
+import { keyOf } from '../../agent_runtime/session/roster';
 import { notificationMode } from '../../frontend/terminal/notifications';
 import { takesOne, type CommandSpec } from '../types';
 
@@ -131,11 +132,16 @@ export const exportCommand: CommandSpec = {
   },
 };
 
+// The last reply of the agent whose tab /copy is typed on, the default
+// agent's when no tab is named.
 export const copyCommand: CommandSpec = {
   name: 'copy', description: 'copy the last reply to the clipboard',
   run: (_args, context) => {
     if (!context.copy) throw new Error('/copy is not available here.');
-    const reply = context.session.getMessages().slice().reverse().find(message => message.role === 'assistant' && !message.hidden && textOf(message).trim());
+    const [first] = context.session.getParticipants();
+    const tab = keyOf(context.participant ?? first.name);
+    const reply = context.session.getMessages().slice().reverse().find(message => message.role === 'assistant'
+      && keyOf(message.participant ?? first.name) === tab && !message.hidden && textOf(message).trim());
     if (!reply) throw new Error('There is no reply to copy yet.');
     context.copy(textOf(reply));
     return { kind: 'success', text: 'Copied the last reply.' };
