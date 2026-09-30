@@ -412,7 +412,9 @@ session saves the default, which the session goes on following. A model an empty
 holds instead (the conversation's, which `/new`, `/clear` and a rewind to before the first
 prompt keep; one `--model` gives for the run, which saves no default) gives way to
 `startingModelOf()` while its vendor is signed out, and is back with the sign-in. So an empty
-session is never on a model of a vendor signed out, however the window got there. The
+session's default agent is never on a model of a vendor signed out, however the window got
+there. The rule is the default agent's alone: another participant, and the subagent model the
+session pins, keep the model they were given while its vendor is signed out. The
 session's first prompt makes the model it runs on the agent's own, before its entry lands, so
 a conversation stays on the model it began on. A prompt for an agent with no model, or on a
 model of a vendor that is not signed in, is refused before it enters the conversation
