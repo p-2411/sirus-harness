@@ -3436,11 +3436,13 @@ test.each(['initialize', 'session/new'])('cancelling ACP startup terminates an a
   const pidFile = path.join(directory, 'adapter.pid');
   const adapter = `
     import { createInterface } from 'node:readline';
-    import { writeFileSync } from 'node:fs';
+    import { renameSync, writeFileSync } from 'node:fs';
     for await (const line of createInterface({ input: process.stdin })) {
       const request = JSON.parse(line);
       if (request.method === process.env.HANG_PHASE) {
-        writeFileSync(process.env.PID_FILE, String(process.pid));
+        // Renamed into place, so the file is never there without its pid.
+        writeFileSync(process.env.PID_FILE + '.partial', String(process.pid));
+        renameSync(process.env.PID_FILE + '.partial', process.env.PID_FILE);
       } else if (request.method === 'initialize') {
         process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { protocolVersion: 1 } }) + '\\n');
       }

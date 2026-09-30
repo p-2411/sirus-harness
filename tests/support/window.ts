@@ -105,13 +105,18 @@ export async function crash(window: Window): Promise<void> {
 export async function unreapedWindow(id: string, directory: string): Promise<{ pid: number; die: () => Promise<void>; end: () => void }> {
   const parent = Bun.spawn([process.execPath, '-e', `
     import { spawn } from 'node:child_process';
+    import { readSync } from 'node:fs';
     const window = spawn(process.execPath, ['-e', ${JSON.stringify(windowProgram(id, directory))}], { stdio: ['pipe', 'pipe', 'inherit'] });
     window.stdout.once('data', () => {
       // A string: a number is printed in colour where the run has colour on.
       console.log(String(window.pid));
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+      // Blocked, the parent collects nothing, until its input ends: when the
+      // test ends it, or when the test run is gone without doing so. Then it
+      // exits and its window, whose input it was, goes with it.
+      while (readSync(0, Buffer.alloc(1)) > 0) { /* nothing is sent */ }
+      process.exit(0);
     });
-  `], { stdout: 'pipe', stderr: 'pipe' });
+  `], { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' });
   const pid = Number(await nextLine(parent));
   const die = async () => {
     process.kill(pid, 'SIGKILL');

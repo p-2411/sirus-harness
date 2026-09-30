@@ -50,9 +50,15 @@ test.skipIf(process.platform === 'win32').each(['idle', 'adapter startup', 'hear
       spyOn(launch, 'launchFor').mockImplementation(async options => ({
         command: process.execPath,
         args: ['-e', ${JSON.stringify(`
-          import { writeFileSync } from 'node:fs';
-          process.stdin.on('data', () => { writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); });
-          setInterval(() => {}, 1000);
+          import { renameSync, writeFileSync } from 'node:fs';
+          // Renamed into place, so the file is never there without its pid.
+          process.stdin.on('data', () => {
+            writeFileSync(${JSON.stringify(pidFile + '.partial')}, String(process.pid));
+            renameSync(${JSON.stringify(pidFile + '.partial')}, ${JSON.stringify(pidFile)});
+          });
+          // As the real adapters do, it stops when its input ends, so a CLI
+          // that is killed before it can stop it does not leave it running.
+          process.stdin.on('end', () => process.exit(0));
         `)}],
         env: options.env, mode: 'ask', modes: launch.CLAUDE_MODES, session: () => ({ mcpServers: [] }), forkNeedsResume: false,
       }));
