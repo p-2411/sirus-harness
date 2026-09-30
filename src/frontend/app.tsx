@@ -287,17 +287,17 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       resumed = matches.length === 1 ? matches[0] : null;
     }
     // What the window opens on is its own unless another window has it: the
-    // session it resumes, and the ones an earlier run left serving /rc. The
-    // resumed one another window has is shown read-only instead.
-    for (const saved of listing.sessions) {
-      if (saved !== resumed && !saved.isRemote()) continue;
-      const taken = take(saved.getId(), notices);
-      if ('loaded' in taken) initial = holding(initial, holdLoaded(taken.loaded), saved === resumed);
+    // session it resumes. One another window has is shown read-only instead.
+    // A session left serving /rc is not opened: the phone reaches it through
+    // whichever window is running, which opens it when the phone does.
+    if (resumed) {
+      const taken = take(resumed.getId(), notices);
+      if ('loaded' in taken) initial = holding(initial, holdLoaded(taken.loaded), true);
       else if ('failed' in taken) {
-        if (taken.failed === 'unreadable') initial = showingDamaged(initial, listingOf(taken.damaged), saved === resumed);
-      } else if (taken.owner === 'unreadable') notices.push(ownersUnreadable(saved, 'opened'));
-      else if (saved === resumed) {
-        const read = readView(saved.getId(), notices);
+        if (taken.failed === 'unreadable') initial = showingDamaged(initial, listingOf(taken.damaged), true);
+      } else if (taken.owner === 'unreadable') notices.push(ownersUnreadable(resumed, 'opened'));
+      else {
+        const read = readView(resumed.getId(), notices);
         if (read && 'loaded' in read) initial = showing(initial, viewLoaded(read.loaded));
         else if (read) initial = showingDamaged(initial, listingOf(read.damaged), true);
       }
@@ -376,9 +376,13 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   // focus reporting and the notifications that depend on it, likewise
   useTerminalFocus();
   // What this window runs: the sessions it owns and the draft. Only these
-  // notify, keep the Mac awake or reach the phone. A session another window
+  // notify, keep the Mac awake or run for the phone. A session another window
   // is running has /rc on in its file, and this window must not serve it too.
   const processSessions = useMemo(() => [...sessions, draftSession], [sessions, draftSession]);
+  // The sessions serving /rc that no running window holds: the phone reaches
+  // them through this window, which opens one when the phone does.
+  const unheldForPhone = useMemo(() => saved.filter(item => item.isRemote() && !item.getProblem() && !ownedElsewhere.has(item.getId())),
+    [saved, ownedElsewhere]);
   useNotifications(processSessions);
   // One watcher, handed the current list, so that opening a session does not
   // restart the `caffeinate` a working one needs.
@@ -388,9 +392,15 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     return () => awake.current?.stop();
   }, []);
   useEffect(() => awake.current?.watch(processSessions), [processSessions]);
-  // Remote control serves whichever of them have /rc on, and opens the
-  // phone at the session and agent on screen here.
-  useEffect(() => syncRemoteSessions(processSessions, setStorageNotice), [processSessions]);
+  // Remote control serves whichever of them have /rc on, and the ones
+  // nobody holds, and opens the phone at the session and agent on screen here.
+  useEffect(() => syncRemoteSessions(processSessions, setStorageNotice, {
+    listed: unheldForPhone,
+    open: id => {
+      const listing = currentWorkspace.current.saved.find(item => item.getId() === id);
+      return listing ? open(listing, false) : Promise.resolve(heldSession(id));
+    },
+  }), [processSessions, unheldForPhone]);
   useEffect(() => {
     const focus = () => setRemoteFocus(activeSession.getId(), activeSession.getSelectedParticipant());
     focus();
@@ -606,24 +616,25 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     change(current => without(current, id));
   };
 
-  // Opens a session this window does not hold, to put it on screen. It is
-  // claimed and then read, and is this window's from then on. Where another
-  // window has it, it is not claimed, and is read live as a read-only view. A
-  // view of it on screen gives way to what is read now, keeping the reader's
-  // place. Null where the session could not be read: where its file is there
-  // and this build could not make a session of it, why shows in its place. A
-  // session asked for while it is being opened is opened once: the second
-  // asking gets the first open.
-  function open(listing: SessionListing): Promise<Session | null> {
+  // Opens a session this window does not hold, to put it on screen, or, for
+  // the phone, without touching what is on screen. It is claimed and then
+  // read, and is this window's from then on. Where another window has it, it
+  // is not claimed, and is read live as a read-only view. A view of it on
+  // screen gives way to what is read now, keeping the reader's place. Null
+  // where the session could not be read: where its file is there and this
+  // build could not make a session of it, why shows in its place. A session
+  // asked for while it is being opened is opened once: the second asking gets
+  // the first open.
+  function open(listing: SessionListing, show = true): Promise<Session | null> {
     const id = listing.getId();
     const underWay = opening.current.get(id);
     if (underWay) return underWay;
-    const opened = openNow(listing).finally(() => opening.current.delete(id));
+    const opened = openNow(listing, show).finally(() => opening.current.delete(id));
     opening.current.set(id, opened);
     return opened;
   }
 
-  async function openNow(listing: SessionListing): Promise<Session | null> {
+  async function openNow(listing: SessionListing, show: boolean): Promise<Session | null> {
     const id = listing.getId();
     const notices: string[] = [];
     const taken = take(id, notices);
@@ -642,7 +653,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     if (notices.length) setStorageNotice(notices.join('\n'));
     markOwnedElsewhere(id, owner !== null);
     if ('damaged' in read) {
-      change(current => showingDamaged(current, listingOf(read.damaged), true));
+      change(current => showingDamaged(current, listingOf(read.damaged), show));
       return null;
     }
     const before = onScreen(currentWorkspace.current);
@@ -653,7 +664,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     const session = owner ? viewLoaded(read.loaded, replaced) : holdLoaded(read.loaded);
     if (replaced) keepPlace(replaced, session);
     // Another session chosen in the meantime stays on screen.
-    const wanted = onScreen(currentWorkspace.current) === before;
+    const wanted = show && onScreen(currentWorkspace.current) === before;
     if (owner) {
       if (!wanted) {
         retire(session);

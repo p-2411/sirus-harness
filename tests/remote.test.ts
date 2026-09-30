@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test
 import { Session } from '../src/agent_runtime/session';
 import { pendingQuestions, resolveQuestion } from '../src/agent_runtime/permissions/questions';
 import { remoteAddress, stopRemoteControl, syncRemoteSessions, toggleRemote } from '../src/remote';
+import { SavedSession } from '../src/persistence/sessions';
 import { bindScriptedRuntime, unbindRuntime } from './support/runtime';
 
 // The phone's side of remote control, over the loopback listener the smoke
@@ -188,6 +189,37 @@ describe('the phone', () => {
       finish();
       await peerTurn;
     }
+  });
+
+  // No window has to hold a session for the phone to reach it: the window
+  // serving the phone opens it when the phone does.
+  test('a session with /rc on that no window holds is listed, and opened on the spot when the phone opens it', async () => {
+    bindScriptedRuntime(model, (_input, emit) => { emit({ type: 'text', text: 'Heard it' }); });
+    const snapshot = new Session({ id: 'left-serving', name: 'Left serving', model, remote: true,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Earlier' }] }] }).toSnapshot();
+    const opened: string[] = [];
+    const unheld = {
+      listed: [new SavedSession(snapshot, null)],
+      open: async (id: string) => {
+        opened.push(id);
+        const session = Session.fromSnapshot(snapshot);
+        sessions.push(session);
+        // The window holds it from now on, as any session it opens.
+        syncRemoteSessions(sessions, () => {}, { listed: [], open: unheld.open });
+        return session;
+      },
+    };
+    syncRemoteSessions([], () => {}, unheld);
+    await until(() => remoteAddress() !== null, 'the listener to start');
+    const connected = await phone();
+    await until(() => connected.frames.some(frame => frame.type === 'sessions'
+      && (frame.sessions as { id: string }[]).some(session => session.id === 'left-serving')), 'the session to be listed');
+    expect(opened).toEqual([]);
+    expect(await connected.request({ type: 'subscribe', sessionId: 'left-serving', participant: 'sirus' })).toMatchObject({ ok: true });
+    expect(opened).toEqual(['left-serving']);
+    expect(await connected.request({ type: 'send', sessionId: 'left-serving', participant: 'sirus', text: 'Still there?' })).toMatchObject({ ok: true });
+    await until(() => sessions[0]!.getMessages().some(message => message.role === 'assistant'), 'the reply');
+    expect(opened).toEqual(['left-serving']);
   });
 
   test('a picker a command opens is a request of the session, answered from any device', async () => {

@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { marked } from 'marked';
 import type { Session } from '../agent_runtime/session';
+import type { SavedSession } from '../persistence/sessions';
 import { DEFAULT_PARTICIPANT, type Message, type ToolCallBlock } from '../agent_runtime/types';
 import { describeRequester, pendingApprovals, type Requester } from '../agent_runtime/permissions/approvals';
 import { pendingQuestions } from '../agent_runtime/permissions/questions';
@@ -251,5 +252,17 @@ export function sessionEntry(session: Session) {
     needsYou: pendingApprovals(session.getId()).length + pendingQuestions(session.getId()).length > 0,
     lastActivity: session.getLastActivity(),
     assistantVersion: session.getAssistantVersion(),
+  };
+}
+
+// A session serving /rc that no window has open, as its file lists it:
+// nothing runs in it until the phone opens it.
+export function listedEntry(session: SavedSession): ReturnType<typeof sessionEntry> {
+  return {
+    id: session.getId(), name: session.getName(),
+    directory: homeRelative(session.getDirectory()),
+    status: 'idle', working: false, needsYou: false,
+    lastActivity: session.getLastActivity(),
+    assistantVersion: 0,
   };
 }

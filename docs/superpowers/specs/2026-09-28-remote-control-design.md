@@ -33,8 +33,9 @@ aesthetic in Sirus's own design language, near-zero maintenance.
 - No `/rc always`. No session creation, files, diffs, images, rewind or Live
   Activities from the phone (model, thinking and permission mode change
   through the command pickers, asked as questions as described under
-  `Request`). No background session host
-  (sessions still die with their terminal; deferred to a later version).
+  `Request`). No background session host: a session runs in a Sirus window,
+  whichever one the phone reaches it through, and with no window running the
+  phone reaches nothing (deferred to a later version).
 
 ## Sirus side
 
@@ -185,8 +186,11 @@ Client → server:
 ```
 
 Only sessions with `/rc` on are listed or reachable; anything naming another
-session fails with "That session is not remote controlled." `focus` is the
-session and participant last selected in this process's TUI, if it is `/rc`'d.
+session fails with "That session is not remote controlled." A process lists the
+ones it holds and the ones no running Sirus window holds; the phone reaching
+one of the latter has that process open it there and then, and it runs there
+from then on. `focus` is the session and participant last selected in this
+process's TUI, if it is `/rc`'d.
 
 ### Push notifications
 

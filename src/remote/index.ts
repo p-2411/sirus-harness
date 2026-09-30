@@ -9,10 +9,13 @@ import { APNS_ENVIRONMENTS, openSettings } from '../persistence/settings';
 import { subscribeSubagents } from '../agent_runtime/tools/subagents';
 import { SIRUS_VERSION } from '../version';
 import { completions } from './menus';
-import { sessionEntry, viewOf } from './view';
+import { listedEntry, sessionEntry, viewOf } from './view';
+import type { SavedSession } from '../persistence/sessions';
 
-// Remote control: the sessions this process has /rc on, served to the phone
-// over Tailscale. One listener per process, on the Mac's own Tailscale
+// Remote control: the sessions with /rc on, served to the phone over
+// Tailscale: the ones this process holds, and the ones no running window
+// holds, which it opens when the phone does, so that a session is out of the
+// phone's reach only while no Sirus window runs. One listener per process, on the Mac's own Tailscale
 // address, never 0.0.0.0; a peer is let in only when Tailscale says its
 // device belongs to the same user as this Mac. Everything else is protocol
 // v1, as `docs/superpowers/specs/2026-09-28-remote-control-design.md` has it:
@@ -73,6 +76,16 @@ interface Listener {
 // Every session of this process, remote or not, by id: /rc turns one on
 // without the listener having to be told about it again.
 const sessions = new Map<string, Session>();
+
+// The sessions serving /rc that no running window holds, as their files list
+// them, and how this window opens one for the phone: claimed and read, as
+// opening it in the window would, and this window's from then on. Null when
+// it could not be, another window having opened it meanwhile, say.
+export interface UnheldSessions {
+  listed: readonly SavedSession[];
+  open(id: string): Promise<Session | null>;
+}
+let unheld: UnheldSessions = { listed: [], open: async () => null };
 const sockets = new Set<Socket>();
 // Tailscale's verdict on each peer, for a minute; one with a socket open is
 // let in without asking again.
@@ -159,12 +172,21 @@ function remoteSessions(): Session[] {
   return [...sessions.values()].filter(session => session.isRemote());
 }
 
+function listedSessions(): SavedSession[] {
+  return unheld.listed.filter(listing => !sessions.has(listing.getId()));
+}
+
+// Whether any session is the phone's to reach through this window.
+function serving(): boolean {
+  return remoteSessions().length > 0 || listedSessions().length > 0;
+}
+
 function listFrame(): string {
-  const available = remoteSessions();
+  const available = [...remoteSessions().map(sessionEntry), ...listedSessions().map(listedEntry)];
   return JSON.stringify({
     type: 'sessions',
-    focus: focus && available.some(session => session.getId() === focus!.sessionId) ? focus : null,
-    sessions: available.map(sessionEntry),
+    focus: focus && available.some(session => session.id === focus!.sessionId) ? focus : null,
+    sessions: available,
   });
 }
 
@@ -270,10 +292,17 @@ async function sendText(session: Session, participant: string, text: string): Pr
   return submission.kept ? { draft: submission.kept } : {};
 }
 
-function remoteSession(id: unknown): Session {
+// The session the phone names: one this window holds, or one serving /rc
+// that nobody holds, opened here on the spot.
+async function remoteSession(id: unknown): Promise<Session> {
   const session = typeof id === 'string' ? sessions.get(id) : undefined;
-  if (!session?.isRemote()) throw new Error('That session is not remote controlled.');
-  return session;
+  if (session?.isRemote()) return session;
+  if (!session && listedSessions().some(listing => listing.getId() === id)) {
+    const opened = await unheld.open(id as string);
+    if (opened?.isRemote()) return opened;
+    throw new Error('That session could not be opened here: another Sirus window may have it open.');
+  }
+  throw new Error('That session is not remote controlled.');
 }
 
 function participantOf(session: Session, name: unknown): string {
@@ -297,19 +326,19 @@ async function handle(socket: Socket, frame: Frame): Promise<void> {
   try {
     switch (frame.type) {
       case 'subscribe': {
-        const session = remoteSession(frame.sessionId);
+        const session = await remoteSession(frame.sessionId);
         subscribe(socket, session, participantOf(session, frame.participant));
         sendView(socket, true);
         break;
       }
       case 'send': {
-        const session = remoteSession(frame.sessionId);
+        const session = await remoteSession(frame.sessionId);
         if (typeof frame.text !== 'string' || !frame.text.trim()) throw new Error('There is nothing to send.');
         reply = await sendText(session, participantOf(session, frame.participant), frame.text);
         break;
       }
       case 'complete': {
-        const session = remoteSession(frame.sessionId);
+        const session = await remoteSession(frame.sessionId);
         if (typeof frame.text !== 'string' || typeof frame.cursor !== 'number') throw new Error('There is nothing to complete.');
         socket.data.completing?.abort();
         const controller = new AbortController();
@@ -320,7 +349,7 @@ async function handle(socket: Socket, frame: Frame): Promise<void> {
         break;
       }
       case 'cancel': {
-        const session = remoteSession(frame.sessionId);
+        const session = await remoteSession(frame.sessionId);
         // Stop ends the agent the phone is showing and no other. A phone
         // build from before Stop named its agent gets the one it has open.
         const open = socket.data.subscription;
@@ -463,7 +492,7 @@ export async function toggleRemote(session: Pick<Session, 'getId' | 'isRemote' |
     for (const socket of sockets) {
       if (socket.data.subscription?.session.getId() === session.getId()) unsubscribe(socket);
     }
-    if (!remoteSessions().length) stopRemoteControl();
+    if (!serving()) stopRemoteControl();
     listChanged();
     return 'Remote control off.';
   }
@@ -475,13 +504,15 @@ export async function toggleRemote(session: Pick<Session, 'getId' | 'isRemote' |
   return `Remote control on · ${host}:${port}${pushes ? '\nPush notifications are off: add remote.apns (keyPath, keyId, teamId, bundleId) to settings.json.' : ''}`;
 }
 
-// The app hands over every session it holds whenever the list changes. A
-// session it replaced with a fresh copy keeps its phones subscribed; one it
-// dropped loses them; the listener runs while any session has /rc on,
+// The app hands over every session it holds whenever the list changes, and
+// the sessions serving /rc that no running window holds. A session it
+// replaced with a fresh copy keeps its phones subscribed; one it dropped loses
+// them; the listener runs while any session is the phone's to reach,
 // including after a restart, when a failure is reported rather than thrown.
-export function syncRemoteSessions(all: readonly Session[], report: (text: string) => void): () => void {
+export function syncRemoteSessions(all: readonly Session[], report: (text: string) => void, listed: UnheldSessions = { listed: [], open: async () => null }): () => void {
   sessions.clear();
   for (const session of all) sessions.set(session.getId(), session);
+  unheld = listed;
   for (const socket of sockets) {
     const subscription = socket.data.subscription;
     if (!subscription) continue;
@@ -490,9 +521,9 @@ export function syncRemoteSessions(all: readonly Session[], report: (text: strin
     if (current?.isRemote()) subscribe(socket, current, subscription.participant, subscription.rows);
     else unsubscribe(socket);
   }
-  if (remoteSessions().length && !listener) {
+  if (serving() && !listener) {
     start().catch((error: unknown) => report(`Remote control is not listening. ${error instanceof Error ? error.message : String(error)}`));
-  } else if (!remoteSessions().length && listener) {
+  } else if (!serving() && listener) {
     stopRemoteControl();
   }
   listChanged();

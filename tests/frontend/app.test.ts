@@ -1379,28 +1379,44 @@ describe('session ownership in a window', () => {
     }
   });
 
-  scenario('hands only the sessions it owns to remote control and keep-awake', async () => {
+  // A session serving /rc that no window has open is the phone's to reach
+  // through whichever window is running, which opens it when the phone does;
+  // nothing claims it at startup.
+  scenario('hands the phone the sessions it owns, and lists the ones serving /rc that nobody has open', async () => {
     const plain = snapshotOf('plain', 'Plain');
     const free = snapshotOf('free', 'Free');
-    const ours = snapshotOf('ours', 'Ours', { remote: true });
+    const left = snapshotOf('left', 'Left serving', { remote: true });
     const theirs = snapshotOf('theirs', 'Theirs', { remote: true });
-    saveSessionSnapshots([plain, free, ours, theirs], null);
+    saveSessionSnapshots([plain, free, left, theirs], null);
     const owner = await otherWindow(theirs.id, directory);
     const serve = spyOn(remote, 'syncRemoteSessions').mockImplementation(() => () => {});
     const watch = mock((_sessions: readonly Session[]) => {});
     const awake = spyOn(keepAwake, 'keepAwake').mockImplementation(() => ({ watch, stop() {} }));
     const window = mountApp(directory, plain.id);
     const idsOf = (spy: { mock: { calls: unknown[][] } }) => (spy.mock.calls.at(-1)![0] as Session[]).map(session => session.getId());
+    const listedIds = () => (serve.mock.calls.at(-1)![2] as remote.UnheldSessions).listed.map(session => session.getId());
     try {
       await window.flush();
-      // Its own: the one on screen, and the one an earlier run left serving
-      // /rc. Not a free session it has no reason to run, and not the one
-      // another window serves.
+      // Its own: the one on screen, and its draft. Not a free session it has
+      // no reason to run, nor one left serving /rc, nor one another window
+      // serves.
       expect(idsOf(serve)).toContain('plain');
-      expect(idsOf(serve)).toContain('ours');
-      expect(idsOf(serve)).not.toContain('theirs');
-      expect(idsOf(serve)).not.toContain('free');
+      expect(idsOf(serve)).toHaveLength(2);
+      for (const id of ['free', 'left', 'theirs']) expect(idsOf(serve)).not.toContain(id);
+      expect(holdsSession(left.id)).toBe(false);
+      // The one left serving /rc is listed for the phone; the one another
+      // window serves is that window's to list.
+      expect(listedIds()).toEqual(['left']);
       expect(idsOf(watch)).toEqual(idsOf(serve));
+      // Opened for the phone, it is this window's, and the screen stays.
+      const open = (serve.mock.calls.at(-1)![2] as remote.UnheldSessions).open;
+      const opened = await open(left.id);
+      expect(opened?.getId()).toBe(left.id);
+      expect(holdsSession(left.id)).toBe(true);
+      await window.flush();
+      await until(() => idsOf(serve).includes('left'), 'the opened session to be handed over');
+      expect(listedIds()).toEqual([]);
+      expect(window.screen()).toContain('Plain history');
     } finally {
       owner.kill();
       window.close();
@@ -2115,7 +2131,7 @@ describe('session ownership in a window', () => {
     }
   });
 
-  scenario('does not serve /rc for a session it renamed while nobody had it, since renaming it did not open it', async () => {
+  scenario('does not open a session serving /rc that it renamed while nobody had it, and lists it for the phone', async () => {
     const mine = snapshotOf('mine', 'Mine');
     const served = snapshotOf('served', 'Served', { remote: true });
     saveSessionSnapshots([mine, served], null);
@@ -2137,6 +2153,7 @@ describe('session ownership in a window', () => {
       expect(built.get(served.id)).toBeUndefined();
       await window.flush();
       expect(served_()).not.toContain(served.id);
+      expect((serve.mock.calls.at(-1)![2] as remote.UnheldSessions).listed.map(session => session.getName())).toEqual(['Renamed']);
       // /rc stays on in its file for whichever window opens it next.
       expect(loadSessionSnapshot(served.id)?.remote).toBe(true);
     } finally {
@@ -2148,17 +2165,16 @@ describe('session ownership in a window', () => {
   });
 
   scenario('keeps the Mac awake without a restart while the sessions it owns change', async () => {
-    const mine = snapshotOf('mine', 'Mine');
+    const mine = snapshotOf('mine', 'Mine', { remote: true });
     const free = snapshotOf('free', 'Free');
-    const ours = snapshotOf('ours', 'Ours', { remote: true });
-    saveSessionSnapshots([mine, free, ours], null);
+    saveSessionSnapshots([mine, free], null);
     const awake = countCaffeinate();
     const serve = spyOn(remote, 'syncRemoteSessions').mockImplementation(() => () => {});
     const window = mountApp(directory, mine.id);
     try {
       await window.flush();
-      // The one an earlier run left serving /rc is kept awake for.
-      expect(holdsSession(ours.id)).toBe(true);
+      // The one it resumed serves /rc, and is kept awake for.
+      expect(holdsSession(mine.id)).toBe(true);
       expect(awake.counts).toEqual({ started: 1, stopped: 0 });
       // Another session opened and on screen, and the Mac is still not let go
       // of in between.

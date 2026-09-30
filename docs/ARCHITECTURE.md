@@ -18,7 +18,7 @@ implementation.
 | Memory | `src/memory/store.ts` | Long-term memories in SQLite with vector search. |
 | Commands | `src/commands/registry.ts` | Slash commands the user types. |
 | Input | `src/input.ts` | The one way a line typed on any device reaches a session: its commands run as the session's own work, what they ask is asked as the session's questions, and the rest is routed, steered or queued. |
-| Remote control | `src/remote/index.ts` | Tailscale listener, protocol views, and APNs for the sessions with `/rc` on that this window owns. |
+| Remote control | `src/remote/index.ts` | Tailscale listener, protocol views, and APNs for the sessions with `/rc` on that this window owns, and for the ones no running window holds, which it opens when the phone does. |
 | Frontend | `src/frontend/app.tsx` | The Ink UI, worker strip included. Consumes the facades above; owns no runtime logic and no input logic: it draws the session and answers what it asks. |
 
 ## Tracing one message
@@ -682,8 +682,8 @@ percent-encoded in the names, and nothing else needs touching.
 here that have not been saved yet, and for the view on screen (below); every other session
 is a listing. A session belongs to the window that opens it, and that window keeps it until
 it exits: switching to another session or leaving one idle does not let go of it. A window
-opens a session when it is selected, resumed at startup (`--continue`, `--resume`, and the
-sessions a previous run left serving `/rc`), or taken over (below). Whatever is to be done to
+opens a session when it is selected, resumed at startup (`--continue`, `--resume`), opened for
+the phone, or taken over (below). Whatever is to be done to
 a saved session starts the same way, with `takeSession` in `persistence/sessions.ts`: claim,
 then read the file, and go on only from what was read, which is what the previous owner last
 saved; no object read before the claim is ever made editable. Opening (`open`), startup,
@@ -711,7 +711,13 @@ spinner or unread mark, since a session nobody holds is not running and one anot
 holds says so with its mark. The phone, notifications and `keepAwake` are handed the
 sessions the window holds and the draft, so the phone never reaches a session through two
 windows, and `keepAwake` is one watcher handed the current list, so opening a session does
-not restart the `caffeinate` a working one needs.
+not restart the `caffeinate` a working one needs. The phone is also handed the listed
+sessions serving `/rc` that no running window holds, which it lists as idle; the phone
+reaching one has the window open it on the spot (`open` with nothing put on screen), a claim
+and a read like any other, and it runs there from then on. So a session serving `/rc` is out
+of the phone's reach only while no Sirus window runs, and nothing claims one at startup: the
+first window the phone reaches it through opens it, and another window lists it no longer
+once its refresh finds it owned.
 
 A session another window owns is not claimed when it is selected. It is shown as a view: a
 `Session` built from its file, read live (its open tool calls are shown as still going,
@@ -740,10 +746,8 @@ many sessions holds them all, as it did before ownership existed; a held session
 keeps its runtimes and whatever it has running, as a session switched away from always
 has.
 
-Not covered: a session serving `/rc` whose window exits is not adopted by another window that
-is still running; a worker still running in the owning window shows as interrupted in
-another window's view; and a session the first window to start claims for `/rc` stays with
-that window, which serves it, until it exits.
+Not covered: a worker still running in the owning window shows as interrupted in another
+window's view.
 
 ## Commands
 
