@@ -1,4 +1,4 @@
-import { requireKnownModel, servesModel, servableModelIds } from '../providers';
+import { requireRunnableModel, servesModel, servableModelIds } from '../providers';
 import { modelNamed } from '../providers/catalog';
 import { SessionAgent, type Participant, type RuntimeHost } from '../agent';
 import { parseThinkingLevel, textOf, type Message, type PermissionMode, type ThinkingLevel } from '../types';
@@ -140,13 +140,13 @@ export class ParticipantRoster {
     if (this.find(normalizedName)) {
       throw new Error(`Participant @${normalizedName} already exists`);
     }
-    const served = requireKnownModel(model);
+    const served = requireRunnableModel(model);
     this.agents.push(this.createAgent({ name: normalizedName, model: served, ...(level ? { thinkingLevel: level } : {}) }));
     this.changes.notify();
   }
 
   changeModel(participantName: string, newModel: string): void {
-    const served = requireKnownModel(newModel);
+    const served = requireRunnableModel(newModel);
     this.require(participantName).setModel(served);
     this.changes.notify();
   }
@@ -210,7 +210,7 @@ export class ParticipantRoster {
       } else if (mention.model && existing.busy) {
         throw new Error(`Wait for @${existing.name} to finish before switching its model.`);
       }
-      if (mention.model) requireKnownModel(mention.model);
+      if (mention.model) requireRunnableModel(mention.model);
     }
     for (const mention of mentions) {
       const existing = this.find(mention.name);

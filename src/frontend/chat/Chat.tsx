@@ -54,7 +54,7 @@ import {
   resolveQuestion,
   subscribeQuestions,
 } from '../../agent_runtime/permissions/questions';
-import { allProviders } from '../../agent_runtime/providers';
+import { signedInVendors } from '../../agent_runtime/providers';
 import { onProviderChange } from '../../agent_runtime/providers/sources';
 import { copyToClipboard } from '../terminal/clipboard';
 import { nextPermissionMode } from '../../agent_runtime/permissions/policy';
@@ -363,8 +363,8 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
   const participants = currSession.getParticipants();
   const participantColors = participantColorMap(participants);
 
-  const [hasCredentials, setHasCredentials] = useState(() => allProviders().some(provider => provider.sources.list().length > 0));
-  useEffect(() => onProviderChange(() => setHasCredentials(allProviders().some(provider => provider.sources.list().length > 0))), []);
+  const [hasCredentials, setHasCredentials] = useState(() => signedInVendors().length > 0);
+  useEffect(() => onProviderChange(() => setHasCredentials(signedInVendors().length > 0)), []);
   const [showTasks, setShowTasks] = useState(true);
   const plans = currentPlans(messages, participants.filter(participant => participant.name === selected));
   const [commandIsLoading, setCommandIsLoading] = useState(false);

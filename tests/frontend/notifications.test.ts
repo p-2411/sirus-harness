@@ -17,6 +17,7 @@ import {
   turnSummary,
 } from '../../src/frontend/useNotifications';
 import { notifyCommandSpec } from '../../src/commands/notifications/commands';
+import { asSignedIn } from '../support/runtime';
 import {
   notifySubagents,
   registerSubagent,
@@ -158,7 +159,7 @@ describe('notification event subscriptions', () => {
 
   test('never uses a previous turn as the completion summary', () => {
     const session = new Session();
-    session.addParticipant('reviewer', session.getModel());
+    asSignedIn(() => session.addParticipant('reviewer', session.getModel()));
     session.append({ role: 'assistant', content: [{ type: 'text', text: 'Old answer.' }] });
     session.append({ role: 'user', content: [{ type: 'text', text: 'New request.' }] });
     expect(turnSummary(session, 'idle')).toBe('Turn finished.');
@@ -174,7 +175,7 @@ describe('notification event subscriptions', () => {
 
   test('passes over an entry the chat never showed', () => {
     const session = new Session();
-    session.addParticipant('reviewer', session.getModel());
+    asSignedIn(() => session.addParticipant('reviewer', session.getModel()));
     session.append({ role: 'user', content: [{ type: 'text', text: 'Delegate it.' }] });
     session.append({ role: 'assistant', participant: 'reviewer', content: [{ type: 'text', text: 'Spawned a worker.' }] });
     // A worker's report is in the record for the runtimes alone: the user

@@ -3,6 +3,7 @@ import { renderToString } from 'ink';
 import stripAnsi from 'strip-ansi';
 import { Session } from '../../src/agent_runtime/session';
 import { ChatHeader } from '../../src/frontend/chat/Chat';
+import { asSignedIn } from '../support/runtime';
 
 describe('chat header', () => {
   test('shows the owning directory beside the session name', () => {
@@ -38,7 +39,7 @@ describe('chat header', () => {
 
   test('lists participant names without their models', () => {
     const session = new Session();
-    session.addParticipant('reviewer', 'claude-sonnet-5');
+    asSignedIn(() => session.addParticipant('reviewer', 'claude-sonnet-5'));
     const output = stripAnsi(renderToString(<ChatHeader session={session} />, { columns: 100 }));
 
     expect(output).toContain('sirus');

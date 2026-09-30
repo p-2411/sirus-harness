@@ -11,7 +11,7 @@ import { Session } from '../../src/agent_runtime/session';
 import { rememberListedModels } from '../../src/agent_runtime/providers/catalog';
 import { textOf } from '../../src/agent_runtime/types';
 import { toolCallBlockFrom } from '../../src/agent_runtime/runtime/runtime';
-import { bindScriptedRuntime, unbindRuntime } from '../support/runtime';
+import { asSignedIn, bindScriptedRuntime, signInToVendors, unbindRuntime } from '../support/runtime';
 import { saveSessionSnapshot, loadSessionSnapshot } from '../../src/persistence/sessions';
 import { pendingApprovals, requestPermission, resolveApproval } from '../../src/agent_runtime/permissions/approvals';
 
@@ -43,7 +43,7 @@ function screen(session: Session, columns = 100, rows = 32) {
 
 test('agent tabs switch transcripts and preserve drafts and cursor editing', async () => {
   const session = new Session();
-  session.addParticipant('reviewer', 'claude-sonnet-5');
+  asSignedIn(() => session.addParticipant('reviewer', 'claude-sonnet-5'));
   session.append({ role: 'assistant', participant: 'sirus', content: [{ type: 'text', text: 'Builder-only answer' }] });
   session.append({ role: 'assistant', participant: 'reviewer', content: [{ type: 'text', text: 'Reviewer-only answer' }] });
   const chat = screen(session);
@@ -148,7 +148,7 @@ test('an agent-created participant appears in the header without taking over the
 
 test('many agents fit a narrow header and keep the selected tab visible', () => {
   const session = new Session();
-  for (let i = 0; i < 12; i++) session.addParticipant(`reviewer-${i}`, 'claude-sonnet-5');
+  asSignedIn(() => { for (let i = 0; i < 12; i++) session.addParticipant(`reviewer-${i}`, 'claude-sonnet-5'); });
   session.selectParticipant('reviewer-9');
   const output = stripAnsi(renderToString(<ChatHeader session={session} width={50} />, { columns: 50 }));
   expect(output).toContain('reviewer-9');
@@ -160,7 +160,7 @@ test('many agents fit a narrow header and keep the selected tab visible', () => 
 });
 
 test('a background approval marks its agent without taking over the selected input', async () => {
-  const session = new Session(); session.addParticipant('reviewer', 'claude-sonnet-5');
+  const session = new Session(); asSignedIn(() => session.addParticipant('reviewer', 'claude-sonnet-5'));
   const chat = screen(session);
   const approval = requestPermission({ sessionId: session.getId(), requester: { participant: 'reviewer' } }, {
     toolCall: toolCallBlockFrom({ toolCallId: 'background-write', title: 'Write reviewed file', kind: 'edit' }),
@@ -184,11 +184,13 @@ test('a background approval marks its agent without taking over the selected inp
 });
 
 test('model and reasoning commands configure the selected agent', async () => {
-  // `/model` takes only what a vendor listed, so Codex has listed its models.
+  // `/model` takes only what a vendor listed, of a vendor the user is signed
+  // in to, so Codex has listed its models and is signed in.
   const previousDirectory = process.env.SIRUS_DATA_DIR;
   process.env.SIRUS_DATA_DIR = mkdtempSync(join(tmpdir(), 'sirus-agent-tabs-models-'));
   rememberListedModels('gpt', [{ id: 'gpt-5.6-luna', description: '' }]);
-  const session = new Session(); session.addParticipant('reviewer', 'claude-sonnet-5');
+  const signOut = signInToVendors(['gpt']);
+  const session = new Session(); asSignedIn(() => session.addParticipant('reviewer', 'claude-sonnet-5'));
   const original = session.getModel();
   const chat = screen(session);
   try {
@@ -200,7 +202,7 @@ test('model and reasoning commands configure the selected agent', async () => {
     expect(session.getParticipants().find(participant => participant.name === 'reviewer')!.model).toBe('gpt-5.6-luna');
     expect(session.getModel()).toBe(original);
   } finally {
-    await chat.close(); await session.dispose();
+    await chat.close(); await session.dispose(); signOut();
     rmSync(process.env.SIRUS_DATA_DIR!, { recursive: true, force: true });
     if (previousDirectory === undefined) delete process.env.SIRUS_DATA_DIR;
     else process.env.SIRUS_DATA_DIR = previousDirectory;
@@ -224,7 +226,7 @@ test('a queued command keeps explicit recipients when its text mentions other ag
 
 test('selected agent and independent drafts survive saving and reopening', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'sirus-agent-tabs-'));
-  const session = new Session(); session.addParticipant('reviewer', 'claude-sonnet-5');
+  const session = new Session(); asSignedIn(() => session.addParticipant('reviewer', 'claude-sonnet-5'));
   session.append({ role: 'user', content: [{ type: 'text', text: 'Task' }] });
   session.setInputContent('builder draft');
   session.selectParticipant('reviewer'); session.setInputContent('reviewer draft');

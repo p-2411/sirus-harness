@@ -353,7 +353,12 @@ Reduced to credentials: nothing here knows a wire protocol or runs a turn.
 - `provider.ts`: one vendor composed from the above, plus which credential each runtime is
   on, which is the row the sidebar shows.
 - `index.ts`: the registry. `providerFor`, `allProviders`, `servedModel`, `servesModel`,
-  `servableModelIds`, `requireKnownModel` (which returns the spelling to hold).
+  `servableModelIds`, and the one rule for which models can be chosen to run:
+  `isSignedIn`, `runnableModelIds` (the listed ids of vendors the user is signed in to,
+  which the `/model` menu, a typed name and SpawnAgent's model list all offer) and
+  `requireRunnableModel` (which refuses a model of a vendor that is not signed in, and
+  returns the spelling to hold). Signing out does not make a model unknown: a restored
+  agent keeps its model, and its turn says to sign in (`notSignedInMessage`).
 - `anthropic/claude-code.ts`: the one place that decides which Claude Code Sirus runs. The
   Agent SDK ships a copy and records its release (`claudeCodeVersion`), so Sirus works with
   none installed; but an installed Claude Code updates itself past that, and the models it

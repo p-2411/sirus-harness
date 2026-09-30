@@ -14,7 +14,7 @@ import { Session } from '../../src/agent_runtime/session';
 import { DEFAULT_MODEL } from '../../src/agent_runtime/providers/catalog';
 import * as naming from '../../src/agent_runtime/session/naming';
 import { providerFor } from '../../src/agent_runtime/providers';
-import { bindScriptedRuntime, textTurn, unbindRuntime } from '../support/runtime';
+import { asSignedIn, bindScriptedRuntime, textTurn, unbindRuntime } from '../support/runtime';
 import { isAbortError } from '../../src/abort';
 import App, { REFRESH_MS, createWorkspace, nextSessionName, startSession } from '../../src/frontend/app';
 import { changeModel } from '../../src/commands/agents/behavior';
@@ -688,7 +688,7 @@ describe('app workspace startup', () => {
   test('preserves saved session models and applies the preference only to the new draft', () => {
     const first = new Session({ id: 'first', name: 'First', model: 'gpt-5.6-luna' });
     const second = new Session({ id: 'second', name: 'Second', model: 'gpt-5.6-terra' });
-    second.addParticipant('reviewer', 'claude-fable-5-1');
+    asSignedIn(() => second.addParticipant('reviewer', 'claude-fable-5-1'));
     const workspace = createWorkspace([first, second].map(session => new SavedSession(session.toSnapshot(), 'revision')),
       '/projects/current', 'claude-sonnet-5');
 
@@ -700,9 +700,9 @@ describe('app workspace startup', () => {
 
   test('an empty-session choice supplies future defaults while populated-session choices survive restart', () => {
     const workspace = createWorkspace([], '/projects/current');
-    changeModel('sirus', 'sol', workspace.draftSession);
+    asSignedIn(() => changeModel('sirus', 'sol', workspace.draftSession));
     workspace.draftSession.append({ role: 'user', content: [{ type: 'text', text: 'Hello' }] });
-    changeModel('sirus', 'haiku', workspace.draftSession);
+    asSignedIn(() => changeModel('sirus', 'haiku', workspace.draftSession));
     const started = startSession(workspace, workspace.draftSession, '/projects/current');
     expect(started.selectedSession?.getModel()).toBe('claude-haiku-4-5');
     expect(started.draftSession.getModel()).toBe('gpt-6-sol');
@@ -1316,7 +1316,7 @@ describe('session ownership in a window', () => {
   const withReviewer = (id: string, name: string): SessionSnapshot => {
     const session = new Session({ id, name, directory, model: DEFAULT_MODEL,
       messages: [{ role: 'user', content: [{ type: 'text', text: `${name} history` }] }] });
-    session.addParticipant('reviewer', DEFAULT_MODEL);
+    asSignedIn(() => session.addParticipant('reviewer', DEFAULT_MODEL));
     return session.toSnapshot();
   };
   const fileOf = (id: string) => join(directory, 'sessions', `session-${id}.json`);

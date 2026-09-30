@@ -8,7 +8,7 @@ import type {
 import { abortable, abortReason, errorMessage, isAbortError, throwIfAborted, TurnCancelledError } from '../abort';
 import type { Requester } from './permissions/approvals';
 import { PERMISSION_MODE_NAMES } from './permissions/policy';
-import { providerFor } from './providers';
+import { notSignedInMessage, providerFor } from './providers';
 import { DEFAULT_MODEL, listedSpelling, modelFacts, rememberListedModels, rememberModelFacts, VENDOR_INFO, vendorOf, type Vendor } from './providers/catalog';
 import { sourceEnvironment, sourceProfileHome } from './providers/profiles';
 import { maskKeys, type Source } from './providers/sources';
@@ -367,10 +367,7 @@ export class SessionAgent {
           }
         } while (retry);
       }
-      const vendor = this.vendor;
-      if (!failure) {
-        throw new Error(`No ${VENDOR_INFO[vendor].displayName} credentials. Run /login to sign in to Claude or Codex, or add an API key.`);
-      }
+      if (!failure) throw new Error(notSignedInMessage(this.vendor));
       throw new Error(failure.message);
     } catch (error) {
       if (!signal.aborted && !isAbortError(error)) {
@@ -474,7 +471,7 @@ export class SessionAgent {
     // report can try the same credential fallbacks as an ordinary turn.
     const live = this.runtime && this.seededRuntime && !this.runtime.lost ? this.runtime : null;
     const sources = live ? [this.source] : this.candidateSources();
-    if (sources.length === 0) throw new Error(`No ${VENDOR_INFO[this.vendor].displayName} credentials. Run /login to sign in to Claude or Codex, or add an API key.`);
+    if (sources.length === 0) throw new Error(notSignedInMessage(this.vendor));
     const conversation = live !== null || (this.savedSession !== undefined && this.transcript.entries().length > 0);
     let failure: unknown;
     for (const source of sources) {

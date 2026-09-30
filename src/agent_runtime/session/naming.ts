@@ -1,4 +1,4 @@
-import { allProviders, providerFor } from '../providers';
+import { isSignedIn, providerFor, signedInVendors } from '../providers';
 import { profiledModelsOf, vendorOf } from '../providers/catalog';
 import { sourceEnvironment } from '../providers/profiles';
 import { boundRuntimes, createRuntime, PERMISSION_CANCELLED } from '../runtime/runtime';
@@ -12,9 +12,9 @@ const SESSION_NAME_TIMEOUT_MS = 30_000;
 export function sessionNamingModel(preferredModel: string): string | null {
   if (preferredModel in boundRuntimes) return preferredModel;
   const preferredVendor = vendorOf(preferredModel);
-  if (preferredVendor && providerFor(preferredVendor).sources.list().length > 0) return preferredModel;
-  const provider = allProviders().find(candidate => candidate.sources.list().length > 0);
-  return provider ? profiledModelsOf(provider.vendor.id)[0] ?? null : null;
+  if (preferredVendor && isSignedIn(preferredVendor)) return preferredModel;
+  const vendor = signedInVendors()[0];
+  return vendor ? profiledModelsOf(vendor)[0] ?? null : null;
 }
 
 function normalizeSessionName(answer: string): string | null {

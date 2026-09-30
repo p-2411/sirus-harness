@@ -1,6 +1,7 @@
 import path from 'path';
 import { statSync } from 'fs';
-import { listedDescription, modelIds, modelInfo, vendorOf, VENDORS, VENDOR_INFO } from '../providers/catalog';
+import { listedDescription, modelInfo, VENDORS, VENDOR_INFO } from '../providers/catalog';
+import { runnableModelsOf } from '../providers';
 import { parseThinkingLevel, THINKING_LEVELS, WORKER_CONTEXTS, WORKER_ISOLATIONS, type WorkerContext, type WorkerIsolation } from '../types';
 import { labelText, requiredString } from './arguments';
 import { agentDefinitions } from './subagents/definitions';
@@ -24,11 +25,12 @@ function host(ctx: ToolContext, toolName: string): SubagentHost {
 
 // Computed when tools/list is served, so new vendor models and project agent
 // definitions are available to the next caller without restarting Sirus.
+// Only models the user can run are offered: a vendor they are not signed in
+// to lists none, and a worker on one of its models could only fail.
 export function spawnDescription(directory: string): string {
-  const models = modelIds();
   const lines = VENDORS.flatMap(vendor => [
     `${VENDOR_INFO[vendor].displayName}:`,
-    ...models.filter(model => vendorOf(model) === vendor).map(model => {
+    ...runnableModelsOf(vendor).map(model => {
       const strengths = modelInfo(model)?.profile.strengths;
       const description = strengths?.split(/(?<=[.!?])\s+/)[0] || listedDescription(model) || 'Vendor-listed model.';
       return `- ${model}: ${description.replace(/\s+/g, ' ')}`;

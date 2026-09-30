@@ -9,6 +9,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { agentDefinitions } from '../../src/agent_runtime/tools/subagents/definitions';
 import { MODELS, rememberListedModels } from '../../src/agent_runtime/providers/catalog';
 import type { EmbeddingProvider } from '../../src/memory/embeddings';
+import { signInToVendors } from '../support/runtime';
 
 // The local embedding model is a download the memory tools do not need for
 // these tests: the store only asks for a vector of the declared size.
@@ -447,6 +448,8 @@ describe('Sirus MCP server', () => {
 
 test('SpawnAgent lists only vendor models and enriches known ones with profiles', async () => {
   const client = await connect('sirus');
+  // Signed in to both vendors: SpawnAgent offers only models that can run.
+  const signOut = signInToVendors();
   try {
     rememberListedModels('gpt', [{ id: 'gpt-future-test', description: 'Vendor description for a new model.' }]);
     rememberListedModels('claude', [{ id: 'claude-opus-5', description: 'Opus' }]);
@@ -462,6 +465,7 @@ test('SpawnAgent lists only vendor models and enriches known ones with profiles'
     expect(refreshed.description).toContain('gpt-next-test');
     expect(refreshed.description).not.toContain('gpt-future-test');
   } finally {
+    signOut();
     await client.close();
   }
 });

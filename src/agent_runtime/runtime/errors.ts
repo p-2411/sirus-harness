@@ -1,6 +1,6 @@
 import { RequestError } from '@agentclientprotocol/sdk';
-import { modelsOf, VENDOR_INFO, type Vendor } from '../providers/catalog';
-import { providerFor } from '../providers';
+import { VENDOR_INFO, type Vendor } from '../providers/catalog';
+import { runnableModelsOf } from '../providers';
 import { DEFAULT_PARTICIPANT } from '../types';
 import { errorMessage } from '../../abort';
 
@@ -159,7 +159,7 @@ export function turnFailure(error: unknown, vendor: Vendor, participant: string,
     // A model the other vendor listed, which is all `/model` takes; none
     // until that vendor is signed in and has said.
     const other: Vendor = vendor === 'gpt' ? 'claude' : 'gpt';
-    const model = providerFor(other).sources.list().length > 0 ? modelsOf(other)[0] : undefined;
+    const model = runnableModelsOf(other)[0];
     const command = participant === DEFAULT_PARTICIPANT ? '/model' : `/model @${participant}`;
     const instead = model
       ? `To use ${VENDOR_INFO[other].displayName} instead, type ${command} ${model}.`

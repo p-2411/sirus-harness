@@ -20,7 +20,7 @@ import {
 import { pressAt, releaseAt } from '../../src/frontend/interaction/clickable';
 import { toolCallBlockFrom } from '../../src/agent_runtime/runtime/runtime';
 import { viewOf } from '../../src/remote/view';
-import { bindScriptedRuntime, unbindRuntime } from '../support/runtime';
+import { asSignedIn, bindScriptedRuntime, unbindRuntime } from '../support/runtime';
 import * as updater from '../../src/updater';
 
 // A Chat in a terminal the test types into. `frame` is the last frame drawn;
@@ -164,7 +164,7 @@ test('the status row shows the default model immediately and updates when change
     await flush();
     expect(output).toContain('gpt-5.6-luna');
     expect(output).not.toContain('TypeSafe AI API key');
-    session.changeParticipantModel('sirus', 'gpt-5.6-terra');
+    asSignedIn(() => session.changeParticipantModel('sirus', 'gpt-5.6-terra'));
     await flush();
     // No level was chosen, so none is claimed until the model's default is known.
     expect(output).toContain('gpt-5.6-terra');
@@ -572,7 +572,7 @@ describe('pinned plans', () => {
 
   test('shows only the selected participant’s restored plan', async () => {
     const original = new Session({ name: 'Restored plans' });
-    original.addParticipant('reviewer', 'gpt-5.6-luna');
+    asSignedIn(() => original.addParticipant('reviewer', 'gpt-5.6-luna'));
     original.append({ role: 'assistant', participant: 'sirus', content: [planCall(entries)] });
     original.append({ role: 'assistant', participant: 'reviewer', content: [
       planCall([{ content: 'Review the change', status: 'pending' }]),

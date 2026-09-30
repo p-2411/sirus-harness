@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { abortable, errorMessage, isAbortError, throwIfAborted, TurnCancelledError } from '../../../abort';
 import type { SessionAgent } from '../../agent';
 import { FORKED_WORKER_HANDOVER } from '../../prompt';
-import { requireKnownModel } from '../../providers';
+import { requireRunnableModel } from '../../providers';
 import { transcriptText } from '../../session/transcript';
 import type { Message, ThinkingLevel } from '../../types';
 import type { SpawnOptions } from '../types';
@@ -30,7 +30,7 @@ const messages = new Map<string, Promise<unknown>>();
 const interrupted = new Set<string>();
 
 export async function startSubagent(owner: SessionAgent, prompt: string, options: SubagentSpawnOptions): Promise<SubagentRun> {
-  const model = requireKnownModel(options.model);
+  const model = requireRunnableModel(options.model);
   throwIfAborted(options.signal);
   const id = `sub-${crypto.randomUUID().slice(0, 8)}`;
   const baseDirectory = options.cwd ?? owner.directory;

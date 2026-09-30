@@ -20,7 +20,7 @@ import { findSubagent } from '../../src/agent_runtime/tools/subagents';
 import { subagentDone, TOOL_WAIT_LIMIT_MS } from '../../src/agent_runtime/tools/subagents/run';
 import * as worktree from '../../src/agent_runtime/tools/subagents/worktree';
 import { textOf } from '../../src/agent_runtime/types';
-import { bindScriptedRuntime, textTurn, unbindRuntime, vendorModes, type ScriptedTurn } from '../support/runtime';
+import { asSignedIn, bindScriptedRuntime, type ScriptedTurn, textTurn, unbindRuntime, vendorModes } from '../support/runtime';
 
 const testModel = 'test-session-model';
 const secondTestModel = 'test-second-session-model';
@@ -571,7 +571,7 @@ describe('Session model', () => {
 
   test('tracks thinking levels independently for each participant', () => {
     const session = new Session();
-    session.addParticipant('reviewer', 'claude-sonnet-5');
+    asSignedIn(() => session.addParticipant('reviewer', 'claude-sonnet-5'));
 
     session.setThinkingLevel('low');
     session.setThinkingLevel('max', '@reviewer');
@@ -711,7 +711,7 @@ describe('Session model', () => {
   test('changing a participant model changes it for that session only', () => {
     const a = new Session({ name: 'A' });
     const b = new Session({ name: 'B' });
-    a.changeParticipantModel('sirus', 'claude-fable-5-1');
+    asSignedIn(() => a.changeParticipantModel('sirus', 'claude-fable-5-1'));
     expect(a.getModel()).toBe('claude-fable-5-1');
     expect(b.getModel()).toBe('gpt-5.6-luna');
   });
@@ -719,7 +719,7 @@ describe('Session model', () => {
   test('keeps the subagent model as a session setting', () => {
     const session = new Session({ name: 'Delegation' });
     expect(session.getSubagentModel()).toBeNull();
-    session.setSubagentModel('claude-sonnet-5');
+    asSignedIn(() => session.setSubagentModel('claude-sonnet-5'));
     expect(session.getSubagentModel()).toBe('claude-sonnet-5');
     expect(Session.fromSnapshot(session.toSnapshot()).getSubagentModel()).toBe('claude-sonnet-5');
     expect(() => session.setSubagentModel('no-such-model')).toThrow(/Unknown model/);
@@ -2310,7 +2310,7 @@ describe('Session subscriptions', () => {
     const session = new Session();
     let calls = 0;
     session.subscribe(() => calls++);
-    session.changeParticipantModel('sirus', 'claude-fable-5-1');
+    asSignedIn(() => session.changeParticipantModel('sirus', 'claude-fable-5-1'));
     expect(calls).toBe(1);
   });
 
@@ -2327,7 +2327,7 @@ describe('Session subscriptions', () => {
     let calls = 0;
     const unsubscribe = session.subscribe(() => calls++);
     unsubscribe();
-    session.changeParticipantModel('sirus', 'claude-fable-5-1');
+    asSignedIn(() => session.changeParticipantModel('sirus', 'claude-fable-5-1'));
     session.append({ role: 'user', content: [{ type: 'text', text: 'hi' }] });
     expect(calls).toBe(0);
   });
@@ -2336,7 +2336,7 @@ describe('Session subscriptions', () => {
     const session = new Session();
     const before = session.getVersion();
     session.append({ role: 'user', content: [{ type: 'text', text: 'hi' }] });
-    session.changeParticipantModel('sirus', 'claude-fable-5-1');
+    asSignedIn(() => session.changeParticipantModel('sirus', 'claude-fable-5-1'));
     expect(session.getVersion()).toBe(before + 2);
   });
 

@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import type { Vendor } from '../../src/agent_runtime/providers/catalog';
+import { VENDOR_INFO, VENDORS, type Vendor } from '../../src/agent_runtime/providers/catalog';
 import { CLAUDE_MODES, CODEX_MODES, startingMode } from '../../src/agent_runtime/runtime/launch';
 import {
   boundRuntimes,
@@ -11,6 +11,31 @@ import {
 } from '../../src/agent_runtime/runtime/runtime';
 import type { PermissionMode } from '../../src/agent_runtime/types';
 import type { ContextUsage } from '../../src/agent_runtime/usage';
+
+// Choosing a model to run needs its vendor signed in. Signs the test in to
+// the vendors with a stand-in key in the environment, as a shell that exports
+// their keys would, and returns what signs it out again. Nothing is started
+// with the keys: a test that runs a turn binds a scripted runtime.
+export function signInToVendors(vendors: readonly Vendor[] = VENDORS): () => void {
+  const previous = vendors.map(vendor => [VENDOR_INFO[vendor].apiKeyEnv, process.env[VENDOR_INFO[vendor].apiKeyEnv]] as const);
+  for (const vendor of vendors) process.env[VENDOR_INFO[vendor].apiKeyEnv] = `test-${vendor}-key`;
+  return () => {
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  };
+}
+
+// The same, for the one piece of work that chooses a model.
+export function asSignedIn<T>(work: () => T): T {
+  const signOut = signInToVendors();
+  try {
+    return work();
+  } finally {
+    signOut();
+  }
+}
 
 // The mode ids an ACP stand-in for the vendor's adapter is launched with, the
 // ones the launch specs map Sirus's modes to.

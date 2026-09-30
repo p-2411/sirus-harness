@@ -37,6 +37,7 @@ import * as sessionOwners from '../../src/persistence/sessionOwners';
 import * as processStart from '../../src/persistence/processStart';
 import { parseProcStat } from '../../src/persistence/processStart';
 import { crash, otherWindow, unreapedWindow, zombieWindow } from '../support/window';
+import { asSignedIn } from '../support/runtime';
 
 let directory: string;
 
@@ -274,7 +275,7 @@ describe('session persistence', () => {
   test('restores sessions, selected session, models, and complete message history', () => {
     const first = new Session({ id: 'first-id', name: 'First', directory: '/projects/first', model: 'claude-fable-5-1' });
     first.append({ role: 'user', content: [{ type: 'text', text: 'Inspect this' }] });
-    first.addParticipant('reviewer', 'gpt-5.6-terra');
+    asSignedIn(() => first.addParticipant('reviewer', 'gpt-5.6-terra'));
     first.setThinkingLevel('medium');
     first.setThinkingLevel('xhigh', 'reviewer');
     first.append({

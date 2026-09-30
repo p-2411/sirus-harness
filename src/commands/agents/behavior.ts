@@ -1,6 +1,6 @@
 import { openSettings } from '../../persistence/settings';
-import { providerFor } from '../../agent_runtime/providers';
-import { listedDescription, modelIds, modelInfo, modelNamed, modelsOf, vendorOf, VENDOR_INFO, VENDORS } from '../../agent_runtime/providers/catalog';
+import { isSignedIn, notSignedInMessage, runnableModelIds, signedInVendors } from '../../agent_runtime/providers';
+import { listedDescription, modelIds, modelInfo, modelNamed, modelsOf, vendorOf, VENDOR_INFO } from '../../agent_runtime/providers/catalog';
 import { resolveSubagent, type SubagentRun } from '../../agent_runtime/tools/subagents';
 import { renderTranscript, workerLabel, workerName, workerTitle } from '../../agent_runtime/tools/subagents/report';
 import {
@@ -40,13 +40,13 @@ function compareModelVersions(left: string, right: string): number {
   return left.localeCompare(right, undefined, { numeric: true, sensitivity: 'base' });
 }
 
+// A typed name is matched against the models the user can run: those the
+// vendors they are signed in to list. A name another vendor lists is refused
+// for the sign-in it needs.
 export function resolveModelReference(
   reference: string,
-  availableModels: readonly string[] = modelIds(),
+  availableModels: readonly string[] = runnableModelIds(),
 ): string {
-  if (availableModels.length === 0) {
-    throw new Error('No vendor models available yet. Use /login to connect a provider and let its model list load.');
-  }
   // Claude may list a family alias with a context qualifier, e.g. opus[1m].
   // Prefer that vendor alias over matching the same family's pinned versions.
   const named = modelNamed(reference, availableModels);
@@ -57,6 +57,12 @@ export function resolveModelReference(
     model.toLocaleLowerCase().includes(normalized),
   );
   if (matches.length === 0) {
+    const listedElsewhere = modelNamed(reference);
+    const vendor = listedElsewhere === undefined ? undefined : vendorOf(listedElsewhere);
+    if (vendor && !isSignedIn(vendor)) throw new Error(notSignedInMessage(vendor));
+    if (availableModels.length === 0) {
+      throw new Error('No vendor models available yet. Use /login to connect a provider and let its model list load.');
+    }
     throw new Error(`Unknown model "${reference}". Try: ${availableModels.join(', ')}`);
   }
   if (matches.length === 1) return matches[0];
@@ -89,7 +95,7 @@ export function modelMenuItems(args: readonly string[] = [], session?: CommandSe
   const participant = args[0]?.replace(/^@/, '');
   const current = session?.getParticipants()
     .find(candidate => candidate.name.toLocaleLowerCase() === (participant ?? DEFAULT_PARTICIPANT).toLocaleLowerCase())?.model;
-  const vendors = VENDORS.filter(vendor => providerFor(vendor).sources.list().length > 0);
+  const vendors = signedInVendors();
   if (vendors.length === 0) throw new Error('No vendor is signed in yet. Use /login to sign in to Claude or Codex, or add an API key.');
 
   return vendors.flatMap(vendor => {
@@ -157,10 +163,13 @@ export function isThinkingArgument(word: string | undefined): boolean {
   return word === 'default' || parseThinkingLevel(word) !== null;
 }
 
+// Whether a word names a model the vendors list, signed in or not: a model of
+// a vendor the user is not signed in to is still `/model`'s argument, and
+// running the command says to sign in.
 function isModelReference(word: string | undefined): boolean {
   if (word === undefined) return false;
   try {
-    resolveModelReference(word);
+    resolveModelReference(word, modelIds());
     return true;
   } catch {
     return false;

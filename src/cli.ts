@@ -236,8 +236,8 @@ export async function runCli(args: readonly string[] = process.argv.slice(2)): P
     return;
   }
   if (options.model) {
-    const { servesModel } = await import('./agent_runtime/providers');
-    if (!servesModel(options.model)) throw new Error(`Unknown model: ${options.model}. Use /model to see available models.`);
+    const { requireRunnableModel } = await import('./agent_runtime/providers');
+    requireRunnableModel(options.model);
   }
   process.chdir(options.directory!);
   if (options.print) {

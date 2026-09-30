@@ -5,7 +5,7 @@ import { requestPermission } from '../permissions/approvals';
 import { requestAnswers } from '../permissions/questions';
 import { DEFAULT_PERMISSION_MODE } from '../permissions/policy';
 import { sirusPrompt } from '../prompt';
-import { requireKnownModel, servesModel } from '../providers';
+import { requireRunnableModel, servesModel } from '../providers';
 import { DEFAULT_MODEL, listedSpelling, modelIds, resolveModel, unavailableModelMessage, vendorOf, type Vendor } from '../providers/catalog';
 import { discoverModels } from '../providers/discovery';
 import type { Source } from '../providers/sources';
@@ -1367,7 +1367,7 @@ export class Session {
   }
 
   setSubagentModel(model: string | null): void {
-    const served = model === null ? null : requireKnownModel(model);
+    const served = model === null ? null : requireRunnableModel(model);
     if (this.subagentModel === served) return;
     this.chosenSubagentModel = served;
     this.changes.notify();

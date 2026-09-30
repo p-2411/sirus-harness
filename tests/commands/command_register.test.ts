@@ -22,6 +22,7 @@ import { loginMenuItems } from '../../src/commands/authentication/behavior';
 import { Session } from '../../src/agent_runtime/session';
 import { providerFor } from '../../src/agent_runtime/providers';
 import { resolveModelReference } from '../../src/commands/agents/behavior';
+import { spawnDescription } from '../../src/agent_runtime/tools/agents';
 import { MODELS, VENDORS, rememberListedModels } from '../../src/agent_runtime/providers/catalog';
 import type { SubagentRun } from '../../src/agent_runtime/tools/subagents';
 import type { Feedback } from '../../src/commands/feedback';
@@ -312,6 +313,7 @@ describe('executeCommand', () => {
   });
 
   test('model command changes only the active populated session', () => {
+    signIn();
     const session = new Session();
     const other = new Session();
     session.append({ role: 'user', content: [{ type: 'text', text: 'Hello' }] });
@@ -351,6 +353,7 @@ describe('executeCommand', () => {
   });
 
   test('choosing Sirus in an empty session saves the default without changing peers', () => {
+    signIn();
     const session = new Session();
     const other = new Session();
     runCommand('model', ['@Sirus', 'sol'], session);
@@ -360,6 +363,7 @@ describe('executeCommand', () => {
   });
 
   test('model command changes a named participant and accepts its @ prefix', () => {
+    signIn();
     const session = new Session();
     openSettings().set({ sirusModel: 'gpt-5.6-terra' });
     session.addParticipant('reviewer', 'gpt-5.6-terra');
@@ -373,6 +377,7 @@ describe('executeCommand', () => {
   });
 
   test('model command sets a thinking level after the model', () => {
+    signIn();
     const session = new Session();
     session.addParticipant('reviewer', 'claude-sonnet-5');
     expect(runCommand('model', ['haiku', 'high'], session)).toMatchObject({ text: expect.stringContaining('@sirus thinking set to high.') });
@@ -383,6 +388,7 @@ describe('executeCommand', () => {
   });
 
   test('model command accepts an unambiguous partial model name', () => {
+    signIn();
     const session = new Session();
     expect(runCommand('model', ['HAIKU'], session)).toEqual({
       kind: 'success',
@@ -402,11 +408,13 @@ describe('executeCommand', () => {
   });
 
   test('model command rejects a partial name matching different model families', () => {
+    signIn();
     expect(() => runCommand('model', ['claude'])).toThrow(/ambiguous model/i);
     expect(() => runCommand('model', ['claude'])).toThrow(/claude-opus-5/);
   });
 
   test('opus keeps working after Claude reports its qualified family alias', () => {
+    signIn();
     const session = new Session();
     runCommand('model', ['opus'], session);
     expect(session.getModel()).toBe('claude-opus-5-5');
@@ -425,9 +433,48 @@ describe('executeCommand', () => {
     runCommand('model', ['subagent', 'opus'], session);
     expect(session.getSubagentModel()).toBe('opus[1m]');
     expect(() => resolveModelReference('claude-opus-5')).toThrow(/unknown model/i);
-    signIn();
     expect(menuItems('model', []).filter(item => item.key.includes('opus')).map(item => item.key))
       .toEqual(['opus[1m]']);
+  });
+
+  // A model runs only on a credential of its vendor, so a vendor the user is
+  // not signed in to offers nothing anywhere a model is chosen: the /model
+  // menu, a typed name, a new @participant, the subagent pin, or the list
+  // SpawnAgent gives the agents. Each refusal says to sign in.
+  test('a vendor that is not signed in offers no model to run anywhere', async () => {
+    providerFor('claude').sources.addApiKey('sk-ant-model-menu-1234');
+    const session = new Session();
+    const signInToCodex = 'Codex is not signed in. Use /login codex to sign in, or add an API key.';
+    expect(menuItems('model', []).map(item => item.key)).not.toContain('gpt-6-sol');
+    expect(() => runCommand('model', ['gpt-6-sol'], session)).toThrow(signInToCodex);
+    expect(() => runCommand('model', ['subagent', 'gpt-6-sol'], session)).toThrow(signInToCodex);
+    expect(() => session.addParticipant('reviewer', 'gpt-6-sol')).toThrow(signInToCodex);
+    await expect(session.sendMessage({ role: 'user', content: [{ type: 'text', text: '@reviewer gpt-6-sol look' }] }))
+      .rejects.toThrow(signInToCodex);
+    expect(session.getParticipants().map(participant => participant.name)).toEqual(['sirus']);
+    expect(spawnDescription(settingsDirectory)).toContain('- claude-opus-5-5:');
+    expect(spawnDescription(settingsDirectory)).not.toContain('gpt-6-sol');
+    runCommand('model', ['claude-opus-5-5'], session);
+    expect(session.getModel()).toBe('claude-opus-5-5');
+  });
+
+  // Signing out does not take a model away from a session that already has
+  // it: the agent stays on it, is not called unavailable, and its turn says
+  // which vendor to sign in to.
+  test('a restored agent whose vendor is signed out keeps its model and asks for a sign-in at its turn', async () => {
+    providerFor('claude').sources.addApiKey('sk-ant-model-menu-1234');
+    const saved = new Session({ model: 'gpt-6-sol' });
+    saved.append({ role: 'user', content: [{ type: 'text', text: 'Earlier' }] });
+    const session = Session.fromSnapshot(saved.toSnapshot());
+    try {
+      expect(JSON.stringify(session.getMessages())).not.toContain('no longer available');
+      await expect(session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Hello' }] }))
+        .rejects.toThrow('Codex is not signed in. Use /login codex to sign in, or add an API key.');
+      expect(session.getModel()).toBe('gpt-6-sol');
+    } finally {
+      await session.dispose();
+      await saved.dispose();
+    }
   });
 
   test('an empty vendor list never falls back to built-in models', () => {
@@ -586,11 +633,13 @@ describe('executeCommand', () => {
   });
 
   test('model command rejects unknown models', () => {
+    signIn();
     const session = new Session();
     expect(() => runCommand('model', ['gpt-2'], session)).toThrow(/unknown model/i);
   });
 
   test('thinking command starts at the model’s default and sets Sirus or a named participant', () => {
+    signIn();
     const session = new Session();
     session.addParticipant('reviewer', 'claude-sonnet-5');
 
@@ -631,6 +680,7 @@ describe('executeCommand', () => {
   });
 
   test('thinking offers only the levels the model offers and records the level it runs at', () => {
+    signIn();
     // What runtimes on these models listed for their effort option.
     rememberModelFacts('gpt-5.6-terra', { efforts: ['minimal', 'low', 'medium', 'high'], defaultEffort: 'medium' });
     rememberModelFacts('claude-haiku-4-5', { efforts: [] });
@@ -989,6 +1039,7 @@ describe('subagent model command', () => {
   });
 
   test('sets, shows and clears the model spawned subagents run on', () => {
+    signIn();
     const session = new Session();
     expect(runCommand('model', ['subagent'], session))
       .toEqual({ kind: 'info', text: 'Subagents run on the caller’s choice, agent definition, or participant’s own model.' });
