@@ -24,6 +24,9 @@ protocol is in `docs/superpowers/specs/2026-09-28-remote-control-design.md`.
 5. Run the app on the phone. In a Sirus session on the Mac, enter `/rc`, then
    scan the QR code it shows with the Camera. You can also type the Mac's
    Tailscale name (for example `mac.tailnet.ts.net`) into the app.
+   A session keeps `/rc` on in its file: after the window that turned it on
+   has closed, any Sirus window still running lists it, and opens it when the
+   phone does.
 
 Approval notifications carry a button for each of Allow, Always Allow and
 Deny that the request offers. Allowing needs the phone unlocked (Face ID or
