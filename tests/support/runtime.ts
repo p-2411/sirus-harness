@@ -9,6 +9,7 @@ import {
   type RuntimeOptions,
   type RuntimeUpdate,
 } from '../../src/agent_runtime/runtime/runtime';
+import type { StopReason } from '@agentclientprotocol/sdk';
 import type { PermissionMode } from '../../src/agent_runtime/types';
 import type { ContextUsage } from '../../src/agent_runtime/usage';
 
@@ -44,16 +45,17 @@ export function vendorModes(vendor: Vendor) {
 }
 
 // One scripted turn: what a vendor would stream for this prompt. Emit updates
-// as they would arrive and return when the turn ends; throw to fail it. The
-// runtime running the turn is the last argument, so a turn can watch itself
-// being steered (see `onSteer`).
+// as they would arrive and return when the turn ends, with the stop reason
+// when it is not `end_turn`; throw to fail it. The runtime running the turn
+// is the last argument, so a turn can watch itself being steered (see
+// `onSteer`).
 export type ScriptedTurn = (
   input: PromptInput,
   emit: (update: RuntimeUpdate) => void,
   options: RuntimeOptions,
   signal: AbortSignal,
   runtime: ScriptedRuntime,
-) => Promise<void> | void;
+) => Promise<void | StopReason> | void | StopReason;
 
 export interface ScriptedBinding {
   // Every start of this model's runtime, in order, with the options it got.
@@ -122,8 +124,9 @@ function scriptedRuntime(model: string, options: RuntimeOptions, binding: Script
       const current = turns.get(model);
       if (!current) throw new Error(`No scripted turn bound for ${model}`);
       running = true;
+      let stopReason: void | StopReason;
       try {
-        await Promise.race([
+        stopReason = await Promise.race([
           current(input, update => {
             if (update.type === 'context') runtime.context = update.usage;
             options.onUpdate(update);
@@ -134,7 +137,7 @@ function scriptedRuntime(model: string, options: RuntimeOptions, binding: Script
         running = false;
       }
       if (signal.aborted) throw signal.reason;
-      return { stopReason: 'end_turn' };
+      return { stopReason: stopReason ?? 'end_turn' };
     },
     async setPermissionMode(mode) {
       runtime.permissionMode = mode;

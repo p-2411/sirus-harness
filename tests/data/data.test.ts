@@ -978,6 +978,23 @@ describe('Session model', () => {
     ]);
   });
 
+  // A turn the vendor ended at a limit reads as finished unless it says so.
+  test.each([
+    ['max_tokens', 'The reply reached the model’s output limit and was cut off.'],
+    ['max_turn_requests', 'The turn reached its limit of model requests and stopped.'],
+  ] as const)('says when a turn ended at a limit (%s)', async (stopReason, title) => {
+    bindScriptedRuntime(testModel, (_input, emit) => {
+      emit({ type: 'text', text: 'Half a' });
+      return stopReason;
+    });
+    const session = new Session({ id: `limit-${stopReason}`, name: 'Limit', model: testModel });
+    await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Write it all' }] });
+    expect(session.getMessages().at(-1)?.content).toEqual([
+      { type: 'text', text: 'Half a' },
+      { type: 'notice', severity: 'warning', title },
+    ]);
+  });
+
   test('keeps two messages apart, records what the turn used, and recaps a reply cut short', async () => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });

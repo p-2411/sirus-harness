@@ -4,6 +4,7 @@ import type {
   CreateElicitationRequest,
   CreateElicitationResponse,
   RequestPermissionResponse,
+  StopReason,
 } from '@agentclientprotocol/sdk';
 import { abortable, abortReason, errorMessage, isAbortError, throwIfAborted, TurnCancelledError } from '../abort';
 import type { Requester } from './permissions/approvals';
@@ -52,6 +53,15 @@ import {
   type ToolCallBlock,
 } from './types';
 import { addTurnUsage, type ContextUsage } from './usage';
+
+// What a turn that ended before the model finished says under its reply,
+// for every stop reason ACP has besides a finished turn and a refusal, which
+// fails the turn. The reply stands; the notice says it is not all of it.
+const STOP_NOTICES: Record<Exclude<StopReason, 'end_turn' | 'refusal'>, string> = {
+  max_tokens: 'The reply reached the model’s output limit and was cut off.',
+  max_turn_requests: 'The turn reached its limit of model requests and stopped.',
+  cancelled: 'The vendor stopped the turn before it finished.',
+};
 
 // The persisted shape of an agent: what a session snapshot stores and what
 // the UI lists.
@@ -383,6 +393,9 @@ export class SessionAgent {
             this.seededRuntime = true;
             const result = await runtime.prompt({ ...prompt, images: input.images ?? [] }, signal);
             if (result.stopReason === 'refusal') throw new RefusalError('Vendor refused the request');
+            if (result.stopReason !== 'end_turn') {
+              this.record?.({ type: 'notice', severity: 'warning', title: STOP_NOTICES[result.stopReason] });
+            }
             this.source = source;
             answered = true;
             return;
