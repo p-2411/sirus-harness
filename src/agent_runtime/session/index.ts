@@ -471,6 +471,17 @@ export class Session {
     return { ...message, shownIn: first.span.start === opening ? first.name : tab };
   }
 
+  // The participants already in the session that a message goes to, by the
+  // rule sendMessage routes by: the names it is addressed to, else the ones
+  // it mentions, else the default. Whether it has to wait for them is read
+  // from these, whichever tab it was written in.
+  recipientsOf(text: string, to?: readonly string[]): string[] {
+    const names = to?.length ? to
+      : this.roster.readMentions(this.withoutFileMentions(text)).map(mention => mention.name);
+    const agents = names.length ? names.flatMap(name => this.roster.find(name) ?? []) : [this.roster.default];
+    return agents.map(agent => agent.name);
+  }
+
   async sendMessage(message: Draft, queuedMessage?: QueuedMessage): Promise<Message[]> {
     if (this.disposed) throw new Error('This session was deleted.');
     if (message.role !== 'user') throw new Error('Only user messages can start a session turn');
@@ -1051,9 +1062,7 @@ export class Session {
         if (atSafePoint) {
           if (atSafePoint.activeReply?.content.some(block => block.type === 'tool_call'
             && (block.status === 'pending' || block.status === 'in_progress'))) break;
-          const mentions = this.roster.readMentions(this.withoutFileMentions(next.text));
-          const names = next.to ?? (mentions.length ? mentions.map(mention => mention.name) : [this.roster.default.name]);
-          const busy = names.map(name => this.roster.find(name)).filter(agent => agent?.busy);
+          const busy = this.recipientsOf(next.text, next.to).map(name => this.roster.require(name)).filter(agent => agent.busy);
           // A tool boundary for one participant must not interrupt another.
           if (!busy.includes(atSafePoint) || busy.some(agent => agent !== atSafePoint)) break;
         }

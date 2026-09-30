@@ -536,6 +536,37 @@ test.each(['\u001b[13;5u', '\u0018\u0013'])('Enter queues, Tab completes only, %
   }
 });
 
+// A message for a working agent waits for its tool boundary, whether it is
+// typed on that agent's tab or mentions it from another one.
+test('a mention of a working agent typed on another tab waits as a message on its own tab does', async () => {
+  const model = 'test-chat-mention-queue';
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const binding = bindScriptedRuntime(model, async (input, emit) => {
+    if (input.text === 'Work') await gate;
+    emit({ type: 'text', text: 'Finished.' });
+  });
+  const session = new Session({ model });
+  session.addParticipant('peer', model);
+  const turn = session.sendMessage({ role: 'user', to: ['peer'], content: [{ type: 'text', text: 'Work' }] }).catch(() => {});
+  const chat = renderChat(session);
+  try {
+    while (binding.runtimes[0]?.prompts.length !== 1) await new Promise(resolve => setTimeout(resolve, 5));
+    session.selectParticipant('sirus');
+    await chat.flush();
+    await chat.type('@peer look here too');
+    await chat.type('\r');
+    expect(binding.runtimes[0].steers).toEqual([]);
+    expect(session.getQueuedMessages().map(message => message.text)).toEqual(['@peer look here too']);
+  } finally {
+    release();
+    await turn;
+    await chat.close();
+    await session.dispose();
+    unbindRuntime(model);
+  }
+});
+
 describe('pinned plans', () => {
   const entries: PlanEntry[] = [
     { content: 'Read the source', status: 'completed' },

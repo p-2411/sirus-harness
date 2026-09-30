@@ -1,5 +1,5 @@
 import type { Session } from '../../agent_runtime/session';
-import type { ImageBlock, MessageBlock } from '../../agent_runtime/types';
+import { textOf, type ImageBlock, type MessageBlock } from '../../agent_runtime/types';
 import { commandMenu, executeCommand, isImmediateCommand, promptContent, splitPrompt, vendorCommandFor, type PromptCommand } from '../../commands/registry';
 import type { CommandMenuEntry } from '../../commands/types';
 import { isThinkingArgument } from '../../commands/agents/behavior';
@@ -70,7 +70,7 @@ export function routeInput(session: Session, text: string, recipient: string, im
   return {
     message,
     aside: vendorCommand?.reporting && vendorTarget ? { participant: vendorTarget, text: vendorCommand.command.invocation } : null,
-    busy: message.to?.some(name => session.isParticipantWorking(name)) ?? false,
+    busy: session.recipientsOf(textOf(message), message.to).some(name => session.isParticipantWorking(name)),
     immediate: isImmediateCommand(text),
   };
 }
