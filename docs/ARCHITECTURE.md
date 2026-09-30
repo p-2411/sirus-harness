@@ -336,6 +336,11 @@ Reduced to credentials: nothing here knows a wire protocol or runs a turn.
   when nobody sets one, and the largest window it reported, which keeps the gauge from
   reading a placeholder. An agent with no thinking level of its own never sets the vendor's
   effort, so it runs at its model's default, and `/thinking default` puts it back there.
+  The lists and facts share `listed-models.json` with every other window through
+  `cachedJsonFile`: a read parses the file again once its revision moves, and a write
+  changes one vendor's list or one model's facts in the file as it stands. Each list keeps
+  the time it was reported, and `discovery.ts` asks a signed-in vendor again when its list
+  is missing or a day old; a runtime of the vendor starting reports it anyway.
 - `sources.ts`: a vendor's credentials, API keys and subscription profiles, in priority
   order, persisted through settings. The head of the list is the preferred one.
   `onProviderChange` is how the sidebar hears that a credential or the one in use changed.

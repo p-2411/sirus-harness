@@ -7,7 +7,7 @@ import { DEFAULT_PERMISSION_MODE } from '../permissions/policy';
 import { sirusPrompt } from '../prompt';
 import { requireKnownModel, servesModel } from '../providers';
 import { DEFAULT_MODEL, listedSpelling, modelIds, resolveModel, unavailableModelMessage, vendorOf, type Vendor } from '../providers/catalog';
-import { discoverMissingModels } from '../providers/discovery';
+import { discoverModels } from '../providers/discovery';
 import type { Source } from '../providers/sources';
 import { nativeCommands, type NativeCommand } from '../runtime/commands';
 import type { BackgroundTask, McpServerState } from '../runtime/runtime';
@@ -1279,7 +1279,7 @@ export class Session {
   async warmup(): Promise<void> {
     if (this.disposed) return;
     await Promise.all([
-      discoverMissingModels(this.getDirectory()).then(changed => {
+      discoverModels(this.getDirectory()).then(changed => {
         if (changed && !this.disposed) this.changes.notify();
       }),
       this.isEmpty() ? this.roster.default.warmup() : Promise.resolve(),

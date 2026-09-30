@@ -1,11 +1,9 @@
-import path from 'path';
-import { dataDirectory } from '../../dataDirectory';
-import { readJson, writeJson } from '../../persistence/atomicJson';
+import { cachedJsonFile } from '../../persistence/atomicJson';
 import type { LimitPeriod } from '../types';
 
 // Every fact about the models and vendors Sirus can talk to. This module
-// imports nothing from the rest of the app but where its one file lives and
-// the allowance windows' names: it is the leaf that the launch specs, the
+// imports nothing from the rest of the app but the cache its one file is
+// kept through and the allowance windows' names: it is the leaf that the launch specs, the
 // credential store, the login flows and the UI all read from.
 //
 // Which models there are is the vendors' to say: each runtime reports the
@@ -399,7 +397,9 @@ export function vendorOf(id: string): Vendor | undefined {
 // Each runtime reports the models its harness offers when its session opens:
 // Claude Code's aliases (`sonnet`, `opus[1m]`), which always name that line's
 // newest model, and Codex's ids. The last list per vendor is kept, on disk
-// too, so the menu is right before any runtime has started. A model only a
+// too, so the menu is right before any runtime has started, with the time it
+// was reported, so discovery can ask a vendor nobody has run lately again
+// (`providers/discovery.ts`). A model only a
 // vendor lists can be chosen and run without a catalog profile. What a
 // runtime shows about its own model (its reasoning depths, its window) is
 // kept beside the lists, by model id.
@@ -426,16 +426,11 @@ export interface ModelFacts {
 const LISTED_FILE_VERSION = 1;
 
 interface Listed {
-  file: string;
   byVendor: Partial<Record<Vendor, ListedModel[]>>;
+  // When each vendor's list was last reported, in milliseconds since the
+  // epoch. A list from before this was kept has no time, and counts as old.
+  listedAt: Partial<Record<Vendor, number>>;
   facts: Record<string, ModelFacts>;
-}
-
-// Read once per data directory, which the test suite moves between files.
-let listed: Listed | null = null;
-
-function listedFile(): string {
-  return path.join(dataDirectory(), 'listed-models.json');
 }
 
 function isListedModel(value: unknown): value is ListedModel {
@@ -452,48 +447,50 @@ function isModelFacts(value: unknown): value is ModelFacts {
     && (facts.window === undefined || (typeof facts.window === 'number' && facts.window > 0));
 }
 
-function readListed(): Listed {
-  const file = listedFile();
-  if (listed?.file === file) return listed;
-  const read = readJson(file) as { version?: unknown; vendors?: Record<string, unknown>; facts?: Record<string, unknown> } | null;
-  const byVendor: Partial<Record<Vendor, ListedModel[]>> = {};
-  const facts: Record<string, ModelFacts> = {};
-  if (read?.version === LISTED_FILE_VERSION && read.vendors) {
-    for (const vendor of VENDORS) {
-      const models = read.vendors[vendor];
-      if (Array.isArray(models)) byVendor[vendor] = models.filter(isListedModel);
-    }
-    for (const [id, value] of Object.entries(read.facts ?? {})) if (isModelFacts(value)) facts[id] = value;
+// Every window keeps its lists in the one file, and each write changes one
+// vendor's list or one model's facts in the file as it stands, so windows
+// never put back each other's older copies.
+const listedFile = cachedJsonFile<Listed>('listed-models.json', stored => {
+  const read = stored as { version?: unknown; vendors?: Record<string, unknown>; listedAt?: Record<string, unknown>; facts?: Record<string, unknown> } | null;
+  const listed: Listed = { byVendor: {}, listedAt: {}, facts: {} };
+  if (read?.version !== LISTED_FILE_VERSION || !read.vendors) return listed;
+  for (const vendor of VENDORS) {
+    const models = read.vendors[vendor];
+    if (Array.isArray(models)) listed.byVendor[vendor] = models.filter(isListedModel);
+    const at = read.listedAt?.[vendor];
+    if (typeof at === 'number') listed.listedAt[vendor] = at;
   }
-  listed = { file, byVendor, facts };
+  for (const [id, value] of Object.entries(read.facts ?? {})) if (isModelFacts(value)) listed.facts[id] = value;
   return listed;
-}
-
-function writeListed(next: Omit<Listed, 'file'>): void {
-  listed = { file: listedFile(), ...next };
-  writeJson(listed.file, { version: LISTED_FILE_VERSION, vendors: next.byVendor, facts: next.facts });
-}
+}, listed => ({ version: LISTED_FILE_VERSION, vendors: listed.byVendor, listedAt: listed.listedAt, facts: listed.facts }));
 
 function listedModels(): Partial<Record<Vendor, ListedModel[]>> {
-  return readListed().byVendor;
+  return listedFile.read().byVendor;
+}
+
+// When the vendor's list was last reported, or undefined when it never was
+// (or was before Sirus kept the time).
+export function modelsListedAt(vendor: Vendor): number | undefined {
+  return listedFile.read().listedAt[vendor];
 }
 
 export function modelFacts(id: string): ModelFacts {
-  return readListed().facts[id] ?? {};
+  return listedFile.read().facts[id] ?? {};
 }
 
 // Keeps what a runtime just showed about its model. A window only grows.
 export function rememberModelFacts(id: string, facts: ModelFacts): void {
-  const current = readListed();
-  const previous = current.facts[id] ?? {};
-  const next: ModelFacts = {
-    ...previous,
-    ...(facts.efforts ? { efforts: [...facts.efforts] } : {}),
-    ...(facts.defaultEffort ? { defaultEffort: facts.defaultEffort } : {}),
-    ...(facts.window && facts.window > (previous.window ?? 0) ? { window: facts.window } : {}),
-  };
-  if (JSON.stringify(next) === JSON.stringify(previous)) return;
-  writeListed({ byVendor: current.byVendor, facts: { ...current.facts, [id]: next } });
+  listedFile.update(current => {
+    const previous = current.facts[id] ?? {};
+    const next: ModelFacts = {
+      ...previous,
+      ...(facts.efforts ? { efforts: [...facts.efforts] } : {}),
+      ...(facts.defaultEffort ? { defaultEffort: facts.defaultEffort } : {}),
+      ...(facts.window && facts.window > (previous.window ?? 0) ? { window: facts.window } : {}),
+    };
+    if (JSON.stringify(next) === JSON.stringify(previous)) return current;
+    return { ...current, facts: { ...current.facts, [id]: next } };
+  });
 }
 
 function listedVendorOf(id: string): Vendor | undefined {
@@ -511,9 +508,13 @@ export function listedDescription(id: string): string | undefined {
   return undefined;
 }
 
-// Keeps what a vendor's runtime just said it offers.
+// Keeps what a vendor's runtime just said it offers, and when, so that
+// discovery can tell a list that is still current from an old one even when
+// the vendor offers the same models as before.
 export function rememberListedModels(vendor: Vendor, models: readonly ListedModel[]): void {
-  const current = readListed();
-  if (JSON.stringify(current.byVendor[vendor] ?? []) === JSON.stringify(models)) return;
-  writeListed({ byVendor: { ...current.byVendor, [vendor]: [...models] }, facts: current.facts });
+  listedFile.update(current => ({
+    ...current,
+    byVendor: { ...current.byVendor, [vendor]: [...models] },
+    listedAt: { ...current.listedAt, [vendor]: Date.now() },
+  }));
 }

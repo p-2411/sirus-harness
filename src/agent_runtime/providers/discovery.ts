@@ -1,7 +1,7 @@
 import { dataDirectory } from '../../dataDirectory';
 import { isAbortError } from '../../abort';
 import { allProviders } from './index';
-import { modelsOf, rememberListedModels } from './catalog';
+import { modelsListedAt, modelsOf, rememberListedModels, type Vendor } from './catalog';
 import { sourceEnvironment } from './profiles';
 import { createRuntime } from '../runtime/runtime';
 
@@ -12,10 +12,26 @@ const retry = new Map<string, { failures: number; after: number }>();
 const inFlight = new Set<string>();
 const MAX_RETRY_DELAY_MS = 60_000;
 
-export async function discoverMissingModels(directory: string): Promise<boolean> {
+// How long a vendor's list stands before it is asked for again. Every runtime
+// of the vendor reports its list as it starts, so this only decides how soon
+// a vendor nobody has run lately shows a model it has added since. A probe
+// starts the vendor's adapter as far as opening a session, which costs a few
+// seconds of a background process and no tokens, while the vendors add
+// models weeks apart: a day keeps a new model at most a day away, for at most
+// one probe a day per vendor.
+const LIST_REFRESH_MS = 24 * 60 * 60 * 1000;
+
+function listIsCurrent(vendor: Vendor): boolean {
+  const at = modelsListedAt(vendor);
+  return modelsOf(vendor).length > 0 && at !== undefined && Date.now() - at < LIST_REFRESH_MS;
+}
+
+// Asks each signed-in vendor whose list is missing or older than a day what
+// it offers; true when a list was written.
+export async function discoverModels(directory: string): Promise<boolean> {
   const results = await Promise.all(allProviders().map(async provider => {
     const vendor = provider.vendor.id;
-    if (modelsOf(vendor).length > 0) return false;
+    if (listIsCurrent(vendor)) return false;
     for (const source of provider.sources.list()) {
       const key = JSON.stringify([dataDirectory(), vendor, source]);
       if (inFlight.has(key) || (retry.get(key)?.after ?? 0) > Date.now()) continue;

@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import * as launch from '../../src/agent_runtime/runtime/launch';
-import { discoverMissingModels } from '../../src/agent_runtime/providers/discovery';
+import { discoverModels } from '../../src/agent_runtime/providers/discovery';
 import { modelIds, rememberListedModels } from '../../src/agent_runtime/providers/catalog';
 import { providerFor } from '../../src/agent_runtime/providers';
 import { vendorModes } from '../support/runtime';
@@ -59,7 +59,7 @@ test('cold discovery reads both vendors without choosing a model or sending a pr
     modes: vendorModes(options.vendor), session: () => ({ mcpServers: [] }), forkNeedsResume: false,
   }));
   try {
-    expect(await discoverMissingModels(directory)).toBe(true);
+    expect(await discoverModels(directory)).toBe(true);
     expect(modelIds()).toEqual(['opus[1m]', 'gpt-vendor-new']);
     expect(JSON.parse(readFileSync(join(directory, 'listed-models.json'), 'utf8')).vendors.claude)
       .toEqual([{ id: 'opus[1m]', description: 'Vendor model' }]);
@@ -68,7 +68,7 @@ test('cold discovery reads both vendors without choosing a model or sending a pr
       expect(calls.filter(call => call.vendor === vendor).map(call => call.method))
         .toEqual(['initialize', 'session/new']);
     }
-    expect(await discoverMissingModels(directory)).toBe(false);
+    expect(await discoverModels(directory)).toBe(false);
     expect(spec).toHaveBeenCalledTimes(2);
   } finally {
     spec.mockRestore();
@@ -76,21 +76,21 @@ test('cold discovery reads both vendors without choosing a model or sending a pr
 });
 
 test('disconnected and failing vendors never contribute built-in choices', async () => {
-  expect(await discoverMissingModels(directory)).toBe(false);
+  expect(await discoverModels(directory)).toBe(false);
   expect(modelIds()).toEqual([]);
   process.env.ANTHROPIC_API = 'test-claude';
   const spec = spyOn(launch, 'launchFor').mockImplementation(() => { throw new Error('offline'); });
   const now = spyOn(Date, 'now').mockReturnValue(10_000);
   try {
-    expect(await discoverMissingModels(directory)).toBe(false);
-    expect(await discoverMissingModels(directory)).toBe(false);
+    expect(await discoverModels(directory)).toBe(false);
+    expect(await discoverModels(directory)).toBe(false);
     expect(spec).toHaveBeenCalledTimes(1);
     now.mockReturnValue(11_001);
-    expect(await discoverMissingModels(directory)).toBe(false);
+    expect(await discoverModels(directory)).toBe(false);
     expect(spec).toHaveBeenCalledTimes(2);
     expect(modelIds()).toEqual([]);
     rememberListedModels('claude', [{ id: 'opus[1m]', description: 'Cached' }]);
-    expect(await discoverMissingModels(directory)).toBe(false);
+    expect(await discoverModels(directory)).toBe(false);
     expect(modelIds()).toEqual(['opus[1m]']);
   } finally {
     now.mockRestore();
@@ -118,7 +118,7 @@ test('an empty model list lets discovery try the next credential', async () => {
     env: options.env, mode: 'ask', modes: vendorModes(options.vendor), session: () => ({ mcpServers: [] }), forkNeedsResume: false,
   }));
   try {
-    expect(await discoverMissingModels(directory)).toBe(true);
+    expect(await discoverModels(directory)).toBe(true);
     expect(modelIds()).toEqual(['second-model']);
     expect(spec).toHaveBeenCalledTimes(2);
   } finally {
@@ -146,13 +146,51 @@ test('concurrent discovery shares an in-flight credential probe', async () => {
     env: options.env, mode: 'ask', modes: vendorModes(options.vendor), session: () => ({ mcpServers: [] }), forkNeedsResume: false,
   }));
   try {
-    const first = discoverMissingModels(directory);
-    const second = discoverMissingModels(directory);
+    const first = discoverModels(directory);
+    const second = discoverModels(directory);
     expect(await second).toBe(false);
     expect(await first).toBe(true);
     expect(spec).toHaveBeenCalledTimes(1);
     expect(modelIds()).toEqual(['found-model']);
   } finally {
+    spec.mockRestore();
+  }
+});
+
+// A vendor's list is only as current as the last runtime that reported it,
+// and a vendor nobody runs never reports again. A list older than its
+// refresh age is looked up again; a fresh one is left alone.
+test('a list older than a day is discovered again, and a fresh one is not', async () => {
+  process.env.ANTHROPIC_API = 'one-key';
+  const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
+    command: process.execPath,
+    args: ['-e', `
+      import { createInterface } from 'node:readline';
+      for await (const line of createInterface({ input: process.stdin })) {
+        const request = JSON.parse(line);
+        const reply = result => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }) + '\\n');
+        if (request.method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: {} });
+        else if (request.method === 'session/new') reply({ sessionId: 'discovery', configOptions: [{
+          id: 'model', type: 'select', name: 'Model', currentValue: 'newer-model',
+          options: [{ value: 'newer-model', name: 'Newer model' }] }] });
+      }
+    `],
+    env: options.env, mode: 'ask', modes: vendorModes(options.vendor), session: () => ({ mcpServers: [] }), forkNeedsResume: false,
+  }));
+  const day = 24 * 60 * 60 * 1000;
+  const now = spyOn(Date, 'now').mockReturnValue(1_000_000_000);
+  try {
+    rememberListedModels('claude', [{ id: 'older-model', description: 'Older model' }]);
+    now.mockReturnValue(1_000_000_000 + day - 1);
+    expect(await discoverModels(directory)).toBe(false);
+    expect(spec).not.toHaveBeenCalled();
+    now.mockReturnValue(1_000_000_000 + day);
+    expect(await discoverModels(directory)).toBe(true);
+    expect(modelIds()).toEqual(['newer-model']);
+    expect(await discoverModels(directory)).toBe(false);
+    expect(spec).toHaveBeenCalledTimes(1);
+  } finally {
+    now.mockRestore();
     spec.mockRestore();
   }
 });

@@ -145,6 +145,32 @@ describe('matchCommands', () => {
     }
   });
 
+  // Two windows share native-commands.json: a list another window's runtime
+  // reported is read here, and survives this window reporting its own.
+  test('native command lists another window reports are read, and kept by this window\'s report', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sirus-native-windows-'));
+    const previousDirectory = process.env.SIRUS_DATA_DIR;
+    process.env.SIRUS_DATA_DIR = directory;
+    try {
+      rememberNativeCommands('claude', directory, [{ name: 'agents', description: 'Manage agents', invocation: '/agents' }]);
+      const commands = join(import.meta.dir, '../../src/agent_runtime/runtime/commands.ts');
+      const other = Bun.spawnSync([process.execPath, '-e', `
+        const { rememberNativeCommands } = await import(${JSON.stringify(commands)});
+        rememberNativeCommands('gpt', ${JSON.stringify(directory)}, [{ name: 'skill', description: 'A skill', invocation: '$skill' }]);
+      `], { env: { ...process.env, SIRUS_DATA_DIR: directory }, stderr: 'pipe' });
+      expect(other.stderr.toString()).toBe('');
+      expect(nativePrompt('/codex:skill go', 'gpt', directory)).toBe('$skill go');
+      rememberNativeCommands('claude', directory, [{ name: 'memory', description: 'Edit memory', invocation: '/memory' }]);
+      expect(nativePrompt('/codex:skill go', 'gpt', directory)).toBe('$skill go');
+      const stored = JSON.parse(readFileSync(join(directory, 'native-commands.json'), 'utf8'));
+      expect(stored.lists.map((list: { vendor: string }) => list.vendor)).toEqual(['claude', 'gpt']);
+    } finally {
+      if (previousDirectory === undefined) delete process.env.SIRUS_DATA_DIR;
+      else process.env.SIRUS_DATA_DIR = previousDirectory;
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   test('/init leaves CLAUDE.md importing the AGENTS.md the agent wrote', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'sirus-init-'));
     try {

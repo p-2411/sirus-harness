@@ -7,7 +7,7 @@ import path from 'path';
 import { PassThrough } from 'stream';
 import { TurnCancelledError } from '../../src/abort';
 import { providerFor, servableModelIds, servesModel } from '../../src/agent_runtime/providers';
-import { modelIds, modelsOf, modelInfo, rememberListedModels, VENDOR_INFO } from '../../src/agent_runtime/providers/catalog';
+import { modelFacts, modelIds, modelsOf, modelInfo, rememberListedModels, rememberModelFacts, VENDOR_INFO } from '../../src/agent_runtime/providers/catalog';
 import { browserCommand } from '../../src/agent_runtime/providers/login';
 import { loginCodex, readCodexAccount, readCodexRateLimits } from '../../src/agent_runtime/providers/openai/codex-account';
 import { sourceEnvironment } from '../../src/agent_runtime/providers/profiles';
@@ -83,6 +83,39 @@ test('model choices come exclusively from cached vendor reports', () => {
     rememberListedModels('claude', []);
     expect(modelsOf('claude')).toEqual([]);
     expect(modelIds()).toEqual(['gpt-vendor-model']);
+  } finally {
+    if (previous === undefined) delete process.env.SIRUS_DATA_DIR;
+    else process.env.SIRUS_DATA_DIR = previous;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+// Two windows share one listed-models.json. What another window's runtime
+// reported is seen here at once, and a write here changes only its own
+// vendor's list or model's facts, never putting back an older copy.
+test('model lists and facts another window writes are read, and kept by this window\'s writes', () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'sirus-listed-windows-'));
+  const previous = process.env.SIRUS_DATA_DIR;
+  process.env.SIRUS_DATA_DIR = directory;
+  try {
+    rememberListedModels('claude', [{ id: 'sonnet', description: 'Old' }]);
+    expect(modelsOf('claude')).toEqual(['sonnet']);
+    const catalog = path.resolve(import.meta.dir, '../../src/agent_runtime/providers/catalog.ts');
+    const other = Bun.spawnSync([process.execPath, '-e', `
+      const catalog = await import(${JSON.stringify(catalog)});
+      catalog.rememberListedModels('claude', [{ id: 'sonnet', description: 'New' }, { id: 'fable', description: 'Fable' }]);
+      catalog.rememberListedModels('gpt', [{ id: 'gpt-vendor-model', description: 'GPT' }]);
+      catalog.rememberModelFacts('fable', { window: 500_000 });
+    `], { env: { ...process.env, SIRUS_DATA_DIR: directory }, stderr: 'pipe' });
+    expect(other.stderr.toString()).toBe('');
+    expect(modelsOf('claude')).toEqual(['sonnet', 'fable']);
+    expect(modelsOf('gpt')).toEqual(['gpt-vendor-model']);
+    expect(modelFacts('fable')).toEqual({ window: 500_000 });
+    rememberModelFacts('sonnet', { window: 1_000_000 });
+    const stored = JSON.parse(readFileSync(path.join(directory, 'listed-models.json'), 'utf8'));
+    expect(stored.vendors.claude.map((model: { id: string }) => model.id)).toEqual(['sonnet', 'fable']);
+    expect(stored.vendors.gpt.map((model: { id: string }) => model.id)).toEqual(['gpt-vendor-model']);
+    expect(stored.facts).toEqual({ fable: { window: 500_000 }, sonnet: { window: 1_000_000 } });
   } finally {
     if (previous === undefined) delete process.env.SIRUS_DATA_DIR;
     else process.env.SIRUS_DATA_DIR = previous;

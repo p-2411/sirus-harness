@@ -116,9 +116,11 @@ const listsFile = cachedJsonFile<StoredLists>('native-commands.json', stored => 
 // Keeps what a runtime in the directory just reported.
 export function rememberNativeCommands(vendor: Vendor, directory: string, commands: readonly NativeCommand[]): void {
   const resolved = path.resolve(directory);
-  const lists = listsFile.read().lists.filter(list => !(list.vendor === vendor && list.directory === resolved));
-  lists.unshift({ vendor, directory: resolved, commands: [...commands] });
-  listsFile.write({ version: FILE_VERSION, lists: lists.slice(0, KEPT_LISTS) });
+  listsFile.update(current => {
+    const lists = current.lists.filter(list => !(list.vendor === vendor && list.directory === resolved));
+    lists.unshift({ vendor, directory: resolved, commands: [...commands] });
+    return { version: FILE_VERSION, lists: lists.slice(0, KEPT_LISTS) };
+  });
 }
 
 // The commands a participant of the vendor, running in the directory, last
