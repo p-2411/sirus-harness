@@ -896,7 +896,7 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
           directory={currSession.getDirectory()}
           awaitingApproval={approvals.length > 0}
           awaitingAnswer={questions.length > 0}
-          compacting={currSession.isCompacting()}
+          compacting={currSession.isCompacting(selected)}
           startedAt={currSession.getTurnStartedAt(selected)}
           quietFor={() => currSession.getTurnQuietFor(selected)}
         />

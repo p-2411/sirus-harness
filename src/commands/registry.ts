@@ -12,7 +12,7 @@ import { updateCommandSpec, versionCommandSpec } from './update/commands';
 import { rewindCommandSpec } from './checkpoints/commands';
 import { notifyCommandSpec } from './notifications/commands';
 import { rcCommandSpec } from './remote/commands';
-import { isAutoSendable } from '../agent_runtime/session/messageQueue';
+import { isCommandLine } from '../agent_runtime/session/messageQueue';
 import { commandUsage } from './types';
 import { VENDOR_INFO, type Vendor } from '../agent_runtime/providers/catalog';
 import { isReportingCommand, vendorPrefixed, type NativeCommand } from '../agent_runtime/runtime/commands';
@@ -258,7 +258,7 @@ export function isNativeCommand(text: string, commands: readonly NativeCommand[]
 // unless it calls a vendor command. The chat's send and the input bar's
 // menus both go by this one test.
 export function isSirusCommand(text: string, nativeCommands: readonly NativeCommand[]): boolean {
-  return !isAutoSendable(text) && !isNativeCommand(text, nativeCommands);
+  return isCommandLine(text) && !isNativeCommand(text, nativeCommands);
 }
 
 // Commands that can run while another turn is active. Native /effort and

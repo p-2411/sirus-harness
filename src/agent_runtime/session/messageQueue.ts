@@ -9,10 +9,11 @@ export interface QueuedMessage {
   readonly to?: readonly string[];
 }
 
-// Commands can open pickers or secret entry, so leave them (and anything
-// following them) queued for the visible Chat to handle in order.
-export function isAutoSendable(text: string): boolean {
-  return !/^(?:\/[^/\s]+(?:\s|$)|!)/.test(text);
+// A line that opens with `/name`: a command to whoever reads it, Sirus or the
+// agent's vendor, which a turn under way cannot take in. A path such as
+// /usr/bin is a message.
+export function isCommandLine(text: string): boolean {
+  return /^\/[^/\s]+(?:\s|$)/.test(text);
 }
 
 // Messages typed while the agents work, oldest first.
@@ -25,6 +26,10 @@ export class MessageQueue {
 
   all(): readonly QueuedMessage[] {
     return this.items;
+  }
+
+  has(message: QueuedMessage): boolean {
+    return this.items.some(item => item.id === message.id);
   }
 
   push(text: string, images?: readonly ImageBlock[], content?: readonly MessageBlock[], to?: readonly string[]): void {
@@ -48,10 +53,5 @@ export class MessageQueue {
     const taken = this.items.filter(message => ids.includes(message.id));
     this.items = this.items.filter(message => !taken.includes(message));
     return taken;
-  }
-
-  firstAutoSendable(): QueuedMessage | undefined {
-    const next = this.items[0];
-    return next && isAutoSendable(next.text) ? next : undefined;
   }
 }

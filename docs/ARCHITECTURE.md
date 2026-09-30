@@ -95,8 +95,8 @@ facade over collaborators in the same folder, each constructible on its own:
 - `CheckpointLog`: directory snapshots taken before each turn, and the cross-session
   interlock that makes restoring one safe. Injectable `DirectoryActivity`; the default is
   process-wide.
-- `MessageQueue`: prompts queued while a turn runs. `isAutoSendable` is the one rule for
-  which of them drain on their own.
+- `MessageQueue`: prompts queued for agents that are busy. `isCommandLine` is the one rule
+  for which of them a turn under way cannot take in.
 - `ChangeFeed`: listeners, version counters, and the 50 ms streaming throttle.
 
 A checkpoint records the sequence number of the prompt that started its turn. Rewinding the
@@ -141,12 +141,12 @@ The session's workers are the subagents its participants spawned, and they are b
 tasks: nothing waits on one. A foreground spawn is the exception, whose SpawnAgent call waits
 for the report (`awaitForeground`); when that wait ends first, because the owner's turn was
 cancelled or it reached `TOOL_WAIT_LIMIT_MS`, a little inside the five minutes after which
-both vendors give up on a tool call, the run becomes a background one. When a worker ends, `workerFinished` queues its report and
-`flushReports` delivers it as soon as nothing else holds the session: no turn, rewind,
-compaction or directory restore. `deliverReports` gives it to the agent that spawned it as a
-message from the run, which starts that agent's turn the way a peer's message does, one turn
-per owner however many of its workers ended; `sendNextQueuedPrompt` sends the reports before
-it drains what the user queued. That entry is `hidden`: the runtimes read it in the record,
+both vendors give up on a tool call, the run becomes a background one. When a worker ends,
+`workerFinished` steers its report into its owner's turn, or queues it for the owner, and
+`drain` delivers it as soon as the owner is free, whatever its peers are doing: no turn of
+its own, no compaction of its own, and no rewind or directory restore. `deliverReports` gives it
+to the agent that spawned it as a message from the run, which starts that agent's turn the way
+a peer's message does, one turn per owner however many of its workers ended. That entry is `hidden`: the runtimes read it in the record,
 the chat shows no message for it, and the same text is set as the `output` of the SpawnAgent
 call the run came from (`toolCallOf`), which is where the user reads it. The snapshot
 carries a `WorkerRecord` per run, so a run still working when Sirus quits comes back
@@ -160,9 +160,19 @@ spawn still setting up its worker. A worktree a worker changed outlives the sess
 `app.tsx` calls it from `deleteSession`, which the sidebar's delete control and `ctrl+d`
 reach.
 
+`drain` is the one place what waits for an agent goes out, and it runs whenever something that
+held an agent lets go of it: the agent's own turn ending (`RuntimeHost.turnEnded`), a send,
+compaction or rewind ending. For each agent that is free it sends that agent's reports first,
+then what was queued for it, oldest first, a turn at a time; a message waits for every agent it
+goes to, and what was queued after it for any of them waits behind it. At a tool boundary
+(`toolsSettled`) an agent is steered with the text queued for it alone, up to anything that
+needs a turn of its own. Ctrl+Enter (`deliverQueuedMessages` with no agent) steers the text into
+the turns it is for and stops only the agents that what cannot be steered waits for.
+
 Compaction belongs to the runtime. Each one folds its own conversation when its window
 fills and reports it; `Session.compact` asks a participant's runtime (the selected one's
-unless named) to do it now by sending `/compact` as a prompt, which both vendors take as a
+unless named) to do it now, once that participant is free and while its peers carry on, by
+sending `/compact` as a prompt, which both vendors take as a
 slash command, with whatever the user wants the summary to keep after it: Claude Code reads
 those as instructions, Codex compacts without any and the command says so. What comes back
 is a compaction block in that participant's record, rendered as a rule in the chat. There is

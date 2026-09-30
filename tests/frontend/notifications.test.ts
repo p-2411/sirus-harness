@@ -17,7 +17,10 @@ import {
   turnSummary,
 } from '../../src/frontend/useNotifications';
 import { notifyCommandSpec } from '../../src/commands/notifications/commands';
-import { asSignedIn } from '../support/runtime';
+import { asSignedIn, bindScriptedRuntime, unbindRuntime } from '../support/runtime';
+
+const quickModel = 'test-notify-quick-model';
+const slowModel = 'test-notify-slow-model';
 import {
   notifySubagents,
   registerSubagent,
@@ -136,62 +139,89 @@ describe('notification settings and delivery', () => {
 });
 
 describe('notification event subscriptions', () => {
-  test('notifies each completed session once, reports errors, skips cancellation, and cleans up', () => {
-    const session = new Session({ name: 'Background work' });
-    let status: SessionStatus = 'idle';
-    let cancelled = false;
-    const statusSpy = spyOn(session, 'getStatus').mockImplementation(() => status);
-    const cancelSpy = spyOn(session, 'wasLastTurnCancelled').mockImplementation(() => cancelled);
+  test('notifies each finished turn once, reports failures, skips cancellation, and cleans up', async () => {
+    let outcome: 'answer' | 'fail' | 'wait' = 'answer';
+    bindScriptedRuntime(quickModel, async (_input, emit, _options, signal) => {
+      if (outcome === 'fail') throw new Error('The vendor fell over.');
+      if (outcome === 'wait') await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+      emit({ type: 'text', text: 'Finished the update.\nMore detail.' });
+    });
+    const session = new Session({ name: 'Background work', model: quickModel });
     const sent: string[] = [];
     const stop = subscribeSessionNotifications([session], (title, body) => sent.push(`${title}: ${body}`));
-    const change = (next: SessionStatus) => {
-      status = next;
-      session.append({ role: 'assistant', content: [{ type: 'text', text: 'Finished the update.\nMore detail.' }] });
-    };
+    const prompt = () => session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Update it' }] });
     try {
-      change('working');
-      change('idle');
-      change('idle');
+      await prompt();
       expect(sent).toEqual(['Sirus · Background work: @sirus: Finished the update.']);
-      change('working');
-      change('error');
-      expect(sent[1]).toBe('Sirus · Background work: The turn failed.');
-      change('working');
-      cancelled = true;
-      change('idle');
+      outcome = 'fail';
+      await prompt().catch(() => {});
+      expect(sent[1]).toBe("Sirus · Background work: @sirus's turn failed.");
+      outcome = 'wait';
+      const stopped = prompt();
+      await new Promise(resolve => setTimeout(resolve, 10));
+      session.cancelParticipant('sirus');
+      await stopped.catch(() => {});
       expect(sent).toHaveLength(2);
       stop();
-      cancelled = false;
-      change('working');
-      change('idle');
+      outcome = 'answer';
+      await prompt();
       expect(sent).toHaveLength(2);
     } finally {
       stop();
-      statusSpy.mockRestore();
-      cancelSpy.mockRestore();
+      await session.dispose();
+      unbindRuntime(quickModel);
+    }
+  });
+
+  test('an agent that finishes while its peer works is announced then, in its own words', async () => {
+    let releasePeer!: () => void;
+    const peerGate = new Promise<void>(resolve => { releasePeer = resolve; });
+    bindScriptedRuntime(quickModel, (_input, emit) => { emit({ type: 'text', text: 'Fixed the parser.' }); });
+    bindScriptedRuntime(slowModel, async (_input, emit) => {
+      await peerGate;
+      emit({ type: 'text', text: 'Reviewed it all.' });
+    });
+    const session = new Session({ name: 'Pair', model: quickModel });
+    session.addParticipant('peer', slowModel);
+    const sent: string[] = [];
+    const stop = subscribeSessionNotifications([session], (title, body) => sent.push(`${title}: ${body}`));
+    const peerTurn = session.sendMessage({ role: 'user', to: ['peer'], content: [{ type: 'text', text: 'Review everything' }] });
+    try {
+      await session.sendMessage({ role: 'user', to: ['sirus'], content: [{ type: 'text', text: 'Fix the parser' }] });
+      expect(sent).toEqual(['Sirus · Pair: @sirus: Fixed the parser.']);
+      releasePeer();
+      await peerTurn;
+      expect(sent).toEqual(['Sirus · Pair: @sirus: Fixed the parser.', 'Sirus · Pair: @peer: Reviewed it all.']);
+    } finally {
+      stop();
+      releasePeer();
+      await peerTurn.catch(() => {});
+      await session.dispose();
+      unbindRuntime(quickModel);
+      unbindRuntime(slowModel);
     }
   });
 
   test('never uses a previous turn as the completion summary', () => {
     const session = new Session({ model: 'gpt-5.6-luna' });
     asSignedIn(() => session.addParticipant('reviewer', session.getModel()));
-    session.append({ role: 'assistant', content: [{ type: 'text', text: 'Old answer.' }] });
-    session.append({ role: 'user', content: [{ type: 'text', text: 'New request.' }] });
-    expect(turnSummary(session, 'idle')).toBe('Turn finished.');
+    session.append({ role: 'assistant', participant: 'reviewer', content: [{ type: 'text', text: 'Old answer.' }] });
+    session.append({ role: 'user', to: ['reviewer'], content: [{ type: 'text', text: 'New request.' }] });
+    expect(turnSummary(session, 'reviewer')).toBe('@reviewer finished.');
     session.append({ role: 'assistant', participant: 'reviewer', content: [{ type: 'text', text: 'Current progress.' }] });
     // An entry that is nothing but tool activity has no closing words of its
     // own, so the summary keeps walking back through this turn.
-    session.append({ role: 'assistant', participant: 'sirus', content: [{
+    session.append({ role: 'assistant', participant: 'reviewer', content: [{
       type: 'tool_call', id: 'call-1', kind: 'read', title: 'notes.md',
       status: 'completed', locations: [], content: [],
     }] });
-    expect(turnSummary(session, 'idle')).toBe('@reviewer: Current progress.');
+    expect(turnSummary(session, 'reviewer')).toBe('@reviewer: Current progress.');
   });
 
   test('passes over an entry the chat never showed', () => {
     const session = new Session({ model: 'gpt-5.6-luna' });
     asSignedIn(() => session.addParticipant('reviewer', session.getModel()));
-    session.append({ role: 'user', content: [{ type: 'text', text: 'Delegate it.' }] });
+    session.append({ role: 'user', to: ['reviewer'], content: [{ type: 'text', text: 'Delegate it.' }] });
     session.append({ role: 'assistant', participant: 'reviewer', content: [{ type: 'text', text: 'Spawned a worker.' }] });
     // A worker's report is in the record for the runtimes alone: the user
     // reads it under the SpawnAgent row, so it closes nobody's turn.
@@ -201,7 +231,7 @@ describe('notification event subscriptions', () => {
       hidden: true,
       content: [{ type: 'text', text: 'Subagent sub-1234 done after 45s.' }],
     });
-    expect(turnSummary(session, 'idle')).toBe('@reviewer: Spawned a worker.');
+    expect(turnSummary(session, 'reviewer')).toBe('@reviewer: Spawned a worker.');
   });
 
   test('notifies once for each new approval and uses the latest session list', async () => {
@@ -269,9 +299,9 @@ describe('notification event subscriptions', () => {
     }
   });
 
-  test('leaves a busy session to announce its own turn', () => {
+  test('leaves an owner that is working to announce its own turn', () => {
     const session = new Session({ id: 'worker-busy-owner', name: 'Busy' });
-    const statusSpy = spyOn(session, 'getStatus').mockImplementation(() => 'working');
+    const statusSpy = spyOn(session, 'isParticipantWorking').mockImplementation(name => name === 'sirus');
     const run = workerRun({ id: 'sub-quiet', sessionId: session.getId() });
     registerSubagent(run);
     const sent: string[] = [];

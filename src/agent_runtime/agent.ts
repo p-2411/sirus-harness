@@ -87,6 +87,9 @@ export interface RuntimeHost {
   // A notice received between turns has no transcript entry to sit in.
   notice(agent: SessionAgent, notice: NoticeBlock): void;
   toolsSettled?(agent: SessionAgent): void;
+  // A turn of this agent ended, however it went: what waits for the agent
+  // can go.
+  turnEnded?(agent: SessionAgent): void;
   // The user’s subagent model pin; null leaves the choice to the caller.
   subagentModel(): string | null;
   // The host a worker of this session runs under: its own worktree, the
@@ -115,6 +118,9 @@ export interface AgentOptions extends Omit<Participant, 'model'> {
   subagentId?: string;
   definition?: AgentDefinition;
 }
+
+// How a turn ended: it answered, it failed, or the user stopped it.
+export type TurnOutcome = 'answered' | 'failed' | 'cancelled';
 
 export interface TurnInput {
   text: string;
@@ -174,6 +180,8 @@ export class SessionAgent {
   private source: Source | null = null;
   private turn: AbortController | null = null;
   private cancels = 0;
+  // How many turns have ended, and how the last one did.
+  private ended: { count: number; outcome: TurnOutcome } = { count: 0, outcome: 'answered' };
   // When the runtime last reported anything, and how many of its approvals
   // and questions are waiting on the user: the turn is quiet, not stuck,
   // while one is.
@@ -323,6 +331,11 @@ export class SessionAgent {
     return this.turn !== null;
   }
 
+  // The turns this agent has finished, and how the last of them ended.
+  get turnsEnded(): { count: number; outcome: TurnOutcome } {
+    return this.ended;
+  }
+
   get activeReply(): Message | null {
     return this.entry;
   }
@@ -381,6 +394,7 @@ export class SessionAgent {
     options.entry.startedAt = Date.now();
     this.record = this.recorder(options.entry, options.onUpdate);
     let answered = false;
+    let stopped = false;
     try {
       throwIfAborted(signal);
       let failure: TurnFailure | undefined;
@@ -424,9 +438,8 @@ export class SessionAgent {
       if (!failure) throw new Error(this.model ? notSignedInMessage(this.vendor) : noModelMessage());
       throw new Error(failure.message);
     } catch (error) {
-      if (!signal.aborted && !isAbortError(error)) {
-        this.record?.({ type: 'notice', severity: 'error', title: errorMessage(error) });
-      }
+      stopped = signal.aborted || isAbortError(error);
+      if (!stopped) this.record?.({ type: 'notice', severity: 'error', title: errorMessage(error) });
       throw error;
     } finally {
       outer?.removeEventListener('abort', follow);
@@ -440,6 +453,8 @@ export class SessionAgent {
       this.turn = null;
       this.record = null;
       this.entry = null;
+      this.ended = { count: this.ended.count + 1, outcome: answered ? 'answered' : stopped ? 'cancelled' : 'failed' };
+      if (!this.subagentId) this.host.turnEnded?.(this);
     }
   }
 

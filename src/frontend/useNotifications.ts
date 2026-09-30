@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
-import type { Session, SessionStatus } from '../agent_runtime/session';
+import type { Session } from '../agent_runtime/session';
+import type { TurnOutcome } from '../agent_runtime/agent';
+import { keyOf } from '../agent_runtime/session/roster';
 import { DEFAULT_PARTICIPANT, textOf, type SubagentStatus } from '../agent_runtime/types';
 import { pendingApprovals, subscribePermissions } from '../agent_runtime/permissions/approvals';
 import { pendingQuestions, subscribeQuestions } from '../agent_runtime/permissions/questions';
@@ -21,38 +23,45 @@ function firstLine(text: string): string {
   return truncate(line, BODY_LENGTH);
 }
 
-// The closing words of the turn: the last thing an agent said.
-export function turnSummary(session: Session, status: SessionStatus): string {
-  if (status === 'error') return 'The turn failed.';
-  const messages = session.getMessages();
+// The closing words of an agent's turn: the last thing it said since what
+// woke it, or that the turn failed.
+export function turnSummary(session: Session, participant: string, outcome: TurnOutcome = 'answered'): string {
+  if (outcome === 'failed') return `@${participant}'s turn failed.`;
+  const messages = session.getMessages(participant);
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index];
-    if (message.role === 'user') break;
+    // What woke the turn, a prompt or a peer's message, is where it began.
+    if (message.role === 'user' || keyOf(message.participant ?? DEFAULT_PARTICIPANT) !== keyOf(participant)) break;
     // A hidden entry is nobody's closing words: it was never on screen.
     if (message.hidden) continue;
     const line = firstLine(textOf(message));
-    if (line) return `@${message.participant ?? DEFAULT_PARTICIPANT}: ${line}`;
+    if (line) return `@${participant}: ${line}`;
   }
-  return 'Turn finished.';
+  return `@${participant} finished.`;
 }
 
+// Each agent is announced when its turn ends and nothing else starts for it,
+// whatever its peers are still doing; a turn the user stopped is not.
 // Keep subscriptions separate from React so each event source owns its cleanup.
 export function subscribeSessionNotifications(sessions: readonly Session[], send = notify): () => void {
-  const statuses = new Map<Session, SessionStatus>();
   const unsubscribes = sessions.map(session => {
-    statuses.set(session, session.getStatus());
-    return session.subscribe(() => {
-      const previous = statuses.get(session);
-      const current = session.getStatus();
-      if (previous === current) return;
-      statuses.set(session, current);
-      if (previous === 'working' && current !== 'working' && !session.wasLastTurnCancelled()) {
+    // How many of each agent's turns had ended when it was last seen done.
+    const announced = new Map<string, number>();
+    const look = (announce: boolean) => {
+      for (const { name } of session.getParticipants()) {
+        const ended = session.getTurnsEnded(name);
+        const seen = announced.get(name) ?? 0;
+        if (seen === ended.count || session.isParticipantWorking(name)) continue;
+        announced.set(name, ended.count);
+        if (!announce || ended.outcome === 'cancelled') continue;
         const title = `Sirus · ${session.getName()}`;
-        const body = turnSummary(session, current);
+        const body = turnSummary(session, name, ended.outcome);
         send(title, body);
         pushRemote(session, title, body, { kind: 'finished' });
       }
-    });
+    };
+    look(false);
+    return session.subscribe(() => look(true));
   });
   return () => {
     for (const stop of unsubscribes) stop();
@@ -110,7 +119,7 @@ export function subscribeWorkerNotifications(
       if (previous !== 'working' || run.status === 'working' || run.status === 'cancelled') continue;
       // While its owner is still working the owner's own finish will say so.
       const session = getSessions().find(candidate => candidate.getId() === run.sessionId);
-      if (session?.getStatus() === 'working') continue;
+      if (session?.getParticipants().some(participant => participant.name === run.owner) && session.isParticipantWorking(run.owner)) continue;
       const closing = firstLine(run.finalMessage ?? run.error ?? '');
       send(
         `Sirus · ${session?.getName() ?? 'worker'}`,

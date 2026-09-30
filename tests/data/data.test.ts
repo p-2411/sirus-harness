@@ -1803,7 +1803,7 @@ describe('Session model', () => {
     await expect(turn).rejects.toMatchObject({ name: 'AbortError' });
     expect(runtimeSignal?.aborted).toBe(true);
     expect(session.getStatus()).toBe('idle');
-    expect(session.wasLastTurnCancelled()).toBe(true);
+    expect(session.getTurnsEnded('sirus').outcome).toBe('cancelled');
     // What it wrote before it was cut short stays in the record, and nothing more.
     expect(session.getMessages()).toEqual([
       { seq: 0, role: 'user', to: ['sirus'], content: [{ type: 'text', text: 'Start' }] },
@@ -1855,7 +1855,8 @@ describe('Session model', () => {
       releaseCapture();
       await until(() => session.getStatus() === 'idle', 'the report turn to end');
       expect(prompts).toEqual(['Delegate it']);
-      expect(session.wasLastTurnCancelled()).toBe(true);
+      // The owner was never prompted, so it has no second turn to announce.
+      expect(session.getTurnsEnded('sirus').count).toBe(1);
     } finally {
       releaseWorker();
       releaseCapture?.();
@@ -3174,7 +3175,7 @@ test('steering records the injection boundary before the runtime streams its con
   }
 });
 
-test.each(['/help', '!echo hello'])('queued %s blocks later text at a tool boundary', async command => {
+test('a queued command blocks later text at a tool boundary', async () => {
   let emit!: (update: RuntimeUpdate) => void;
   let finish!: () => void;
   const gate = new Promise<void>(resolve => { finish = resolve; });
@@ -3183,16 +3184,40 @@ test.each(['/help', '!echo hello'])('queued %s blocks later text at a tool bound
   const turn = session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Work' }] });
   try {
     await until(() => !!emit, 'runtime to start');
-    session.queueMessage(command);
+    session.queueMessage('/help');
     session.queueMessage('Later');
     emit({ type: 'tool_call', call: {
       type: 'tool_call', id: 'done', title: 'Done', kind: 'execute', status: 'completed', locations: [], content: [],
     } });
     expect(binding.runtimes[0].steers).toEqual([]);
-    expect(session.getQueuedMessages().map(item => item.text)).toEqual([command, 'Later']);
+    expect(session.getQueuedMessages().map(item => item.text)).toEqual(['/help', 'Later']);
     finish();
     await turn;
     expect(session.getQueuedMessageCount()).toBe(2);
+  } finally {
+    finish();
+    await turn;
+    await session.dispose();
+  }
+});
+
+test('a queued line that starts with ! is text like any other, steered at a tool boundary', async () => {
+  let emit!: (update: RuntimeUpdate) => void;
+  let finish!: () => void;
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  const binding = bindScriptedRuntime(testModel, async (_input, update) => { emit = update; await gate; });
+  const session = new Session({ model: testModel });
+  const turn = session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Work' }] });
+  try {
+    await until(() => !!emit, 'runtime to start');
+    session.queueMessage('!echo hello');
+    session.queueMessage('Later');
+    emit({ type: 'tool_call', call: {
+      type: 'tool_call', id: 'done', title: 'Done', kind: 'execute', status: 'completed', locations: [], content: [],
+    } });
+    await until(() => binding.runtimes[0].steers.length === 2, 'both to be steered');
+    expect(binding.runtimes[0].steers).toEqual(['!echo hello', 'Later']);
+    expect(session.getQueuedMessageCount()).toBe(0);
   } finally {
     finish();
     await turn;

@@ -313,6 +313,114 @@ describe('Session rounds', () => {
     }
   });
 
+  // Each agent's queue, workers' reports and compaction are its own: a peer
+  // that is still working holds up none of them.
+  describe('while a peer works', () => {
+    let releasePeer!: () => void;
+    let peerTurn: Promise<unknown>;
+    // @peer takes a long turn; @sirus is free for whatever it is given.
+    const withBusyPeer = (sirus: Parameters<typeof bindScriptedRuntime>[1]) => {
+      const peerGate = new Promise<void>(resolve => { releasePeer = resolve; });
+      const binding = bindScriptedRuntime(streamingModel, sirus);
+      bindScriptedRuntime(failingModel, async (_input, emit) => {
+        await peerGate;
+        emit({ type: 'text', text: 'Peer done' });
+      });
+      const session = new Session({ name: 'Busy peer', model: streamingModel });
+      session.addParticipant('peer', failingModel);
+      // Deleting the session at the end of a case stops it.
+      peerTurn = session.sendMessage({ role: 'user', to: ['peer'], content: [{ type: 'text', text: 'Take your time' }] }).catch(() => {});
+      return { session, binding };
+    };
+    afterEach(async () => {
+      releasePeer();
+      await peerTurn;
+    });
+
+    test('a follow-up queued for one agent goes when that agent is done', async () => {
+      let releaseFirst!: () => void;
+      const firstGate = new Promise<void>(resolve => { releaseFirst = resolve; });
+      const { session, binding } = withBusyPeer(async (input, emit) => {
+        if (input.text === 'First') await firstGate;
+        emit({ type: 'text', text: 'Done' });
+      });
+      try {
+        const first = session.sendMessage({ role: 'user', to: ['sirus'], content: [{ type: 'text', text: 'First' }] });
+        await waitFor(() => binding.runtimes[0]?.prompts.length === 1);
+        session.queueMessage('Follow-up', undefined, undefined, ['sirus']);
+        releaseFirst();
+        await first;
+        await waitFor(() => binding.runtimes[0]!.prompts.some(prompt => prompt.text === 'Follow-up'));
+        expect(session.isParticipantWorking('peer')).toBe(true);
+      } finally {
+        releaseFirst();
+        await session.dispose();
+      }
+    });
+
+    test('a worker’s report reaches its owner as soon as the owner is free', async () => {
+      let releaseWorker!: () => void;
+      const workerGate = new Promise<void>(resolve => { releaseWorker = resolve; });
+      let session!: Session;
+      let spawned = false;
+      const prompts: string[] = [];
+      ({ session } = withBusyPeer(async (input, emit, options) => {
+        if (options.systemPrompt.includes('You are a Sirus subagent')) {
+          await workerGate;
+          emit({ type: 'text', text: 'Worker result' });
+          return;
+        }
+        prompts.push(input.text);
+        if (!spawned) {
+          spawned = true;
+          await session.subagentHostFor('sirus')!.spawn('Background task', { context: 'fresh' }, { callId: 'spawn' });
+        }
+        emit({ type: 'text', text: 'Noted' });
+      }));
+      try {
+        await session.sendMessage({ role: 'user', to: ['sirus'], content: [{ type: 'text', text: 'Delegate it' }] });
+        const [worker] = session.getWorkers();
+        releaseWorker();
+        await waitFor(() => worker.reported && prompts.length === 2);
+        expect(prompts[1]).toContain(`Subagent ${worker.id} done`);
+        expect(session.isParticipantWorking('peer')).toBe(true);
+      } finally {
+        releaseWorker();
+        await session.dispose();
+      }
+    });
+
+    test('an agent compacts its context while its peer works, and what is sent to it meanwhile waits', async () => {
+      let releaseCompaction!: () => void;
+      const compactionGate = new Promise<void>(resolve => { releaseCompaction = resolve; });
+      const { session, binding } = withBusyPeer(async (input, emit) => {
+        if (input.text === '/compact') {
+          await compactionGate;
+          emit({ type: 'compaction', status: 'completed' });
+          return;
+        }
+        emit({ type: 'text', text: 'Done' });
+      });
+      try {
+        await session.sendMessage({ role: 'user', to: ['sirus'], content: [{ type: 'text', text: 'Work' }] });
+        const compaction = session.compact(undefined, 'sirus');
+        await waitFor(() => binding.runtimes[0]!.prompts.some(prompt => prompt.text === '/compact'));
+        expect(session.isCompacting('sirus')).toBe(true);
+        expect(session.isCompacting('peer')).toBe(false);
+        await session.sendMessage({ role: 'user', to: ['sirus'], content: [{ type: 'text', text: 'After compaction' }] });
+        expect(binding.runtimes[0]!.steers).toEqual([]);
+        expect(session.getQueuedMessages().map(item => item.text)).toEqual(['After compaction']);
+        releaseCompaction();
+        await compaction;
+        await waitFor(() => binding.runtimes[0]!.prompts.some(prompt => prompt.text === 'After compaction'));
+        expect(session.isParticipantWorking('peer')).toBe(true);
+      } finally {
+        releaseCompaction();
+        await session.dispose();
+      }
+    });
+  });
+
   test('queues images and vendor commands during a turn without attempting steering', async () => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });

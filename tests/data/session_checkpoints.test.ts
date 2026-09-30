@@ -414,7 +414,7 @@ describe('session checkpoint integration', () => {
       await expect(session.sendMessage(prompt)).rejects.toThrow(error.message);
       expect(session.getCheckpoints()).toHaveLength(1);
       expect(session.getStatus()).toBe(error.name === 'AbortError' ? 'idle' : 'error');
-      expect(session.wasLastTurnCancelled()).toBe(error.name === 'AbortError');
+      expect(session.getTurnsEnded(session.getParticipants()[0].name).outcome).toBe(error.name === 'AbortError' ? 'cancelled' : 'failed');
     },
   );
 

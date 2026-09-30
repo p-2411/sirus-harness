@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { SessionAgent, type AsideOutput, type RuntimeHost } from '../agent';
+import { SessionAgent, type AsideOutput, type RuntimeHost, type TurnOutcome } from '../agent';
 import { isMemoryAccessEnabled } from '../memory-access';
 import { requestPermission, type Requester } from '../permissions/approvals';
 import { requestAnswers } from '../permissions/questions';
@@ -42,7 +42,7 @@ import { isAbortError, TurnCancelledError } from '../../abort';
 import type { Checkpoint } from '../../checkpoints';
 import { ChangeFeed } from './changeFeed';
 import { CheckpointLog, type RewindOptions, type RewindPreview, type RewindResult } from './checkpointLog';
-import { MessageQueue, isAutoSendable, type QueuedMessage } from './messageQueue';
+import { MessageQueue, isCommandLine, type QueuedMessage } from './messageQueue';
 import { generateSessionName } from './naming';
 import { loadSessionDefaults } from '../../persistence/settings';
 import { keyOf, NAME_PATTERN_SOURCE, ParticipantRoster } from './roster';
@@ -240,6 +240,10 @@ export class Session {
   private readonly queue = new MessageQueue();
   private blockedQueuedPromptId: string | null = null;
   private deliveringQueue = false;
+  // Whether `drain` is running, and whether something let go of an agent
+  // while it did, so that it looks again.
+  private draining = false;
+  private drainAgain = false;
   private readonly timeline: Timeline;
   private readonly roster: ParticipantRoster;
   private readonly checkpoints: CheckpointLog;
@@ -277,9 +281,9 @@ export class Session {
   private readonly starting = new Map<SessionAgent, Promise<void>>();
   private status: SessionStatus = 'idle';
   private turnFailed = false;
-  private lastTurnCancelled = false;
   private rewinding = false;
-  private compacting = false;
+  // The agents folding their own context now (`compact`).
+  private readonly compacting = new Set<SessionAgent>();
   private disposed = false;
   private watchers = 0;
   private stopWatchingSignIns: () => void = () => {};
@@ -409,6 +413,9 @@ export class Session {
       },
       subagentModel: () => this.subagentModel,
       toolsSettled: agent => { void this.deliverQueuedMessages(agent); },
+      // After the turn has let go of everything it held: the round that ran
+      // it is still settling as this is called.
+      turnEnded: () => queueMicrotask(() => this.drain()),
       forWorker: (id, directory) => ({
         ...host,
         directory,
@@ -515,7 +522,6 @@ export class Session {
     if (this.rewinding || this.checkpoints.isRestoringDirectory()) {
       throw new Error('Wait for the rewind to finish before sending a message.');
     }
-    if (this.compacting) throw new Error('Wait for the context compaction to finish before sending a message.');
 
     this.beginTurn();
     let accepted = false;
@@ -563,27 +569,26 @@ export class Session {
         this.changes.notify();
       }
       this.appendRestoredReports();
-      const busy = targets.filter(target => target.busy || this.starting.has(target));
+      const busy = targets.filter(target => !this.canStart(target));
       const images = stored.content.filter((block): block is ImageBlock => block.type === 'image');
       const idle = targets.filter(target => !busy.includes(target));
-      const queueBusy = images.length > 0 || !isAutoSendable(messageText);
-      if (busy.length > 0 && queueBusy) {
-        this.queue.push(textOf(queued), images, queued.content, busy.map(target => target.name));
-        if (images.length > 0) this.showNotice('Images cannot be steered into a running turn. Message queued.', busy.map(target => target.requester));
+      // Only a turn under way takes a message in, and only its text: a
+      // command line or an image needs a turn of its own, and an agent
+      // folding its context is given the message once that is done.
+      const steered = images.length > 0 || isCommandLine(messageText) ? [] : busy.filter(target => !this.compacting.has(target));
+      const waiting = busy.filter(target => !steered.includes(target));
+      if (waiting.length > 0) {
+        const to = waiting.map(target => target.name);
+        // A queued message that still cannot go keeps its place at the front.
+        if (queuedMessage) this.queue.prepend({ ...queuedMessage, text: textOf(queued), images, content: queued.content, to });
+        else this.queue.push(textOf(queued), images, queued.content, to);
+        if (images.length > 0) this.showNotice('Images cannot be steered into a running turn. Message queued.', waiting.map(target => target.requester));
         else this.changes.notify();
-        if (idle.length === 0) return this.timeline.entries();
+        if (idle.length === 0 && steered.length === 0) return this.timeline.entries();
       }
 
       const paused = this.turns.userMessage();
-      let releaseStart!: () => void;
-      const started = new Promise<void>(resolve => { releaseStart = resolve; });
-      for (const target of idle) this.starting.set(target, started);
-      const finishStarting = () => {
-        for (const target of idle) {
-          if (this.starting.get(target) === started) this.starting.delete(target);
-        }
-        releaseStart();
-      };
+      const finishStarting = this.holdStarting(idle);
       // Only confirmed deliveries enter the transcript. A refused steer is
       // queued for that participant alone, without re-sending to its peers.
       const entry = this.timeline.add(
@@ -595,7 +600,7 @@ export class Session {
       // is taken does not start.
       const invocations = idle.map(participant => ({ participant, entries: [entry], introduced,
         cancelCount: participant.cancelCount }));
-      const steering = (queueBusy ? [] : busy).map(async target => {
+      const steering = steered.map(async target => {
         const { cancelCount } = target;
         try {
           await this.starting.get(target);
@@ -637,7 +642,6 @@ export class Session {
       const delivered = await Promise.allSettled([...steering, responding()]);
       const failed = delivered.find((result): result is PromiseRejectedResult => result.status === 'rejected');
       if (failed) throw failed.reason;
-      this.lastTurnCancelled = false;
       return this.timeline.entries();
     } catch (error) {
       if (!accepted && queuedMessage) this.blockedQueuedPromptId = queuedMessage.id;
@@ -651,20 +655,16 @@ export class Session {
   // A turn of the session starts: a prompt or a report was accepted. The
   // first one from idle clears the last turn's outcome.
   private beginTurn(): void {
-    if (this.activeSends === 0) {
-      this.turnFailed = false;
-      this.lastTurnCancelled = false;
-    }
+    if (this.activeSends === 0) this.turnFailed = false;
     this.activeSends++;
     this.checkpoints.beginTurn();
-    this.setStatus('working');
+    this.refreshStatus();
   }
 
-  // A cancelled turn was the user's doing and the notifications keep quiet
-  // about it; any other error shows in the status.
+  // A cancelled turn was the user's doing; any other error shows in the
+  // status.
   private recordTurnError(error: unknown): void {
-    if (isAbortError(error)) this.lastTurnCancelled = true;
-    else this.turnFailed = true;
+    if (!isAbortError(error)) this.turnFailed = true;
   }
 
   // A turn ended, however it went, and whatever waits behind it goes next.
@@ -674,10 +674,35 @@ export class Session {
     if (responded) this.timeline.markResponseFinished();
     this.activeSends--;
     this.checkpoints.endTurn();
-    this.setStatus(this.activeSends > 0
-      ? 'working'
+    this.refreshStatus();
+    this.drain();
+  }
+
+  // Working while any agent has a turn or is folding its context.
+  private refreshStatus(): void {
+    this.setStatus(this.activeSends > 0 || this.compacting.size > 0 ? 'working'
       : this.turnFailed ? 'error' : 'idle');
-    this.sendNextQueuedPrompt();
+  }
+
+  // Marks agents as about to start a turn, so that nothing else starts one
+  // for them and Esc stops them, until the turn's round begins or it comes
+  // to nothing: what this returns lets go of them.
+  private holdStarting(agents: readonly SessionAgent[]): () => void {
+    let release!: () => void;
+    const started = new Promise<void>(resolve => { release = resolve; });
+    for (const agent of agents) this.starting.set(agent, started);
+    return () => {
+      for (const agent of agents) {
+        if (this.starting.get(agent) === started) this.starting.delete(agent);
+      }
+      release();
+    };
+  }
+
+  // Whether a turn could start for the agent now: it has none, none is about
+  // to start, it is not folding its context, and no rewind is under way.
+  private canStart(agent: SessionAgent): boolean {
+    return !agent.busy && !this.starting.has(agent) && !this.compacting.has(agent) && !this.rewinding;
   }
 
   getActiveSubagentCount(): number {
@@ -724,70 +749,52 @@ export class Session {
     }
     if (run.reported || this.pendingReports.some(report => report.id === run.id && report.content === run.content)) return;
     const completed = { ...run };
-    if (owner.busy) {
+    // A turn under way takes the report in; an owner folding its context, or
+    // one that cannot take it, is given it once free.
+    if (owner.busy && !this.compacting.has(owner)) {
       void owner.steer(workerReport(completed)).then(() => {
         this.reportEntry(completed, owner);
       }).catch(() => {
         this.pendingReports.push(completed);
-        this.flushReports();
+        this.drain();
       });
       return;
     }
     this.pendingReports.push(completed);
-    this.flushReports();
+    this.drain();
   }
 
-  // Delivers whatever is waiting, unless something else has the session.
-  // This session's own turn, rewind or compaction flushes again as it ends;
-  // another session restoring the files here does not, so its restore is
-  // asked to call back when it is done.
-  private flushReports(): void {
-    if (this.pendingReports.length === 0 || this.disposed) return;
-    if (this.activeSends > 0 || this.rewinding || this.compacting) return;
-    if (this.checkpoints.isRestoringDirectory()) {
-      this.checkpoints.afterDirectoryRestore(() => this.flushReports());
-      return;
-    }
-    void this.deliverReports();
+  // The agent that spawned a run, or the default participant for one whose
+  // owner has gone.
+  private ownerOf(run: SubagentRun): SessionAgent {
+    return this.roster.find(run.owner) ?? this.roster.default;
   }
 
-  // One turn for every report that is waiting: each worker's report enters
-  // the transcript of the agent that spawned it, and that agent answers, as
-  // it would a peer's message. The bookkeeping is `sendMessage`'s, since
+  // One turn for the reports waiting on an owner, however many of its
+  // workers ended: each enters the owner's transcript and the owner answers,
+  // as it would a peer's message. The bookkeeping is `sendMessage`'s, since
   // this is a turn of the session like any other; the failure of one is
   // recorded in the status, because nobody is waiting on this.
-  private async deliverReports(): Promise<void> {
-    const pending = this.pendingReports.splice(0);
-    const invocations = this.reportInvocations(pending);
-    if (invocations.length === 0) return;
+  private async deliverReports(owner: SessionAgent): Promise<void> {
+    const runs = this.pendingReports.filter(run => this.ownerOf(run) === owner);
+    this.pendingReports.splice(0, this.pendingReports.length, ...this.pendingReports.filter(run => !runs.includes(run)));
+    const invocation: Invocation = { participant: owner, entries: runs.map(run => this.reportEntry(run, owner)), cancelCount: owner.cancelCount };
     this.beginTurn();
+    const finishStarting = this.holdStarting([owner]);
     const generation = this.sendGeneration;
     try {
-      const [first] = invocations[0].entries;
-      await this.checkpoints.capture(first.seq, `Report from ${pending.map(workerName).join(', ')}`);
+      await this.checkpoints.capture(invocation.entries[0].seq, `Report from ${runs.map(workerName).join(', ')}`);
       // Esc during the capture stops the turn before the owner is prompted.
       if (generation !== this.sendGeneration) throw new TurnCancelledError();
-      await this.turns.run(invocations);
-      this.lastTurnCancelled = false;
+      const turn = this.turns.run([invocation]);
+      finishStarting();
+      await turn;
     } catch (error) {
       this.recordTurnError(error);
     } finally {
+      finishStarting();
       this.endTurn(true);
     }
-  }
-
-  // The reports as entries in their owners' transcripts, one invocation per
-  // owner: two workers of the same agent wake it once, with both reports.
-  private reportInvocations(runs: readonly SubagentRun[]): Invocation[] {
-    const invocations = new Map<string, Invocation>();
-    for (const run of runs) {
-      const owner = this.roster.find(run.owner) ?? this.roster.default;
-      const entry = this.reportEntry(run, owner);
-      const existing = invocations.get(keyOf(owner.name));
-      if (existing) existing.entries.push(entry);
-      else invocations.set(keyOf(owner.name), { participant: owner, entries: [entry], cancelCount: owner.cancelCount });
-    }
-    return [...invocations.values()];
   }
 
   // Keep the notification in the owner's record so a rebuilt runtime reads
@@ -859,17 +866,14 @@ export class Session {
   // its own conversation now: `/compact` is a slash command both vendors take
   // as a prompt, and Claude Code reads what follows it as instructions for
   // the summary. What the runtime reports lands in the record like any other
-  // turn. Like a rewind, it waits for nothing else to be running and nothing
-  // else runs meanwhile.
+  // turn. It is the agent's own: it waits for that agent's turn, its peers
+  // carry on meanwhile, and what is sent to the agent waits for it to end.
   async compact(signal?: AbortSignal, participantName = this.selectedParticipant, instructions: string = ''): Promise<void> {
-    if (this.activeSends > 0 || this.rewinding || this.compacting) {
-      throw new Error('Wait for the current operation to finish before compacting.');
-    }
-    if (this.timeline.isEmpty()) throw new Error('There is no history to compact.');
     const agent = this.roster.require(participantName);
-    this.compacting = true;
-    this.activeSends++;
-    this.setStatus('working');
+    if (!this.canStart(agent)) throw new Error(`Wait for @${agent.name} to finish before compacting.`);
+    if (agent.transcript.entries().length === 0) throw new Error('There is no history to compact.');
+    this.compacting.add(agent);
+    this.refreshStatus();
     const round = this.timeline.openRound([{ name: agent.name, model: agent.model, transcript: agent.transcript }]);
     try {
       await agent.respond({ text: ['/compact', instructions.trim()].filter(Boolean).join(' ') }, {
@@ -884,16 +888,17 @@ export class Session {
       throw error;
     } finally {
       round.flush();
-      this.compacting = false;
-      this.activeSends--;
-      this.setStatus(this.turnFailed ? 'error' : 'idle');
+      this.compacting.delete(agent);
+      this.refreshStatus();
       this.changes.notify();
-      this.flushReports();
+      this.drain();
     }
   }
 
-  isCompacting(): boolean {
-    return this.compacting;
+  // Whether the agent, or any agent when none is named, is folding its
+  // context now.
+  isCompacting(participantName?: string): boolean {
+    return participantName ? this.compacting.has(this.roster.require(participantName)) : this.compacting.size > 0;
   }
 
   getCheckpoints(): Checkpoint[] {
@@ -971,7 +976,7 @@ export class Session {
   async rewind(checkpointId: string, options: RewindOptions): Promise<RewindResult> {
     if (!options.files && !options.chat) throw new Error('Nothing to restore: choose files, chat, or both.');
     if (this.rewinding) throw new Error('Wait for the current rewind to finish.');
-    if (this.activeSends > 0 || this.compacting) throw new Error('Wait for the current turn to finish before rewinding.');
+    if (this.activeSends > 0 || this.compacting.size > 0) throw new Error('Wait for the current turn to finish before rewinding.');
     if (options.chat && this.roster.hasWorkingSubagents()) {
       throw new Error('Wait for this session’s subagents to finish before rewinding its chat.');
     }
@@ -1011,7 +1016,7 @@ export class Session {
     } finally {
       this.rewinding = false;
       if (options.files) this.checkpoints.endRestore();
-      this.flushReports();
+      this.drain();
     }
   }
 
@@ -1066,48 +1071,134 @@ export class Session {
     this.changes.notify();
   }
 
-  // Enter waits for a tool boundary. Ctrl+Enter calls without a boundary to
-  // ask the adapter to deliver now. Commands and images need a fresh turn.
+  // The agents a queued message goes to, by the rule `sendMessage` routes by.
+  private recipientsOfQueued(item: QueuedMessage): SessionAgent[] {
+    return this.recipientsOf(item.text, item.to).map(name => this.roster.require(name));
+  }
+
+  // A queued message as the user entry it becomes.
+  private draftOf(item: QueuedMessage): Draft {
+    return { role: 'user', ...(item.to ? { to: [...item.to] } : {}),
+      content: item.content ? [...item.content] : [{ type: 'text', text: item.text }, ...(item.images ?? [])] };
+  }
+
+  // Whatever waits for an agent goes as soon as that agent is free, whatever
+  // its peers are doing: its workers' reports first, which it needs before
+  // it answers anything the user typed meanwhile, then what was queued for
+  // it, oldest first, a turn at a time. Called whenever something that held
+  // an agent lets go of it. A message waits for every agent it goes to, and
+  // what was queued after it for any of them waits behind it. A command line
+  // waits for the chat to run it (`nextQueuedPromptForChat`). A deleted
+  // session sends nothing: deleting it cancels its turns, and this runs as
+  // they end. Another session restoring the files here is asked to call back
+  // when it is done.
+  private drain(): void {
+    if (this.disposed || this.rewinding) return;
+    if (this.draining) {
+      this.drainAgain = true;
+      return;
+    }
+    if (this.checkpoints.isRestoringDirectory()) {
+      this.checkpoints.afterDirectoryRestore(() => this.drain());
+      return;
+    }
+    this.draining = true;
+    try {
+      do {
+        this.drainAgain = false;
+        for (const owner of new Set(this.pendingReports.map(run => this.ownerOf(run)))) {
+          if (this.canStart(owner)) void this.deliverReports(owner);
+        }
+        const held = new Set<SessionAgent>();
+        for (const item of [...this.queue.all()]) {
+          if (!this.queue.has(item)) continue;
+          const agents = this.recipientsOfQueued(item);
+          const ready = item.id !== this.blockedQueuedPromptId && !isCommandLine(item.text)
+            && agents.every(agent => !held.has(agent) && this.canStart(agent));
+          for (const agent of agents) held.add(agent);
+          // A refusal before it was accepted marks it, and it waits to be
+          // sent again or taken back.
+          if (ready) void this.sendMessage(this.draftOf(item), item).catch(() => {});
+        }
+      } while (this.drainAgain && !this.disposed);
+    } finally {
+      this.draining = false;
+    }
+  }
+
+  // Enter waits for a tool boundary: there the agent is steered with the
+  // text queued for it, oldest first, up to anything that needs a turn of
+  // its own or waits on another agent. Ctrl+Enter calls this without a
+  // boundary to deliver the queue now: text is steered into the turns it is
+  // for, and what cannot be steered stops the agents it waits for, and goes
+  // once they have stopped.
   async deliverQueuedMessages(atSafePoint?: SessionAgent): Promise<void> {
     if (this.deliveringQueue || this.disposed) return;
-    if (!atSafePoint) this.blockedQueuedPromptId = null;
-    if (this.activeSends === 0) { this.sendNextQueuedPrompt(); return; }
     this.deliveringQueue = true;
     try {
-      const count = this.queue.length;
-      for (let index = 0; index < count; index++) {
-        const next = this.queue.all()[0];
-        if (!next) break;
-        if (next.id === this.blockedQueuedPromptId) break;
-        if (!isAutoSendable(next.text) || next.images?.length) {
-          // Sending it now stops every participant, not only the ones it is
-          // addressed to: a command waits for the session to have no turn
-          // (`commandsWait`), and the queue drains only then, so stopping
-          // just its recipients would leave it queued behind their peers.
-          if (!atSafePoint) this.cancel();
-          break;
-        }
-        if (atSafePoint) {
-          if (atSafePoint.activeReply?.content.some(block => block.type === 'tool_call'
-            && (block.status === 'pending' || block.status === 'in_progress'))) break;
-          const busy = this.recipientsOf(next.text, next.to).map(name => this.roster.require(name)).filter(agent => agent.busy);
-          // A tool boundary for one participant must not interrupt another.
-          if (!busy.includes(atSafePoint) || busy.some(agent => agent !== atSafePoint)) break;
-        }
-        await this.sendMessage({ role: 'user', ...(next.to ? { to: [...next.to] } : {}),
-          content: next.content ? [...next.content] : [{ type: 'text', text: next.text }, ...(next.images ?? [])],
-        }, next);
-        // A refused delivery was put back at the front. Wait for turn end.
-        if (this.queue.all().some(message => message.id === next.id)) {
-          if (!atSafePoint) this.cancel();
-          break;
-        }
-      }
+      if (atSafePoint) await this.steerAtBoundary(atSafePoint);
+      else await this.deliverNow();
     } catch {
       // sendMessage retains undelivered steering and records failures.
     } finally {
       this.deliveringQueue = false;
-      this.sendNextQueuedPrompt();
+      this.drain();
+    }
+  }
+
+  private async steerAtBoundary(agent: SessionAgent): Promise<void> {
+    if (agent.activeReply?.content.some(block => block.type === 'tool_call'
+      && (block.status === 'pending' || block.status === 'in_progress'))) return;
+    for (const item of [...this.queue.all()]) {
+      if (!this.queue.has(item)) continue;
+      const recipients = this.recipientsOfQueued(item);
+      if (!recipients.includes(agent)) continue;
+      const busy = recipients.filter(recipient => !this.canStart(recipient));
+      // A tool boundary for one agent must not interrupt another.
+      if (item.id === this.blockedQueuedPromptId || isCommandLine(item.text) || item.images?.length
+        || !busy.includes(agent) || busy.some(recipient => recipient !== agent)) return;
+      await this.sendMessage(this.draftOf(item), item);
+      // A refused delivery was put back at the front: it waits for the turn to end.
+      if (this.queue.has(item)) return;
+    }
+  }
+
+  private async deliverNow(): Promise<void> {
+    this.blockedQueuedPromptId = null;
+    // Agents with something earlier in the queue still waiting for them.
+    const held = new Set<SessionAgent>();
+    for (const item of [...this.queue.all()]) {
+      if (!this.queue.has(item)) continue;
+      const recipients = this.recipientsOfQueued(item);
+      const busy = recipients.filter(recipient => !this.canStart(recipient));
+      if (recipients.some(recipient => held.has(recipient))) {
+        for (const recipient of recipients) held.add(recipient);
+        continue;
+      }
+      if (isCommandLine(item.text)) {
+        // The chat runs a command once the session has no turn.
+        this.cancel();
+        return;
+      }
+      if (item.images?.length && busy.length > 0) {
+        for (const recipient of busy) this.cancelParticipant(recipient.name);
+        for (const recipient of recipients) held.add(recipient);
+        continue;
+      }
+      // An idle agent it goes to starts a turn on it, and what was queued
+      // for that agent after it waits for that turn; steering is waited for,
+      // to keep the queue's order.
+      const delivery = this.sendMessage(this.draftOf(item), item);
+      for (const recipient of recipients) if (!busy.includes(recipient)) held.add(recipient);
+      if (busy.length === 0) {
+        delivery.catch(() => {});
+        continue;
+      }
+      await delivery;
+      if (this.queue.has(item)) {
+        for (const recipient of busy) this.cancelParticipant(recipient.name);
+        for (const recipient of recipients) held.add(recipient);
+      }
     }
   }
 
@@ -1133,28 +1224,6 @@ export class Session {
     const taken = this.queue.take(ids);
     if (taken.length > 0) this.changes.notify();
     return taken;
-  }
-
-  // What is waiting behind the turn that just ended, when nothing about it
-  // needs a mounted Chat. A worker that finished during the turn is news the
-  // owner needs before it answers anything the user typed meanwhile, so the
-  // reports go first and the queue drains after the turn they start. A
-  // deleted session sends nothing: deleting it cancels the turn, and this
-  // runs as that turn ends.
-  private sendNextQueuedPrompt(): void {
-    if (this.disposed || this.activeSends > 0 || this.deliveringQueue) return;
-    if (this.pendingReports.length > 0) {
-      this.flushReports();
-      return;
-    }
-    const next = this.queue.firstAutoSendable();
-    if (next === undefined || next.id === this.blockedQueuedPromptId) return;
-    void this.sendMessage({ role: 'user', ...(next.to ? { to: [...next.to] } : {}),
-      content: next.content ? [...next.content] : [{ type: 'text', text: next.text }, ...(next.images ?? [])] }, next)
-      .catch(() => {
-        // A preflight guard can reject before sendMessage begins a turn.
-        if (this.queue.all().some(message => message.id === next.id)) this.blockedQueuedPromptId = next.id;
-      });
   }
 
   getQueuedMessageCount(): number {
@@ -1467,8 +1536,10 @@ export class Session {
     return this.status;
   }
 
-  wasLastTurnCancelled(): boolean {
-    return this.lastTurnCancelled;
+  // How many of an agent's turns have ended, and how the last one did: what
+  // says the agent is done, whatever its peers are doing.
+  getTurnsEnded(participantName: string): { count: number; outcome: TurnOutcome } {
+    return this.roster.require(participantName).turnsEnded;
   }
 
   getAssistantVersion(): number {
