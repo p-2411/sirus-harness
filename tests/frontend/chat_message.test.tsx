@@ -412,17 +412,20 @@ describe('chat message', () => {
 
   // Claude fences what a command printed, whether it succeeded or failed.
   test('shows what Claude’s command printed without the fence it came in', async () => {
-    const { AcpToolCallRenderer } = await import('@agentclientprotocol/claude-agent-acp/dist/tool-calls/renderer.js');
-    const { toolCallBlockFrom } = await import('../../src/agent_runtime/runtime/runtime');
-    const renderer = AcpToolCallRenderer.for({ session: { compaction: {}, notices: {} }, elicitation: { form: {} },
-      _meta: { jetbrains: { air: { version: 1, capabilities: ['asyncTasks'] } } } });
-    const bash = { id: 'bash-1', type: 'tool_use' as const, name: 'Bash', input: { command: 'echo hello && ls', description: 'List' } };
-    let call = toolCallBlockFrom(renderer.toolCall(bash, { cwd: '/work' }) as never);
-    for (const update of renderer.result(bash, { type: 'tool_result', tool_use_id: 'bash-1', content: 'hello\nfile1\n', is_error: false } as never, {} as never)) {
-      call = toolCallBlockFrom(update as never, call);
-    }
+    const call = await claudeCall('Bash', { command: 'echo hello && ls', description: 'List' }, 'hello\nfile1\n');
     expect(call.status).toBe('completed');
     expect(callDetail(call, '/work')).toEqual([{ sign: ' ', text: 'hello' }, { sign: ' ', text: 'file1' }]);
+  });
+
+  // Claude keeps a file's text and a search's matches for the model when it
+  // reports to Sirus, so an opened row says what the call looked at.
+  test('opens a read on its file and lines, and a search on its pattern and place', async () => {
+    const read = await claudeCall('Read', { file_path: '/work/src/a.ts', offset: 10, limit: 50 }, 'text the model read');
+    expect(callDetail(read, '/work')).toEqual([{ sign: ' ', text: 'src/a.ts, lines 10–59' }]);
+    const grep = await claudeCall('Grep', { pattern: 'TODO', path: '/work/src', glob: '*.ts', output_mode: 'content' }, 'src/a.ts:3:TODO');
+    expect(callDetail(grep, '/work')).toEqual([
+      { sign: ' ', text: 'pattern TODO' }, { sign: ' ', text: 'in src' }, { sign: ' ', text: 'files *.ts' },
+    ]);
   });
 
   test('keeps a group closed as it completes, opens rows and diffs on click, and respects manual collapse', async () => {
@@ -1167,3 +1170,18 @@ describe('a worker report', () => {
     }
   });
 });
+
+// A completed call as claude-agent-acp reports it to Sirus, built with the
+// adapter's own renderer from what Sirus declares in `initialize`.
+async function claudeCall(name: string, input: Record<string, unknown>, result: string): Promise<ToolCallBlock> {
+  const { AcpToolCallRenderer } = await import('@agentclientprotocol/claude-agent-acp/dist/tool-calls/renderer.js');
+  const { toolCallBlockFrom } = await import('../../src/agent_runtime/runtime/runtime');
+  const renderer = AcpToolCallRenderer.for({ session: { compaction: {}, notices: {} }, elicitation: { form: {} },
+    _meta: { jetbrains: { air: { version: 1, capabilities: ['asyncTasks'] } } } });
+  const toolUse = { id: `${name}-1`, type: 'tool_use' as const, name, input };
+  let call = toolCallBlockFrom(renderer.toolCall(toolUse, { cwd: '/work' }) as never);
+  for (const update of renderer.result(toolUse, { type: 'tool_result', tool_use_id: toolUse.id, content: result, is_error: false } as never, {} as never)) {
+    call = toolCallBlockFrom(update as never, call);
+  }
+  return call;
+}

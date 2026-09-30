@@ -1206,3 +1206,21 @@ test('the phone gets your own words as typed, not read as Markdown', async () =>
   expect(marked.parseInline(row!.blocks![0]!.text!)).toBe(typed);
   await session.dispose();
 });
+
+// The phone opens a read or a search on what it looked at, as the terminal
+// does, from the call as claude-agent-acp reports it to Sirus.
+test('the phone opens a read on its file and lines, as the terminal does', async () => {
+  const { AcpToolCallRenderer } = await import('@agentclientprotocol/claude-agent-acp/dist/tool-calls/renderer.js');
+  const renderer = AcpToolCallRenderer.for({ session: { compaction: {}, notices: {} }, elicitation: { form: {} },
+    _meta: { jetbrains: { air: { version: 1, capabilities: ['asyncTasks'] } } } });
+  const session = new Session({ name: 'Reads', directory: '/work' });
+  const read = { id: 'read-1', type: 'tool_use' as const, name: 'Read', input: { file_path: '/work/src/a.ts', offset: 10, limit: 50 } };
+  let call = toolCallBlockFrom(renderer.toolCall(read, { cwd: '/work' }) as never);
+  for (const update of renderer.result(read, { type: 'tool_result', tool_use_id: 'read-1', content: 'text', is_error: false } as never, {} as never)) {
+    call = toolCallBlockFrom(update as never, call);
+  }
+  session.append({ role: 'assistant', content: [call] });
+  const [row] = viewOf(session, 'sirus').rows;
+  expect(row!.tool?.detail).toEqual([{ kind: 'code', text: 'src/a.ts, lines 10–59' }]);
+  await session.dispose();
+});

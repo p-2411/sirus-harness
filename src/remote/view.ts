@@ -11,7 +11,7 @@ import { visibleContent } from '../frontend/chat/ChatMessage';
 import { historyParts } from '../frontend/chat/history';
 import { approvalDetail } from '../frontend/chat/ApprovalPrompt';
 import { contextGauge, shownThinkingLevel } from '../frontend/chat/StatusRow';
-import { editPreview, failureDetail, outputText, planText, stopLabel, toolLine, type DiffLine } from '../frontend/chat/toolCalls';
+import { editPreview, failureDetail, lookedAt, outputText, planText, stopLabel, toolLine, type DiffLine } from '../frontend/chat/toolCalls';
 
 // The frames the phone draws, protocol v1 as the remote control spec has it.
 // Sirus shapes everything here, in the TUI's own words, so the app only
@@ -113,14 +113,15 @@ function toolState(call: ToolCallBlock): NonNullable<Row['tool']>['state'] {
 }
 
 // What a tool row shows under its title: why it failed, the change it made,
-// the plan it set, or the end of what a command printed.
+// the plan it set, what a read or search looked at, or the end of what a
+// command printed.
 function toolDetail(call: ToolCallBlock, directory: string): Block[] {
   if (call.status === 'failed' && !call.outcome) return codeBlock(diffLines(failureDetail(call)));
   const diff = editPreview(call, DETAIL_LINES, directory);
   if (diff.length) return codeBlock(diffLines(diff));
   const plan = planText(call);
   if (plan) return codeBlock(plan.split('\n'));
-  if (call.kind !== 'execute') return [];
+  if (call.kind !== 'execute') return codeBlock(lookedAt(call, directory));
   const output = outputText(call).trimEnd();
   return codeBlock(output ? output.split('\n').slice(-DETAIL_LINES) : []);
 }

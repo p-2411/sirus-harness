@@ -49,6 +49,7 @@ import {
 	finished,
 	groupSummary,
 	isRoutineReview,
+	lookedAt,
 	outputText,
 	stopLabel,
 	toolLine,
@@ -99,7 +100,8 @@ export function outputPreview(call: ToolCallBlock): DiffLine[] {
 
 // What a row reveals when opened: why the call failed, when it failed on its
 // own; otherwise the change it made, then what it produced, and when there is
-// neither, its arguments. Long values are cut the way a diff is.
+// neither, what a read or search looked at, or else its arguments. Long
+// values are cut the way a diff is.
 export function callDetail(call: ToolCallBlock, directory?: string): DiffLine[] {
 	if (stopLabel(call) === 'failed') {
 		const failure = failureDetail(call);
@@ -113,8 +115,8 @@ export function callDetail(call: ToolCallBlock, directory?: string): DiffLine[] 
 		: outputPreview(call);
 	const lines = [...change, ...produced];
 	if (lines.length > 0) return lines;
-	const input = argumentLines(call);
-	return diffLines(' ', input.join('\n'));
+	const looked = lookedAt(call, directory);
+	return diffLines(' ', (looked.length > 0 ? looked : argumentLines(call)).join('\n'));
 }
 
 interface ToolRun {

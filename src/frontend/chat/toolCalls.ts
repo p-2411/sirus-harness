@@ -150,6 +150,26 @@ export function runningToolLine(call: NamedCall, limit?: number, directory?: str
   return `running ${line}`;
 }
 
+// What a read or a search looked at, for an opened row with nothing it
+// produced to show: Claude, reporting to Sirus as its AIR client, keeps a
+// file's text and a search's matches for the model. The file and its lines;
+// the pattern, the place and the files searched. Empty for any other call.
+export function lookedAt(call: Pick<ToolCallBlock, 'kind' | 'input'>, directory?: string): string[] {
+  if (call.kind !== 'read' && call.kind !== 'search') return [];
+  const args = callArguments(call.input);
+  const text = (name: string) => typeof args[name] === 'string' ? (args[name] as string).trim() : '';
+  const whole = (name: string) => Number.isInteger(args[name]) ? args[name] as number : undefined;
+  const first = whole('offset') ?? 1;
+  const limit = whole('limit');
+  const range = limit ? `lines ${first}–${first + limit - 1}` : whole('offset') ? `from line ${first}` : '';
+  return [
+    text('file_path') && [relative(text('file_path'), directory), range].filter(Boolean).join(', '),
+    text('pattern') && `pattern ${text('pattern')}`,
+    text('path') && `in ${relative(text('path'), directory)}`,
+    text('glob') && `files ${text('glob')}`,
+  ].filter(Boolean);
+}
+
 // A call's arguments as readable lines, a long value over several: what an
 // approval prompt and an opened row show when there is nothing better.
 export function argumentLines(call: Pick<ToolCallBlock, 'input'>): string[] {
