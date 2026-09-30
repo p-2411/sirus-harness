@@ -44,6 +44,7 @@ import { ChangeFeed } from './changeFeed';
 import { CheckpointLog, type RewindOptions, type RewindPreview, type RewindResult } from './checkpointLog';
 import { MessageQueue, isAutoSendable, type QueuedMessage } from './messageQueue';
 import { generateSessionName } from './naming';
+import { loadSessionDefaults } from '../../persistence/settings';
 import { keyOf, NAME_PATTERN_SOURCE, ParticipantRoster } from './roster';
 import type { Participant } from '../agent';
 import { Timeline, type Draft } from './timeline';
@@ -89,6 +90,10 @@ export interface SessionOptions {
   permissionMode?: PermissionMode;
   // The level participants new to the session start at; high when absent.
   thinkingLevel?: ThinkingLevel;
+  // The permission mode and the default participant's thinking level are the
+  // saved defaults they were read from, and follow them while the session is
+  // empty (`followSessionDefaults`), as a draft's do.
+  followsDefaults?: boolean;
   // The model spawned subagents run on; null for the owner's own.
   subagentModel?: string | null;
   // Workers of this session as the snapshot kept them. One still working
@@ -109,6 +114,10 @@ export interface SessionOptions {
   notice?: string;
   timing?: SessionTiming;
 }
+
+// The saved defaults for new sessions that an empty session can follow.
+const SESSION_DEFAULTS = ['permissionMode', 'thinkingLevel'] as const;
+type SessionDefault = typeof SESSION_DEFAULTS[number];
 
 // Names a session from the text of its first prompt, or gives null to keep
 // the name it has.
@@ -253,6 +262,9 @@ export class Session {
   private selectedParticipant: string;
   private readonly participantDrafts = new Map<string, string>();
   private autoNamePending: boolean;
+  // Which of the saved defaults for new sessions this one follows while it
+  // is empty (`followSessionDefaults`).
+  private readonly followed = new Set<SessionDefault>();
   private readonly namePrompt: SessionNamer;
   private namingController: AbortController | null = null;
 
@@ -282,6 +294,7 @@ export class Session {
     this.chosenSubagentModel = resolved.subagentModel;
     this.inputContent = resolved.inputContent;
     this.autoNamePending = resolved.autoNamePending;
+    if (options.followsDefaults) for (const setting of SESSION_DEFAULTS) this.followed.add(setting);
     this.namePrompt = options.namePrompt
       ?? ((text, signal) => generateSessionName(text, this.directory, this.getModel(), signal));
     // Before the roster, whose default agent asks whether the conversation has
@@ -939,6 +952,7 @@ export class Session {
       messages: [], updatedAt: Date.now(), autoNamePending: true,
     });
     if (this.roster.default.followsStartingModel) successor.followStartingModel();
+    if (this.isEmpty()) for (const setting of this.followed) successor.followSessionDefaults(setting);
     return successor;
   }
 
@@ -1360,6 +1374,7 @@ export class Session {
   }
 
   setThinkingLevel(level: ThinkingLevel | undefined, participantName?: string): void {
+    if (keyOf(participantName ?? this.roster.default.name) === keyOf(this.roster.default.name)) this.followed.delete('thinkingLevel');
     this.roster.setThinkingLevel(level, participantName);
   }
 
@@ -1376,6 +1391,21 @@ export class Session {
     if (!this.isEmpty() || this.roster.default.followsStartingModel) return;
     this.roster.default.followStartingModel();
     this.changes.notify();
+  }
+
+  // The permission mode and the default participant's thinking level follow
+  // the ones new sessions start with, as the model does, while the session is
+  // empty: another window that saves new ones moves this session too, once it
+  // looks (the window's refresh calls this with no setting). Choosing either
+  // on an empty session is choosing that default (`keepAsDefault`), which the
+  // session goes on following; one given it for the run, or carried from a
+  // conversation, is its own.
+  followSessionDefaults(setting?: SessionDefault): void {
+    if (!this.isEmpty()) return;
+    if (setting) this.followed.add(setting);
+    const saved = loadSessionDefaults();
+    if (this.followed.has('permissionMode')) this.applyPermissionMode(saved.permissionMode ?? DEFAULT_PERMISSION_MODE);
+    if (this.followed.has('thinkingLevel')) this.roster.setThinkingLevel(saved.thinkingLevel ?? undefined);
   }
 
   getSubagentModel(): string | null {
@@ -1452,6 +1482,11 @@ export class Session {
   // Switches every live runtime of the session, workers included, and is
   // what any runtime started later begins in.
   setPermissionMode(mode: PermissionMode): void {
+    this.followed.delete('permissionMode');
+    this.applyPermissionMode(mode);
+  }
+
+  private applyPermissionMode(mode: PermissionMode): void {
     if (this.permissionMode === mode) return;
     this.permissionMode = mode;
     this.roster.setPermissionMode(mode);

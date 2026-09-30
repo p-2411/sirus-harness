@@ -2465,6 +2465,41 @@ describe('session ownership in a window', () => {
     }
   });
 
+  // The draft follows the permission mode and thinking level new sessions
+  // start with, as it follows their model, until its first prompt: another
+  // window that saves new ones moves it too. One given for the run is its own.
+  scenario('an empty draft takes up a permission mode and thinking level saved in another window, and keeps one given for the run', async () => {
+    const serve = spyOn(remote, 'syncRemoteSessions').mockImplementation(() => () => {});
+    const refresh = holdRefresh();
+    // The window runs its own sessions and the draft, the draft last.
+    const draftOf = () => (serve.mock.calls.at(-1)![0] as Session[]).at(-1)!;
+    const window = mountApp(directory);
+    try {
+      await window.flush();
+      expect([draftOf().getPermissionMode(), draftOf().getThinkingLevel()]).toEqual(['auto', undefined]);
+      expect(openSettings().set({ permissionMode: 'ask', thinkingLevel: 'low' })).toBe(true);
+      await refresh.look();
+      await window.flush();
+      expect([draftOf().getPermissionMode(), draftOf().getThinkingLevel()]).toEqual(['ask', 'low']);
+    } finally {
+      window.close();
+      refresh.restore();
+    }
+    const again = holdRefresh();
+    const given = mountApp(directory, null, null, { permissionMode: 'bypass' });
+    try {
+      await given.flush();
+      expect(openSettings().set({ permissionMode: 'auto', thinkingLevel: 'high' })).toBe(true);
+      await again.look();
+      await given.flush();
+      expect([draftOf().getPermissionMode(), draftOf().getThinkingLevel()]).toEqual(['bypass', 'high']);
+    } finally {
+      given.close();
+      again.restore();
+      serve.mockRestore();
+    }
+  });
+
   scenario('forks an empty draft without leaving a claim behind', async () => {
     const claims = () => existsSync(join(directory, 'owners')) ? readdirSync(join(directory, 'owners')) : [];
     const window = mountApp(directory);

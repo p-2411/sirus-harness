@@ -135,12 +135,13 @@ function listed(workspace: Workspace): SessionListing[] {
 }
 
 // The draft runs on the model a new session starts on, whatever that is when
-// it is read, until its first prompt or a choice keeps one.
+// it is read, until its first prompt or a choice keeps one, and in the mode
+// and at the level new sessions start in, as saved when the window last looked.
 function createDraft(sessions: readonly SessionListing[], directory: string): Session {
   const { permissionMode, thinkingLevel } = loadSessionDefaults();
   return new Session({
     name: nextSessionName(sessions), directory, ...startingNotice(openSettings().get('sirusModel')), autoNamePending: true,
-    ...(permissionMode ? { permissionMode } : {}), ...(thinkingLevel ? { thinkingLevel } : {}),
+    ...(permissionMode ? { permissionMode } : {}), ...(thinkingLevel ? { thinkingLevel } : {}), followsDefaults: true,
   });
 }
 
@@ -714,6 +715,8 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
           setStorageNotice('Could not refresh sessions: the data directory could not be read.');
           return;
         }
+        // The draft takes up what another window saved for new sessions.
+        currentWorkspace.current.draftSession.followSessionDefaults();
         const notices: string[] = [];
         const previous = currentWorkspace.current;
         const held = new Set(previous.sessions.map(session => session.getId()));

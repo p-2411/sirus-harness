@@ -373,6 +373,15 @@ describe('executeCommand', () => {
     expect(begun.getPermissionMode()).toBe('bypass');
     expect(begun.getThinkingLevel()).toBe('low');
     expect(loadSessionDefaults()).toEqual({ permissionMode: 'auto', thinkingLevel: 'medium' });
+
+    // Chosen in the empty session, they are defaults it goes on following:
+    // another window that saves new ones moves it when its window looks. A
+    // conversation keeps its own.
+    expect(openSettings().set({ permissionMode: 'ask', thinkingLevel: 'low' })).toBe(true);
+    draft.followSessionDefaults();
+    begun.followSessionDefaults();
+    expect([draft.getPermissionMode(), draft.getThinkingLevel()]).toEqual(['ask', 'low']);
+    expect(begun.getPermissionMode()).toBe('bypass');
   });
 
   test('model command changes a named participant and accepts its @ prefix', () => {

@@ -270,6 +270,7 @@ export function changeThinkingLevel(
   // The default agent's level is the one new agents start at, as its model
   // is the one new sessions start on.
   const kept = isDefaultParticipant(normalizedParticipantName) ? keepAsDefault(session, { thinkingLevel: level ?? null }) : null;
+  if (kept) session.followSessionDefaults('thinkingLevel');
   return kept === false
     ? { kind: 'error', text: `${text}, but the default could not be saved.` }
     : { kind: 'success', text: `${text}.` };

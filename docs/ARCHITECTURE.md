@@ -430,6 +430,10 @@ it), and `/thinking` or `/model`'s level for `@sirus`, save the choice as `permi
 `thinkingLevel` in `settings.json` when the session is empty, and change only that session
 once it has begun. A new session reads both through `loadSessionDefaults` when it is made, and
 an agent added to any session starts at the saved level as it is then (`ParticipantRoster.add`).
+As the draft follows the saved model, it follows these while it is empty
+(`Session.followSessionDefaults`, which the window's refresh calls, so another window's choice
+reaches it within a look); a choice on an empty session is saved and followed again, and a mode
+given for the run (`--permission-mode`) or carried from a conversation by `/new` is its own.
 
 To add a vendor: a `VENDOR_TABLE` row, a
 launch spec in `LAUNCHES` in `runtime/launch.ts`, its effort option in `EFFORT_OPTION_IDS`

@@ -170,7 +170,9 @@ export function permissionsCommand(mode: string | undefined, session: CommandSes
   const parsed = parsePermissionMode(mode);
   if (!parsed) throw new Error('Usage: /permissions [ask|auto|bypass]');
   session.setPermissionMode(parsed);
-  if (keepAsDefault(session, { permissionMode: parsed }) === false) {
+  const kept = keepAsDefault(session, { permissionMode: parsed });
+  if (kept === false) {
     return { kind: 'error', text: `Permission mode set to ${PERMISSION_MODE_NAMES[parsed]}, but the default could not be saved.` };
   }
+  if (kept) session.followSessionDefaults('permissionMode');
 }

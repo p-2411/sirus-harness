@@ -50,6 +50,8 @@ export interface CommandSession {
   changeParticipantModel(participantName: string, newModel: string): void;
   // An empty session's default participant follows the saved default again.
   followStartingModel(): void;
+  // An empty session follows the saved permission mode or thinking level again.
+  followSessionDefaults(setting: 'permissionMode' | 'thinkingLevel'): void;
   getMessages(): Message[];
   getModel(): string;
   fork(): SessionSnapshot;
