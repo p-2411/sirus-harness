@@ -908,8 +908,8 @@ export class Session {
     const withoutNativeSession = ({ nativeSession: _, ...participant }: Participant): Participant => participant;
     return {
       directory: this.directory,
-      participants: this.getParticipants().map(withoutNativeSession),
-      defaultModel: withoutNativeSession(this.roster.default.toParticipant()),
+      participants: this.roster.all().map(agent => withoutNativeSession(agent.toCarriedParticipant())),
+      defaultModel: withoutNativeSession(this.roster.default.toCarriedParticipant()),
       permissionMode: this.permissionMode,
       ...(this.subagentModel ? { subagentModel: this.subagentModel } : {}),
     };

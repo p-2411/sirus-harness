@@ -260,8 +260,9 @@ describe('app workspace startup', () => {
   // keep the conversation's, and a rewind to before the first prompt leaves
   // it too. Signing out of that vendor moves each to the model a new session
   // would start on, and to none once no vendor is signed in, as a fresh start
-  // in that state is; signing back in before a prompt gives it back. Its
-  // first prompt keeps the model it ran on, and a conversation stays on it.
+  // in that state is; signing back in before a prompt gives it back, to a
+  // session /new opened from one that had moved too. Its first prompt keeps
+  // the model it ran on, and a conversation stays on it.
   test('an empty session holding a model moves off it when its vendor is signed out', async () => {
     const name = spyOn(naming, 'generateSessionName').mockResolvedValue(null);
     rememberListedModels('claude', [{ id: 'opus[1m]', description: 'Opus' }, { id: 'sonnet', description: 'Sonnet' }]);
@@ -278,6 +279,7 @@ describe('app workspace startup', () => {
     const next = conversation.successor('Session 2');
     const answering = bindScriptedRuntime('gpt-6-sol', textTurn('Done'));
     const later = conversation.successor('Session 3');
+    let moved: Session | undefined;
     try {
       expect([next.getModel(), rewound.getModel(), rewound.isEmpty()]).toEqual(['sonnet', 'sonnet', true]);
       providerFor('claude').sources.remove(claude.id);
@@ -286,13 +288,15 @@ describe('app workspace startup', () => {
         expect(empty.getModel()).toBe('gpt-6-sol');
         expect(viewOf(empty, 'sirus').header.participants[0]?.model).toBe('gpt-6-sol');
       }
+      moved = next.successor('Session 4');
+      expect(moved.getModel()).toBe('gpt-6-sol');
       // The conversation itself stays on its model, and says to sign in.
       expect(conversation.getModel()).toBe('sonnet');
       await later.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Hi' }] });
       expect(answering.starts.map(start => start.model)).toEqual(['gpt-6-sol']);
       providerFor('claude').sources.addApiKey('test-anthropic-key');
       expect([later.getModel(), later.toSnapshot().defaultModel.model]).toEqual(['gpt-6-sol', 'gpt-6-sol']);
-      expect(rewound.getModel()).toBe('sonnet');
+      expect([rewound.getModel(), moved.getModel()]).toEqual(['sonnet', 'sonnet']);
       providerFor('claude').sources.remove(providerFor('claude').sources.list()[0]!.id);
       providerFor('gpt').sources.remove(codex.id);
       for (const empty of [next, rewound]) {
@@ -307,7 +311,7 @@ describe('app workspace startup', () => {
       name.mockRestore();
       unbindRuntime('gpt-6-sol');
       enableCheckpoints(false);
-      await Promise.all([conversation, rewound, next, later].map(session => session.dispose()));
+      await Promise.all([conversation, rewound, next, later, moved].map(session => session?.dispose()));
       rmSync(project, { recursive: true, force: true });
     }
   });

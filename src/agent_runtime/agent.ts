@@ -354,6 +354,15 @@ export class SessionAgent {
     };
   }
 
+  // The agent as a session derived from this one starts it: on the model it
+  // holds rather than the one it gives way to while that model's vendor is
+  // signed out (see `model`), so the model comes back with the sign-in there
+  // as it does here.
+  toCarriedParticipant(): Participant {
+    const participant = this.toParticipant();
+    return this.chosenModel === null ? participant : { ...participant, model: listedSpelling(this.chosenModel) };
+  }
+
   // Runs one turn: the vendor runtime is prompted and everything it reports
   // lands in the entry as it arrives. Credentials are tried in order; a
   // runtime lost mid-turn is retried once on the same credential, reopening
