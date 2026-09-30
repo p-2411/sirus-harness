@@ -21,13 +21,16 @@ export class RefusalError extends Error {}
 // whose message says what went wrong in the words of whoever knew.
 type FailureCategory = 'rate_limited' | 'allowance_spent' | 'login' | 'crash';
 
-// A request an adapter failed, in the adapter's terms: the vendor's own
-// sentence, without JSON-RPC's standard prefix, and the category the adapter
-// gave the failure, null when it sent none. `acp.ts` makes one of every
-// error an adapter answers with.
+// A request an adapter failed, in the adapter's terms: what the vendor said,
+// without JSON-RPC's standard prefix and empty when it said nothing, and the
+// category the adapter gave the failure, null when it sent none. `acp.ts`
+// makes one of every error an adapter answers with. Outside a turn (a steer,
+// a mode change, a fork) the message is shown as it is, so an error with no
+// words of its own keeps the standard name there; a turn's failure reads
+// `said` and puts Sirus's own words where the vendor gave none.
 export class VendorError extends Error {
-  constructor(message: string, readonly category: FailureCategory | 'other' | null, options?: ErrorOptions) {
-    super(message, options);
+  constructor(readonly said: string, readonly category: FailureCategory | 'other' | null, cause: RequestError) {
+    super(said || cause.message, { cause });
   }
 }
 
@@ -50,13 +53,11 @@ export function detailOf(error: unknown): string {
 const STANDARD_MESSAGES = [RequestError.internalError(), RequestError.authRequired(), RequestError.invalidParams(),
   RequestError.invalidRequest(), RequestError.requestCancelled()].map(error => error.message);
 
-// An error with no words of its own keeps the standard name, which is still
-// more than nothing where it is shown as it is, outside a turn.
 function ownWords(error: RequestError): string {
   const detail = detailOf(error);
   if (detail) return detail;
-  const standard = STANDARD_MESSAGES.find(name => error.message.startsWith(`${name}: `));
-  return (standard && error.message.slice(standard.length + 2).trim()) || error.message;
+  const standard = STANDARD_MESSAGES.find(name => error.message === name || error.message.startsWith(`${name}: `));
+  return standard ? error.message.slice(standard.length + 2).trim() : error.message;
 }
 
 // claude-agent-acp's `errorKind`: the Claude SDK's category for an API error,
@@ -84,14 +85,13 @@ const HTTP_CATEGORIES: Record<number, FailureCategory> = { 401: 'login', 429: 'r
 // exited under it.
 const CODEX_PROCESS_EXITED = 1001;
 
-function categoryOf(error: RequestError): FailureCategory | 'other' | null {
+function categoryOf(error: RequestError, said: string): FailureCategory | 'other' | null {
   if (error.code === RequestError.authRequired().code) return 'login';
   if (error.code === CODEX_PROCESS_EXITED) return 'crash';
   const data = error.data && typeof error.data === 'object' ? error.data as { errorKind?: unknown; codexErrorInfo?: unknown } : {};
   if (typeof data.errorKind === 'string') {
     const category = CLAUDE_CATEGORIES[data.errorKind] ?? 'other';
-    const words = ownWords(error);
-    return category === 'rate_limited' && ALLOWANCE_SPENT_PREFIXES.some(prefix => words.startsWith(prefix))
+    return category === 'rate_limited' && ALLOWANCE_SPENT_PREFIXES.some(prefix => said.startsWith(prefix))
       ? 'allowance_spent' : category;
   }
   const info = data.codexErrorInfo;
@@ -105,7 +105,8 @@ function categoryOf(error: RequestError): FailureCategory | 'other' | null {
 
 // A failed request as Sirus keeps it, with the adapter's error as its cause.
 export function vendorError(error: RequestError): VendorError {
-  return new VendorError(ownWords(error), categoryOf(error), { cause: error });
+  const said = ownWords(error);
+  return new VendorError(said, categoryOf(error, said), error);
 }
 
 // Only for an error that came with no category, from an adapter that sends
@@ -148,9 +149,9 @@ function resetDescription(value: unknown, depth = 0): string | undefined {
 // What the user is told when a turn fails. The adapter's category decides
 // when it sent one; the words decide only when it did not. A failure that is
 // no limit, login or crash is told in its own words: the vendor's sentence,
-// or Sirus's own when Sirus failed the turn.
+// or Sirus's own when Sirus failed the turn or the vendor said nothing.
 export function turnFailure(error: unknown, vendor: Vendor, participant: string, resetsAt?: number): TurnFailure {
-  const detail = errorMessage(error);
+  const detail = error instanceof VendorError ? error.said : errorMessage(error);
   const cause = error instanceof Error ? error.cause ?? error : error;
   const metadata = cause && typeof cause === 'object' ? (cause as { data?: unknown }).data : undefined;
   const name = VENDOR_INFO[vendor].displayName;
@@ -178,10 +179,12 @@ export function turnFailure(error: unknown, vendor: Vendor, participant: string,
   if (category === 'login') return { kind: 'login', message: `${name} login expired or was rejected. Run /login to sign in again.` };
   // What the adapter said of the crash, such as Codex's exit code and the
   // last of what it printed, is often the only clue to why; Sirus's own
-  // account of a lost adapter is not the vendor's to show.
+  // account of a lost adapter is not the vendor's to show. It goes before
+  // Sirus's advice, which is the last word: the vendor's own advice, such as
+  // Claude's to start a new session, is written for its own client.
   if (category === 'crash') {
-    const said = error instanceof VendorError && detail ? `\n${detail}` : '';
-    return { kind: 'crash', message: `${name} adapter stopped unexpectedly. Please try again.${said}` };
+    const said = error instanceof VendorError && detail ? `\n${detail}\n` : ' ';
+    return { kind: 'crash', message: `${name} adapter stopped unexpectedly.${said}Please try again.` };
   }
   return { kind: 'failed', message: detail || `${name} could not complete this request. Try again.` };
 }

@@ -2986,11 +2986,15 @@ test.each([
   ['claude', 'a rejected key', RequestError.internalError({ errorKind: 'authentication_failed' }, 'Invalid API key · Fix external API key'),
     'login', '/login'],
   ['claude', 'its CLI exiting', RequestError.internalError(undefined, 'The Claude Agent process exited unexpectedly. Please start a new session.'),
-    'crash', 'Claude adapter stopped unexpectedly'],
+    'crash', 'Claude adapter stopped unexpectedly.\nThe Claude Agent process exited unexpectedly. Please start a new session.\nPlease try again.'],
+  ['claude', 'a bare internal error', RequestError.internalError(),
+    'failed', 'Claude could not complete this request. Try again.'],
+  ['claude', 'its worker stopping without a word', RequestError.internalError({ errorKind: 'worker_shutdown' }),
+    'crash', 'Claude adapter stopped unexpectedly. Please try again.'],
   ['gpt', 'a spent allowance', RequestError.internalError({ message: "You've hit your usage limit. Try again at 3:00 PM.", codexErrorInfo: 'usageLimitExceeded' }),
     'limit', 'Codex allowance is exhausted. Try again at 3:00 PM.'],
   ['gpt', 'its app server exiting', new RequestError(1001, 'Codex process has exited with code 1:\nError loading config.toml: unknown field `modle`'),
-    'crash', 'Codex adapter stopped unexpectedly. Please try again.\nCodex process has exited with code 1:\nError loading config.toml: unknown field `modle`'],
+    'crash', 'Codex adapter stopped unexpectedly.\nCodex process has exited with code 1:\nError loading config.toml: unknown field `modle`\nPlease try again.'],
   ['gpt', 'an adapter asking for sign-in', RequestError.authRequired({ message: 'Not signed in', codexErrorInfo: 'unauthorized' }, 'Not signed in'),
     'login', '/login'],
 ] as const)('a %s adapter reporting %s is read as its category says', async (vendor, _what, error, kind, message) => {
@@ -3006,7 +3010,7 @@ test.each([
     const failure = turnFailure(await runtime.prompt({ text: 'Go', images: [] }, new AbortController().signal).catch(caught => caught),
       vendor, 'sirus');
     expect(failure.kind).toBe(kind);
-    if (kind === 'failed') expect(failure.message).toBe(message);
+    if (kind === 'failed' || kind === 'crash') expect(failure.message).toBe(message);
     else expect(failure.message).toContain(message);
   } finally {
     runtime?.dispose();
