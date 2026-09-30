@@ -19,6 +19,7 @@ import App, { REFRESH_MS, createWorkspace, nextSessionName, selectedOf, startSes
 import { changeModel } from '../../src/commands/agents/behavior';
 import { rememberListedModels } from '../../src/agent_runtime/providers/catalog';
 import { openSettings } from '../../src/persistence/settings';
+import { readPromptHistory } from '../../src/persistence/promptHistory';
 import { enableCheckpoints } from '../../src/checkpoints';
 import * as sessionFile from '../../src/persistence/sessions';
 import {
@@ -1137,7 +1138,8 @@ describe('session ownership in a window', () => {
   });
 
   // A turn refused puts the prompt back only into an empty input, so the
-  // saved draft, back in the input, is not written over.
+  // saved draft, back in the input, is not written over; the prompt is then
+  // one ↑ away.
   scenario('keeps a resumed session\'s saved draft when the turn its startup prompt starts is refused', async () => {
     const mine = snapshotOf('mine', 'Mine', { inputContent: 'half typed note' });
     const other = snapshotOf('other', 'Other');
@@ -1150,6 +1152,10 @@ describe('session ownership in a window', () => {
           await until(() => window.screen().includes('is not signed in'), 'the turn to be refused');
           await window.flush();
           expect(built.get(session.id)?.at(-1)?.getInputContent()).toBe(draft);
+          if (session === mine) {
+            await window.press('\u001b[A');
+            expect(built.get(session.id)?.at(-1)?.getInputContent()).toBe('fix the parser');
+          }
         } finally {
           window.close();
         }
@@ -1160,7 +1166,8 @@ describe('session ownership in a window', () => {
   });
 
   // A startup prompt left in the input to be corrected pushes the saved
-  // draft out of it the way Esc does: one ↑ away.
+  // draft out of it the way Esc does: one ↑ away, and in the prompt history,
+  // since the session file now keeps the prompt in its place.
   scenario('keeps a resumed session\'s saved draft one ↑ away when its startup prompt stays in the input', async () => {
     const mine = snapshotOf('mine', 'Mine', { inputContent: 'half typed note' });
     saveSessionSnapshots([mine], null);
@@ -1172,6 +1179,7 @@ describe('session ownership in a window', () => {
       expect(built.get(mine.id)?.at(-1)?.getInputContent()).toBe('/thinking @nobody high fix the parser');
       await window.press('\u001b[A');
       expect(built.get(mine.id)?.at(-1)?.getInputContent()).toBe('half typed note');
+      expect(readPromptHistory(directory)).toContain('half typed note');
     } finally {
       window.close();
       refresh.restore();

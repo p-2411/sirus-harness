@@ -41,7 +41,8 @@ import { useSelectionRegion } from '../interaction/useTextSelection';
 import type { Feedback } from '../../commands/feedback';
 import { commandArgs, commandsWait, queueDraft, queueInput, routeInput, splitDraft } from './send';
 import { participantColorMap, type ParticipantColors } from '../MentionText';
-import { isAbortError, TurnCancelledError } from '../../abort';
+import { errorMessage, isAbortError, TurnCancelledError } from '../../abort';
+import { appendPromptHistory } from '../../persistence/promptHistory';
 import {
   describeRequester,
   getPermissionsVersion,
@@ -759,8 +760,11 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
     const previousDraft = currSession.getInputContent(recipient);
     deliver(routed, images, queuedMessage)
       .catch((caught: unknown) => {
-        if (currSession.getMessages().length === previousLength && !currSession.getInputContent(recipient)) {
-          currSession.setInputContent(previousDraft, recipient);
+        // A refused prompt goes back into the input, or, where something is
+        // in it by now, one ↑ away, as a draft Esc clears is.
+        if (currSession.getMessages().length === previousLength) {
+          if (!currSession.getInputContent(recipient)) currSession.setInputContent(previousDraft, recipient);
+          else if (previousDraft && recipient === selected) view.draft.cleared.push({ text: previousDraft, after: history.length });
         }
         setFeedback(isAbortError(caught)
           ? null
@@ -832,15 +836,21 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
   // refused puts it back. A draft the session was saved with is the user's
   // own and outlives the prompt: it is back in the input once the prompt is
   // taken, and while the prompt waits there it is one ↑ away, as a draft
-  // Esc clears is. Being in the input, it also keeps a refused turn from
-  // putting the prompt back over it.
+  // Esc clears is; the session file keeps the prompt in its place, so the
+  // prompt history keeps the draft. Being in the input, it also keeps a
+  // refused turn from putting the prompt back over it: the prompt is then
+  // one ↑ away instead.
   useEffect(() => {
     if (!initialPrompt || !active) return;
     onInitialPromptTaken?.();
     const saved = currSession.getInputContent(selected);
     currSession.setInputContent(initialPrompt, selected);
     if (send(initialPrompt)) currSession.setInputContent(saved, selected);
-    else if (saved) view.draft.cleared.push({ text: saved, after: history.length });
+    else if (saved) {
+      view.draft.cleared.push({ text: saved, after: history.length });
+      try { appendPromptHistory(currSession.getDirectory(), saved); }
+      catch (error) { setFeedback({ kind: 'warning', text: `Could not save prompt history: ${errorMessage(error)}` }); }
+    }
   }, [initialPrompt, active]);
 
   // Queued commands need the active Chat and a ready input. Text can drain
