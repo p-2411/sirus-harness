@@ -1,5 +1,6 @@
 import {
   query,
+  USAGE_LIMIT_ERROR_PREFIXES,
   type Query,
   type SDKControlGetUsageResponse,
   type SDKUserMessage,
@@ -12,10 +13,16 @@ import { resolveClaudeCode } from './claude-code';
 // How much of a Claude subscription is left. Conversations run over ACP,
 // which carries no allowance figures, so this is the one file that still
 // imports the Agent SDK: its usage control request, sent on a query that
-// never receives a prompt and is closed as soon as it has answered.
+// never receives a prompt and is closed as soon as it has answered, and the
+// words that say a subscription's allowance is used up.
 // `@anthropic-ai/claude-agent-sdk` stays a pinned dependency for this file
 // and for the Claude Code binary its platform package ships, which
 // `./claude-code.ts` falls back to.
+
+// How Claude Code begins the message for a subscription whose allowance is
+// used up. claude-agent-acp files it under `rate_limit` like a passing rate
+// limit, so these words are what tell the two apart (see `errors.ts`).
+export const ALLOWANCE_SPENT_PREFIXES: readonly string[] = USAGE_LIMIT_ERROR_PREFIXES;
 
 type ClaudeUsageQuery = Pick<Query, 'close' | 'initializationResult'> & Partial<Pick<
   Query, 'usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET'

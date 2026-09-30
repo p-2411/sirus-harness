@@ -2981,6 +2981,8 @@ test.each([
     'limit', 'Claude allowance is exhausted.'],
   ['claude', 'a rate limit', RequestError.internalError({ errorKind: 'rate_limit' }, 'Rate limited · resets 3pm (Europe/London)'),
     'limit', 'Claude is rate limiting this request. resets 3pm (Europe/London).'],
+  ['claude', 'a used-up subscription', RequestError.internalError({ errorKind: 'rate_limit' }, "You've hit your limit · resets 3pm (Europe/London)"),
+    'limit', 'Claude allowance is exhausted. resets 3pm (Europe/London).'],
   ['claude', 'a rejected key', RequestError.internalError({ errorKind: 'authentication_failed' }, 'Invalid API key · Fix external API key'),
     'login', '/login'],
   ['claude', 'its CLI exiting', RequestError.internalError(undefined, 'The Claude Agent process exited unexpectedly. Please start a new session.'),

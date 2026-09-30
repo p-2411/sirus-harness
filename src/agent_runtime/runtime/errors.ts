@@ -1,6 +1,7 @@
 import { RequestError } from '@agentclientprotocol/sdk';
 import { VENDOR_INFO, type Vendor } from '../providers/catalog';
 import { runnableModelsOf } from '../providers';
+import { ALLOWANCE_SPENT_PREFIXES } from '../providers/anthropic/claude-account';
 import { DEFAULT_PARTICIPANT } from '../types';
 import { errorMessage } from '../../abort';
 
@@ -87,7 +88,12 @@ function categoryOf(error: RequestError): FailureCategory | 'other' | null {
   if (error.code === RequestError.authRequired().code) return 'login';
   if (error.code === CODEX_PROCESS_EXITED) return 'crash';
   const data = error.data && typeof error.data === 'object' ? error.data as { errorKind?: unknown; codexErrorInfo?: unknown } : {};
-  if (typeof data.errorKind === 'string') return CLAUDE_CATEGORIES[data.errorKind] ?? 'other';
+  if (typeof data.errorKind === 'string') {
+    const category = CLAUDE_CATEGORIES[data.errorKind] ?? 'other';
+    const words = ownWords(error);
+    return category === 'rate_limited' && ALLOWANCE_SPENT_PREFIXES.some(prefix => words.startsWith(prefix))
+      ? 'allowance_spent' : category;
+  }
   const info = data.codexErrorInfo;
   if (typeof info === 'string') return CODEX_CATEGORIES[info] ?? 'other';
   if (info && typeof info === 'object') {
