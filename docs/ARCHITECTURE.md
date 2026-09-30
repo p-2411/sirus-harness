@@ -299,6 +299,15 @@ in the original directory; Codex resumes its thread log. `acp.ts` prefers `sessi
 and uses `session/load` only when resume is not advertised, suppressing replayed transcript
 updates while preserving live session configuration and recovered background tasks.
 
+A failed request reaches `turnFailure` (`runtime/errors.ts`) as a `VendorError` carrying the
+vendor's sentence and the category its adapter gave: claude-agent-acp's `errorKind`,
+codex-acp's `codexErrorInfo`, its process-exit code 1001, or ACP's auth-required code. The
+category decides whether the turn hit a limit, lost its login or lost its adapter (retried
+once, like an `AdapterLostError`); a failure with no category is read from its words, which
+is how a Claude CLI that exits under a live adapter counts as a crash. Anything else is
+shown in the vendor's own words, or Sirus's when Sirus failed the turn; only the refusal
+stop reason reads as a refusal.
+
 An incompatible model switch or a system-prompt change discards the native handle and
 starts fresh with the bounded text recap; a fork, a rewind, `/new` and `/clear` never carry
 one over, so their sessions start fresh too. Prompt hashes catch changes across

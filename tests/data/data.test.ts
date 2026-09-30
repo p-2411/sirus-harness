@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
-import type { CreateElicitationRequest } from '@agentclientprotocol/sdk';
+import { RequestError, type CreateElicitationRequest } from '@agentclientprotocol/sdk';
 import { askUserQuestionsToCreateRequest } from '@agentclientprotocol/claude-agent-acp/dist/elicitation.js';
 import { AIR_CUSTOM_ANSWER_KEY, withAirMeta } from '@agentclientprotocol/claude-agent-acp/dist/air-extension.js';
 import * as checkpoints from '../../src/checkpoints';
@@ -2293,14 +2293,14 @@ describe('Session subscriptions', () => {
     expect(session.getStatus()).toBe('working');
     while (!finish) await new Promise(resolve => setTimeout(resolve, 0));
     finish();
-    await expect(failedTurn).rejects.toThrow('refused or could not complete');
+    await expect(failedTurn).rejects.toThrow('runtime failed');
     expect(session.getStatus()).toBe('error');
     expect(session.getMessages().at(-1)).toEqual({
       seq: 3,
       role: 'assistant',
       participant: 'sirus',
       model: testModel,
-      content: [{ type: 'text', text: 'Partial before failure' }, { type: 'notice', severity: 'error', title: 'Codex refused or could not complete this request. Try again or revise the prompt.' }],
+      content: [{ type: 'text', text: 'Partial before failure' }, { type: 'notice', severity: 'error', title: 'runtime failed' }],
       startedAt: expect.any(Number),
       finishedAt: expect.any(Number),
     });
@@ -2775,7 +2775,7 @@ test.each([
   ['429 rate limit. Resets at 18:30 UTC', 'limit', 'Resets at 18:30 UTC'],
   ['usage_limit_reached: allowance spent, try again in 12 hours', 'limit', 'try again in 12 hours'],
   ['401 authentication token expired', 'login', '/login'],
-  ['policy denied', 'refused', 'refused'],
+  ['policy denied', 'failed', 'policy denied'],
 ] as const)('classifies %s without retrying a live vendor refusal', async (raw, kind, expected) => {
   const { turnFailure } = await import('../../src/agent_runtime/runtime/errors');
   const failure = turnFailure(new Error(raw), 'claude', 'reviewer');
@@ -2790,6 +2790,121 @@ test.each([
     expect(attempts).toBe(1);
     expect(session.getMessages().at(-1)?.content).toMatchObject([{ type: 'notice', severity: 'error' }]);
   } finally { await session.dispose(); }
+});
+
+// An ACP adapter that opens a session and answers every prompt with the
+// JSON-RPC error its launch environment carries, or with a reply once
+// `ANSWER_AFTER` processes have failed (counted in `COUNT_FILE`).
+const failingAdapter = `
+  import { createInterface } from 'node:readline';
+  import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+  const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\\n');
+  const file = process.env.COUNT_FILE;
+  const failed = file && existsSync(file) ? Number(readFileSync(file, 'utf8')) : 0;
+  for await (const line of createInterface({ input: process.stdin })) {
+    const request = JSON.parse(line);
+    if (request.method === 'initialize') send({ id: request.id, result: { protocolVersion: 1 } });
+    else if (request.method === 'session/new') send({ id: request.id, result: { sessionId: 'failing' } });
+    else if (request.method === 'session/prompt') {
+      if (process.env.ANSWER_AFTER && failed >= Number(process.env.ANSWER_AFTER)) {
+        send({ method: 'session/update', params: { sessionId: 'failing', update: {
+          sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Recovered' } } } });
+        send({ id: request.id, result: { stopReason: 'end_turn' } });
+      } else {
+        if (file) writeFileSync(file, String(failed + 1));
+        send({ id: request.id, error: JSON.parse(process.env.PROMPT_ERROR) });
+      }
+    } else if (request.id !== undefined) send({ id: request.id, result: {} });
+  }
+`;
+
+function failingLaunch(error: RequestError, env: Record<string, string> = {}) {
+  return spyOn(launch, 'launchFor').mockImplementation(async options => ({
+    command: process.execPath, args: ['-e', failingAdapter],
+    env: { ...options.env, ...env, PROMPT_ERROR: JSON.stringify(error.toErrorResponse()) },
+    mode: options.permissionMode, modes: vendorModes(options.vendor), session: () => ({ mcpServers: [] }), forkNeedsResume: false,
+  }));
+}
+
+// Each error is built as the adapter builds it: claude-agent-acp's
+// `internalErrorForClient(errorKindData(kind), result)` for a non-AIR client,
+// its bare internal error when the Claude CLI dies under it, codex-acp's
+// `createTurnErrorData` and its process-exit code. The adapter's category
+// decides; without one the words do, and unrecognised words are shown as sent.
+test.each([
+  ['claude', 'overloaded', RequestError.internalError({ errorKind: 'overloaded' }, 'API Error: Repeated 529 Overloaded errors'),
+    'failed', 'API Error: Repeated 529 Overloaded errors'],
+  ['claude', 'a prompt too long', RequestError.internalError({ errorKind: 'invalid_request' }, 'Prompt is too long'),
+    'failed', 'Prompt is too long'],
+  ['claude', 'a model no longer offered', RequestError.internalError({ errorKind: 'model_not_found' },
+    "There's an issue with the selected model (claude-foo). It may not exist or you may not have access to it."),
+    'failed', "There's an issue with the selected model (claude-foo). It may not exist or you may not have access to it."],
+  ['claude', 'an account on hold', RequestError.internalError({ errorKind: 'account_on_hold' }, 'Your account is on hold. Contact support.'),
+    'failed', 'Your account is on hold. Contact support.'],
+  ['claude', 'spent credits', RequestError.internalError({ errorKind: 'billing_error' }, "You're out of usage credits"),
+    'limit', 'Claude allowance is exhausted.'],
+  ['claude', 'a rate limit', RequestError.internalError({ errorKind: 'rate_limit' }, 'Rate limited · resets 3pm (Europe/London)'),
+    'limit', 'Claude is rate limiting this request. resets 3pm (Europe/London).'],
+  ['claude', 'a rejected key', RequestError.internalError({ errorKind: 'authentication_failed' }, 'Invalid API key · Fix external API key'),
+    'login', '/login'],
+  ['claude', 'its CLI exiting', RequestError.internalError(undefined, 'The Claude Agent process exited unexpectedly. Please start a new session.'),
+    'crash', 'Claude adapter stopped unexpectedly'],
+  ['gpt', 'a spent allowance', RequestError.internalError({ message: "You've hit your usage limit. Try again at 3:00 PM.", codexErrorInfo: 'usageLimitExceeded' }),
+    'limit', 'Codex allowance is exhausted. Try again at 3:00 PM.'],
+  ['gpt', 'its app server exiting', new RequestError(1001, 'Codex process has exited with code 1'),
+    'crash', 'Codex adapter stopped unexpectedly'],
+  ['gpt', 'an adapter asking for sign-in', RequestError.authRequired({ message: 'Not signed in', codexErrorInfo: 'unauthorized' }, 'Not signed in'),
+    'login', '/login'],
+] as const)('a %s adapter reporting %s is read as its category says', async (vendor, _what, error, kind, message) => {
+  const { turnFailure } = await import('../../src/agent_runtime/runtime/errors');
+  const spec = failingLaunch(error);
+  let runtime: Runtime | undefined;
+  try {
+    runtime = await startAcpRuntime({
+      vendor, model: vendor === 'gpt' ? 'gpt-5.6-luna' : 'claude-sonnet-5', thinkingLevel: 'high', directory: process.cwd(),
+      systemPrompt: '', env: { ...process.env }, mcpServer: null, permissionMode: 'auto',
+      onPermission: async () => ({ outcome: { outcome: 'cancelled' } }), onUpdate: () => {},
+    });
+    const failure = turnFailure(await runtime.prompt({ text: 'Go', images: [] }, new AbortController().signal).catch(caught => caught),
+      vendor, 'sirus');
+    expect(failure.kind).toBe(kind);
+    if (kind === 'failed') expect(failure.message).toBe(message);
+    else expect(failure.message).toContain(message);
+  } finally {
+    runtime?.dispose();
+    spec.mockRestore();
+  }
+});
+
+test('only a turn the model refused is reported as a refusal', async () => {
+  const { RefusalError, turnFailure } = await import('../../src/agent_runtime/runtime/errors');
+  expect(turnFailure(new RefusalError('Vendor refused the request'), 'claude', 'sirus'))
+    .toEqual({ kind: 'failed', message: 'Claude refused this request. Try again or revise the prompt.' });
+  expect(turnFailure(new Error('Claude does not offer the model opus[1m]; it offers sonnet, haiku, opus'), 'claude', 'sirus'))
+    .toEqual({ kind: 'failed', message: 'Claude does not offer the model opus[1m]; it offers sonnet, haiku, opus' });
+});
+
+test('a Claude CLI that exits under a live adapter is retried once, like any adapter crash', async () => {
+  const { boundRuntimes } = await import('../../src/agent_runtime/runtime/runtime');
+  const model = 'test-cli-exit-model';
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'sirus-cli-exit-'));
+  const spec = failingLaunch(
+    RequestError.internalError(undefined, 'The Claude Agent process exited unexpectedly. Please start a new session.'),
+    { COUNT_FILE: path.join(directory, 'failed'), ANSWER_AFTER: '1' },
+  );
+  boundRuntimes[model] = options => startAcpRuntime({ ...options, vendor: 'claude' });
+  const session = new Session({ model });
+  try {
+    await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Go' }] });
+    const reply = session.getMessages().at(-1)!;
+    expect(reply.content).toContainEqual({ type: 'notice', severity: 'info', title: expect.stringContaining('adapter stopped; retrying once') });
+    expect(textOf(reply)).toBe('Recovered');
+  } finally {
+    await session.dispose();
+    delete boundRuntimes[model];
+    spec.mockRestore();
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test('draft warmup is shared with the first turn and is disposed if unused', async () => {

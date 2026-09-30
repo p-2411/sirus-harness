@@ -192,7 +192,7 @@ describe('Session rounds', () => {
       role: 'user',
       content: [{ type: 'text', text: '@writer @breaker take a look' }],
     });
-    await expect(turn).rejects.toThrow('refused or could not complete');
+    await expect(turn).rejects.toThrow('runtime failed before streaming');
 
     const messages = session.getMessages();
     expect(messages.map(message => message.role)).toEqual(['user', 'assistant', 'assistant']);

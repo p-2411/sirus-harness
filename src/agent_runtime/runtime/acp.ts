@@ -24,7 +24,7 @@ import { VENDOR_INFO, type ListedModel, type Vendor } from '../providers/catalog
 import { fitThinkingLevel, offeredThinkingLevels, PERMISSION_MODES, PLAN_ENTRY_STATUSES, type PermissionMode, type ThinkingLevel, type ToolCallBlock, type ToolCallOutcome, type TurnUsage } from '../types';
 import type { ContextUsage } from '../usage';
 import { nativeCommandFrom } from './commands';
-import { AdapterLostError } from './errors';
+import { AdapterLostError, detailOf, vendorError } from './errors';
 import { launchFor, type Launch, type SessionParams } from './launch';
 import {
   backgroundTaskFrom,
@@ -197,20 +197,6 @@ function compactionStatus(status: string): CompactionStatus | null {
   return (COMPACTION_STATUSES as readonly string[]).includes(status) ? status as CompactionStatus : null;
 }
 
-// What a failed request actually said. Both adapters answer a refusal that
-// came from the vendor — a rate limit, a spent allowance, an expired login —
-// with the JSON-RPC "Internal error" and the real sentence in the error's
-// data: `details` from claude-agent-acp, `message` from codex-acp. Without it
-// the user is told only "Internal error".
-function detailOf(error: unknown): string {
-  if (!(error instanceof RequestError) || !error.data || typeof error.data !== 'object') return '';
-  const data = error.data as { details?: unknown; message?: unknown };
-  for (const value of [data.details, data.message]) {
-    if (typeof value === 'string' && value.trim()) return value.trim();
-  }
-  return '';
-}
-
 // The vendor refused the value itself, rather than failing the request:
 // codex-acp answers an unlisted value with JSON-RPC's invalid params, while
 // claude-agent-acp answers with an internal error whose detail names the
@@ -320,13 +306,13 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
   child.on('exit', (code, signal) => { dead ??= lost(`exited (${signal ?? code})`); });
 
   // The error a failed request is reported as: the loss of the process or
-  // the connection when that is why it failed, the vendor's error otherwise.
+  // the connection when that is why it failed, the adapter's error, read for
+  // its words and category, otherwise.
   function settled(error: unknown): Error {
     if (dead) return dead;
     if (connection.signal.aborted) return (dead = lost('closed the connection'));
-    if (!(error instanceof Error)) return new Error(String(error));
-    const detail = detailOf(error);
-    return detail ? new Error(`${error.message}: ${detail}`, { cause: error }) : error;
+    if (error instanceof RequestError) return vendorError(error);
+    return error instanceof Error ? error : new Error(String(error));
   }
 
   // The live sessions by id, which is also the routing table: a session is

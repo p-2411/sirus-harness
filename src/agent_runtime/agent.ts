@@ -12,7 +12,7 @@ import { providerFor } from './providers';
 import { DEFAULT_MODEL, listedSpelling, modelFacts, rememberListedModels, rememberModelFacts, VENDOR_INFO, vendorOf, type Vendor } from './providers/catalog';
 import { sourceEnvironment, sourceProfileHome } from './providers/profiles';
 import { maskKeys, type Source } from './providers/sources';
-import { turnFailure, type TurnFailure } from './runtime/errors';
+import { RefusalError, turnFailure, type TurnFailure } from './runtime/errors';
 import { startingMode } from './runtime/launch';
 import {
   createRuntime,
@@ -345,7 +345,7 @@ export class SessionAgent {
             const prompt = fresh ? this.seeded(text, options.carried ?? []) : { text };
             this.seededRuntime = true;
             const result = await runtime.prompt({ ...prompt, images: input.images ?? [] }, signal);
-            if (result.stopReason === 'refusal') throw new Error('Vendor refused the request');
+            if (result.stopReason === 'refusal') throw new RefusalError('Vendor refused the request');
             this.source = source;
             answered = true;
             return;

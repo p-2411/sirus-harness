@@ -409,7 +409,7 @@ describe('session checkpoint integration', () => {
   test.each([new Error('runtime failed'), new TurnCancelledError()])(
     'a failed or cancelled turn keeps its checkpoint and settles the session: %s', async error => {
       bindScriptedRuntime(model, () => { throw error; });
-      await expect(session.sendMessage(prompt)).rejects.toThrow(error instanceof TurnCancelledError ? error.message : 'refused or could not complete');
+      await expect(session.sendMessage(prompt)).rejects.toThrow(error.message);
       expect(session.getCheckpoints()).toHaveLength(1);
       expect(session.getStatus()).toBe(error.name === 'AbortError' ? 'idle' : 'error');
       expect(session.wasLastTurnCancelled()).toBe(error.name === 'AbortError');

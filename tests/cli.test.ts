@@ -291,7 +291,7 @@ describe('sirus CLI', () => {
       expect(output).toBe('New reply\n');
       expect(loadSessionSnapshots(undefined, directory).snapshots).toHaveLength(1);
       bindScriptedRuntime(model, () => { throw new Error('Turn failed'); });
-      await expect(runPrint(options, 'another', () => {})).rejects.toThrow('Codex refused or could not complete this request');
+      await expect(runPrint(options, 'another', () => {})).rejects.toThrow('Turn failed');
       const saved = loadSessionSnapshots(undefined, directory).snapshots[0];
       expect(saved.messages.filter(message => message.role === 'user')).toHaveLength(3);
       const previousExitCode = process.exitCode;
