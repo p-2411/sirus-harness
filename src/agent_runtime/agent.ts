@@ -8,8 +8,8 @@ import type {
 import { abortable, abortReason, errorMessage, isAbortError, throwIfAborted, TurnCancelledError } from '../abort';
 import type { Requester } from './permissions/approvals';
 import { PERMISSION_MODE_NAMES } from './permissions/policy';
-import { notSignedInMessage, providerFor } from './providers';
-import { DEFAULT_MODEL, listedSpelling, modelFacts, rememberListedModels, rememberModelFacts, VENDOR_INFO, vendorOf, type Vendor } from './providers/catalog';
+import { noModelMessage, notSignedInMessage, providerFor } from './providers';
+import { listedSpelling, modelFacts, rememberListedModels, rememberModelFacts, VENDOR_INFO, vendorOf, type Vendor } from './providers/catalog';
 import { sourceEnvironment, sourceProfileHome } from './providers/profiles';
 import { maskKeys, type Source } from './providers/sources';
 import { RefusalError, turnFailure, type TurnFailure } from './runtime/errors';
@@ -368,7 +368,7 @@ export class SessionAgent {
           }
         } while (retry);
       }
-      if (!failure) throw new Error(notSignedInMessage(this.vendor));
+      if (!failure) throw new Error(this.model ? notSignedInMessage(this.vendor) : noModelMessage());
       throw new Error(failure.message);
     } catch (error) {
       if (!signal.aborted && !isAbortError(error)) {
@@ -626,8 +626,9 @@ export class SessionAgent {
 
   private get vendor(): Vendor {
     // A model the catalog does not know is a scripted runtime bound by the
-    // test suite; it needs a vendor only as a label.
-    return vendorOf(this.model) ?? vendorOf(DEFAULT_MODEL)!;
+    // test suite, or no model at all; either needs a vendor only as a label,
+    // and Codex's is the one the scripted runtimes were written against.
+    return vendorOf(this.model) ?? 'gpt';
   }
 
   private get provider() {
@@ -636,10 +637,10 @@ export class SessionAgent {
 
   // The vendor's credentials in preference order, the one this agent is on
   // first. A model with no vendor (a scripted runtime) runs on the process
-  // environment.
+  // environment; no model runs on nothing.
   private candidateSources(): (Source | null)[] {
     const provider = this.provider;
-    if (!provider) return [null];
+    if (!provider) return this.model ? [null] : [];
     const sources = provider.sources.list();
     const currentId = this.source?.id ?? this.savedSession?.sourceId;
     if (!currentId) return sources;

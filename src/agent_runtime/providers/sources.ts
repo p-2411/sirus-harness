@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { openSettings, type StoredProviderSource, type StoredProviderSources } from '../../persistence/settings';
 import { clearSubscriptionLimitCache } from '../../persistence/subscriptionLimits';
 import { PROFILE_NAME_PATTERN } from '../types';
-import type { VendorInfo } from './catalog';
+import { vendorOf, type VendorInfo } from './catalog';
 
 // The single source of truth for one vendor's credentials: an ordered list of
 // the ways Sirus can reach it. The head of the list is the preferred way, so
@@ -83,16 +83,16 @@ export function createSourceStore(vendor: VendorInfo): SourceStore {
     return legacy;
   };
 
-  const list = (): Source[] => {
-    const sources = stored();
-    // The environment key the app has always read is a real fallback source,
-    // but it belongs to the shell: stored keys win and it is never persisted.
+  // The environment key the app has always read is a real fallback source,
+  // but it belongs to the shell: stored keys win and it is never persisted.
+  const withEnvironmentKey = (sources: readonly Source[]): Source[] => {
     const key = process.env[vendor.apiKeyEnv]?.trim();
-    if (key && !sources.some(source => source.kind === 'api' && source.key === key)) {
-      sources.push({ id: 'env', kind: 'api', key, fromEnv: true });
-    }
-    return sources;
+    return key && !sources.some(source => source.kind === 'api' && source.key === key)
+      ? [...sources, { id: 'env', kind: 'api', key, fromEnv: true }]
+      : [...sources];
   };
+
+  const list = (): Source[] => withEnvironmentKey(stored());
 
   const persist = (next: readonly Source[]): void => {
     const settings = openSettings();
@@ -106,7 +106,12 @@ export function createSourceStore(vendor: VendorInfo): SourceStore {
     for (const migrated of Object.keys(providerSources) as (keyof StoredProviderSources)[]) {
       if (providerSources[migrated]) delete apiKeys[migrated];
     }
-    if (!settings.set({ providerSources, apiKeys })) {
+    // The saved default model is always one the user can run, or none:
+    // signing out of its vendor forgets it, and new sessions start on a
+    // model of a vendor still signed in.
+    const saved = settings.get('sirusModel');
+    const forget = withEnvironmentKey(next).length === 0 && saved !== null && vendorOf(saved) === vendor.id;
+    if (!settings.set({ providerSources, apiKeys, ...(forget ? { sirusModel: null } : {}) })) {
       throw new Error('Could not save provider sources');
     }
     // Owners first: they drop their per-runtime bookkeeping before any

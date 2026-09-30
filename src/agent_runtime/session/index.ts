@@ -5,8 +5,8 @@ import { requestPermission } from '../permissions/approvals';
 import { requestAnswers } from '../permissions/questions';
 import { DEFAULT_PERMISSION_MODE } from '../permissions/policy';
 import { sirusPrompt } from '../prompt';
-import { requireRunnableModel, servesModel } from '../providers';
-import { DEFAULT_MODEL, listedSpelling, modelIds, resolveModel, unavailableModelMessage, vendorOf, type Vendor } from '../providers/catalog';
+import { noModelMessage, requireRunnableModel, runnableModel, servedModel, servesModel, startingModelOf } from '../providers';
+import { listedSpelling, modelIds, unavailableModelMessage, vendorOf, type Vendor } from '../providers/catalog';
 import { discoverModels } from '../providers/discovery';
 import type { Source } from '../providers/sources';
 import { nativeCommands, type NativeCommand } from '../runtime/commands';
@@ -154,7 +154,7 @@ function resolveSessionOptions(options: SessionOptions = {}): ResolvedSessionOpt
     id: options.id ?? crypto.randomUUID(),
     name: options.name ?? DEFAULT_SESSION_NAME,
     directory: options.directory ?? process.cwd(),
-    model: options.model ?? DEFAULT_MODEL,
+    model: options.model ?? startingModelOf(),
     defaultParticipant: options.defaultParticipant ?? DEFAULT_PARTICIPANT,
     participants: options.participants ?? [],
     messages,
@@ -175,20 +175,17 @@ function resolveSessionOptions(options: SessionOptions = {}): ResolvedSessionOpt
   };
 }
 
-// The model a new session starts on, from the user's saved default, and what
-// to say when it could not start on it. The default is read as the vendors
-// list it now (`opus[1m]` saved, `opus` listed). One nothing lists is not
-// quietly swapped for the built-in model, another vendor's, without a word.
-// Before any vendor has listed there is nothing to judge it by, so it stands.
+// The model a new session starts on (`startingModelOf`), and what to say when
+// that is not the user's saved default because nothing lists it any more: it
+// is not quietly swapped for another model without a word. The default is
+// read as the vendors list it now (`opus[1m]` saved, `opus` listed). One of a
+// vendor the user has signed out of is not remarked on: signing out in Sirus
+// forgets it, and one signed out of elsewhere is back with the sign-in.
 export function startingModel(preference: string | null): Pick<SessionOptions, 'model' | 'notice'> {
-  if (!preference) return {};
-  const listed = resolveModel(preference);
-  if (listed) return { model: listed };
-  if (modelIds().length === 0) return { model: preference };
-  return {
-    model: DEFAULT_MODEL,
-    notice: `Your default model ${preference} is no longer available, so this session starts on ${DEFAULT_MODEL}. /model sets a new default.`,
-  };
+  const model = startingModelOf(preference);
+  if (!preference || modelIds().length === 0 || servedModel(preference) !== undefined) return { model };
+  const instead = model ? `, so this session starts on ${model}` : '';
+  return { model, notice: `Your default model ${preference} is no longer available${instead}. /model sets a new default.` };
 }
 
 // A name the user gives a session, as the session keeps it: on one line, with
@@ -331,7 +328,8 @@ export class Session {
   // list names yet may be one its vendor has still to name.
   private unavailableModel(): { participant: string; title: string } | undefined {
     if (modelIds().length === 0) return undefined;
-    const agent = this.roster.all().find(candidate => !servesModel(candidate.model));
+    // An agent with no model has nothing that went away: it asks for a sign-in.
+    const agent = this.roster.all().find(candidate => candidate.model && !servesModel(candidate.model));
     if (agent) return { participant: agent.name, title: unavailableModelMessage(agent.model) };
     const pinned = this.subagentModel;
     if (pinned && !servesModel(pinned)) {
@@ -473,6 +471,10 @@ export class Session {
       const targets = message.to?.length
         ? [...new Set(message.to.map(name => this.roster.require(name)))]
         : this.roster.resolveMentions(mentions);
+      // An agent with no model has nothing to run the prompt on until a vendor
+      // is signed in and has listed its models; the prompt is refused as a
+      // mention of a model nobody can run is, before it enters the conversation.
+      if (targets.some(target => !target.model)) throw new Error(noModelMessage());
 
       // A model following a newly introduced @name is routing, not
       // conversation. The history keeps the prompt as typed and marks where
@@ -1281,6 +1283,7 @@ export class Session {
   // rather than starting a second adapter of the same vendor beside it.
   async warmup(): Promise<void> {
     if (this.disposed) return;
+    this.followStartingModel();
     const opening = this.isEmpty() ? this.roster.default.warmup() : Promise.resolve();
     await Promise.all([
       opening,
@@ -1288,6 +1291,17 @@ export class Session {
         if (changed && !this.disposed) this.changes.notify();
       }),
     ]);
+  }
+
+  // An empty session whose model cannot run (no vendor was signed in when it
+  // began, or its model's vendor has been signed out of since) takes the model
+  // a new session would start on now, once there is one. A model it can run
+  // stays, whoever chose it.
+  private followStartingModel(): void {
+    const current = this.roster.default.model;
+    if (!this.isEmpty() || runnableModel(current) !== undefined) return;
+    const model = startingModelOf();
+    if (model && model !== current) this.roster.changeModel(this.roster.default.name, model);
   }
 
   releaseWarmup(): void {

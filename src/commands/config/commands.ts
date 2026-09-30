@@ -43,7 +43,7 @@ function configMenu(args: readonly string[]): CommandMenuEntry[] | null {
       },
       {
         type: 'heading', key: 'model',
-        label: `model: ${openSettings().get('sirusModel') ?? 'the built-in default'} (/model before the first message sets it)`,
+        label: `model: ${openSettings().get('sirusModel') ?? 'the first model of a vendor you are signed in to'} (/model before the first message sets it)`,
       },
       { type: 'heading', key: 'always', label: 'Every session' },
       { type: 'item', key: 'memory', label: 'memory', description: isMemoryAccessEnabled() ? 'on' : 'off', command: '/memory' },

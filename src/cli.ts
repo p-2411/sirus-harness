@@ -132,10 +132,14 @@ export async function runPrint(
   write: (text: string) => void = text => { process.stdout.write(text); },
 ): Promise<void> {
   if (!prompt.trim()) throw new Error('--print requires a prompt argument or piped input.');
-  const [{ Session, startingModel }, persistence, owners, { openSettings, loadSessionDefaults }, permissions, questions, { textOf }] = await Promise.all([
+  const [
+    { Session, startingModel }, persistence, owners, { openSettings, loadSessionDefaults }, permissions, questions, { textOf },
+    { startingModelOf }, { discoverModels },
+  ] = await Promise.all([
     import('./agent_runtime/session'), import('./persistence/sessions'), import('./persistence/sessionOwners'),
     import('./persistence/settings'), import('./agent_runtime/permissions/approvals'),
     import('./agent_runtime/permissions/questions'), import('./agent_runtime/types'),
+    import('./agent_runtime/providers'), import('./agent_runtime/providers/discovery'),
   ]);
   const saved = persistence.loadSessionSnapshots(undefined, options.directory!);
   // Why a session whose file this build cannot read cannot be resumed, which
@@ -167,6 +171,9 @@ export async function runPrint(
   }
   const snapshot = taken && 'loaded' in taken ? taken.loaded.snapshot : null;
   const defaults = loadSessionDefaults();
+  // With nothing listed yet there is no model to start on: the vendors signed
+  // in are asked for their lists first, as a window's warm-up would.
+  if (!snapshot && !options.model && !startingModelOf()) await discoverModels(options.directory!);
   const start: ReturnType<typeof startingModel> = options.model ? { model: options.model } : startingModel(openSettings().get('sirusModel'));
   // No screen to show the session's own notice on.
   if (!snapshot && start.notice) process.stderr.write(`sirus: ${start.notice}\n`);

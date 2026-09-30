@@ -130,7 +130,7 @@ describe('prompt history', () => {
 describe('session persistence', () => {
   test('retains steering display positions after a session is reopened', () => {
     const injectedAt = { seq: 0, block: 0, offset: 7 };
-    const session = new Session({ messages: [
+    const session = new Session({ model: 'gpt-5.6-luna', messages: [
       { seq: 0, role: 'assistant', content: [{ type: 'text', text: 'Before After' }] },
       { seq: 1, role: 'user', content: [{ type: 'text', text: 'Steering' }], injectedAt },
     ] });
@@ -141,7 +141,7 @@ describe('session persistence', () => {
   });
 
   test('drops the Interrupted rows earlier builds saved where a turn was cut short', () => {
-    const session = new Session({ messages: [
+    const session = new Session({ model: 'gpt-5.6-luna', messages: [
       { seq: 0, role: 'assistant', content: [
         { type: 'text', text: 'Partial' },
         { type: 'notice', severity: 'interrupted', title: 'Interrupted', description: 'What should @sirus do instead?' },
@@ -219,7 +219,7 @@ describe('session persistence', () => {
 
   test('restores a call left open as cancelled, and drops usage the old transports wrote', () => {
     const session = new Session({
-      id: 'open-call', name: 'Open call', directory: '/projects/open',
+      id: 'open-call', name: 'Open call', directory: '/projects/open', model: 'gpt-5.6-luna',
       messages: [
         { role: 'user', content: [{ type: 'text', text: 'Run it' }] },
         { role: 'assistant', participant: 'sirus', content: [
@@ -666,7 +666,7 @@ describe('session persistence', () => {
   });
 
   test('does not save or restore empty sessions', () => {
-    const used = new Session({ name: 'Used', directory: '/projects/used', autoNamePending: true });
+    const used = new Session({ name: 'Used', directory: '/projects/used', model: 'gpt-5.6-luna', autoNamePending: true });
     used.append({ role: 'user', content: [{ type: 'text', text: 'Persist me' }] });
     const empty = new Session({ name: 'Empty', directory: '/projects/empty', autoNamePending: true });
 

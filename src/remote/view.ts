@@ -42,7 +42,9 @@ export interface ViewFrame {
   participant: string;
   reset: boolean;
   header: {
-    participants: { name: string; model: string; vendor?: string; working: boolean; needsYou: boolean }[];
+    // No model while no vendor is signed in, which the phone shows as the
+    // terminal does: without a model at all.
+    participants: { name: string; model?: string; vendor?: string; working: boolean; needsYou: boolean }[];
     status: { participant: string; thought: string; startedAt: number | null } | null;
     queued: number;
     permissionMode: string;
@@ -202,7 +204,7 @@ export function viewOf(session: Session, participant: string): ViewFrame {
       participants: session.getParticipants().map(agent => {
         const vendor = vendorOf(agent.model);
         return {
-          name: agent.name, model: agent.model, ...(vendor ? { vendor: VENDOR_INFO[vendor].displayName } : {}),
+          name: agent.name, ...(agent.model ? { model: agent.model } : {}), ...(vendor ? { vendor: VENDOR_INFO[vendor].displayName } : {}),
           working: session.isParticipantWorking(agent.name) || session.hasWorkingWorkers(agent.name), needsYou: needsYou(session, agent.name),
         };
       }),

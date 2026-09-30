@@ -1,3 +1,4 @@
+import { openSettings } from '../../persistence/settings';
 import { boundRuntimes } from '../runtime/runtime';
 import { VENDOR_INFO, VENDORS, modelIds, modelsOf, resolveModel, vendorOf, type Vendor } from './catalog';
 import { createProvider, type Provider } from './provider';
@@ -35,6 +36,19 @@ export function signedInVendors(): Vendor[] {
 export function notSignedInMessage(vendor: Vendor): string {
   const { displayName, command } = VENDOR_INFO[vendor];
   return `${displayName} is not signed in. Use /login ${command} to sign in, or add an API key.`;
+}
+
+// What to tell the user when no vendor is signed in, so that there is no model
+// to choose or to start a session on.
+export const NO_VENDOR_SIGNED_IN = 'No vendor is signed in yet. Use /login to sign in to Claude or Codex, or add an API key.';
+
+// What to tell the user of a session that has no model to run: no vendor is
+// signed in, or those that are have not listed their models yet.
+export function noModelMessage(): string {
+  const vendors = signedInVendors();
+  if (vendors.length === 0) return NO_VENDOR_SIGNED_IN;
+  const names = vendors.map(vendor => VENDOR_INFO[vendor].displayName).join(' and ');
+  return `${names} ${vendors.length === 1 ? 'has' : 'have'} not listed ${vendors.length === 1 ? 'its' : 'their'} models yet. Try again in a moment.`;
 }
 
 // The model Sirus knows for an id, in the spelling it is served under: one
@@ -75,11 +89,33 @@ export function runnableModelIds(): string[] {
 // to. What it returns is the spelling to hold, so a model taken from outside
 // enters under the one the vendor lists.
 export function requireRunnableModel(model: string): string {
+  const checked = checkRunnable(model);
+  if ('refusal' in checked) throw new Error(checked.refusal);
+  return checked.model;
+}
+
+// The same, as the spelling to hold, or undefined where that refuses.
+export function runnableModel(model: string): string | undefined {
+  const checked = checkRunnable(model);
+  return 'model' in checked ? checked.model : undefined;
+}
+
+function checkRunnable(model: string): { model: string } | { refusal: string } {
   const served = servedModel(model);
   if (served === undefined) {
-    throw new Error(`Unknown model "${model}". Try: ${[...runnableModelIds(), ...Object.keys(boundRuntimes)].join(', ')}`);
+    return { refusal: `Unknown model "${model}". Try: ${[...runnableModelIds(), ...Object.keys(boundRuntimes)].join(', ')}` };
   }
   const vendor = served in boundRuntimes ? undefined : vendorOf(served);
-  if (vendor && !isSignedIn(vendor)) throw new Error(notSignedInMessage(vendor));
-  return served;
+  if (vendor && !isSignedIn(vendor)) return { refusal: notSignedInMessage(vendor) };
+  return { model: served };
+}
+
+// The model a new session starts on: the saved default while the user can
+// run it, else the first model a vendor they are signed in to lists, in the
+// vendors' order and each vendor's own, which puts the model it recommends
+// first. There is no model Sirus falls back on by itself, so with no vendor
+// signed in there is none (the empty string), and the session asks for a
+// sign-in when prompted.
+export function startingModelOf(saved: string | null = openSettings().get('sirusModel')): string {
+  return (saved === null ? undefined : runnableModel(saved)) ?? runnableModelIds()[0] ?? '';
 }

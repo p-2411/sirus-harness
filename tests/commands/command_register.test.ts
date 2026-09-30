@@ -314,8 +314,8 @@ describe('executeCommand', () => {
 
   test('model command changes only the active populated session', () => {
     signIn();
-    const session = new Session();
-    const other = new Session();
+    const session = new Session({ model: 'gpt-5.6-luna' });
+    const other = new Session({ model: 'gpt-5.6-luna' });
     session.append({ role: 'user', content: [{ type: 'text', text: 'Hello' }] });
     openSettings().set({ sirusModel: 'gpt-5.6-terra' });
     expect(runCommand('model', ['claude-fable-5-1'], session)).toEqual({
@@ -332,7 +332,7 @@ describe('executeCommand', () => {
 
   test('warns before a cross-vendor model change and in the model picker', () => {
     signIn();
-    const session = new Session();
+    const session = new Session({ model: 'gpt-5.6-luna' });
     session.append({ role: 'user', content: [{ type: 'text', text: 'Keep this context' }] });
     const menu = syncCommandMenu('model', [], session)!;
     expect(menu.find((item): item is CommandMenuItem => item.type === 'item' && item.key === 'claude-sonnet-5')?.description)
@@ -355,7 +355,7 @@ describe('executeCommand', () => {
   test('choosing Sirus in an empty session saves the default without changing peers', () => {
     signIn();
     const session = new Session();
-    const other = new Session();
+    const other = new Session({ model: 'gpt-5.6-luna' });
     runCommand('model', ['@Sirus', 'sol'], session);
     expect(session.getModel()).toBe('gpt-6-sol');
     expect(openSettings().get('sirusModel')).toBe('gpt-6-sol');
@@ -364,7 +364,7 @@ describe('executeCommand', () => {
 
   test('model command changes a named participant and accepts its @ prefix', () => {
     signIn();
-    const session = new Session();
+    const session = new Session({ model: 'gpt-5.6-luna' });
     openSettings().set({ sirusModel: 'gpt-5.6-terra' });
     session.addParticipant('reviewer', 'gpt-5.6-terra');
     expect(runCommand('model', ['@reviewer', 'claude-fable-5-1'], session)).toEqual({
@@ -978,6 +978,23 @@ describe('credential commands', () => {
     });
   });
 
+  // The saved default is always a model the user can run, or none: signing
+  // out of its vendor forgets it, and new sessions start on a model of a
+  // vendor still signed in. Signing out of another vendor leaves it.
+  test('/logout forgets a saved default of the vendor signed out of', () => {
+    rememberListedModels('claude', [{ id: 'opus[1m]', description: 'Opus' }]);
+    rememberListedModels('gpt', [{ id: 'gpt-6-sol', description: 'Sol' }]);
+    runCommand('login', ['claude', 'api', 'sk-ant-pasted-key-9876']);
+    runCommand('login', ['codex', 'api', 'sk-proj-pasted-key-4321']);
+    openSettings().set({ sirusModel: 'gpt-6-sol' });
+    runCommand('logout', ['claude']);
+    expect(openSettings().get('sirusModel')).toBe('gpt-6-sol');
+    runCommand('login', ['claude', 'api', 'sk-ant-pasted-key-9876']);
+    runCommand('logout', ['codex']);
+    expect(openSettings().get('sirusModel')).toBeNull();
+    expect(new Session().getModel()).toBe('opus[1m]');
+  });
+
   test('/logout has nothing to do when neither mechanism is active', () => {
     process.env.ANTHROPIC_API = 'sk-ant-from-env-1234';
     expect(runCommand('logout', ['claude'])).toEqual({
@@ -1042,7 +1059,7 @@ describe('subagent model command', () => {
 
   test('sets, shows and clears the model spawned subagents run on', () => {
     signIn();
-    const session = new Session();
+    const session = new Session({ model: 'gpt-5.6-luna' });
     expect(runCommand('model', ['subagent'], session))
       .toEqual({ kind: 'info', text: 'Subagents run on the caller’s choice, agent definition, or participant’s own model.' });
     expect(runCommand('model', ['subagent', 'haiku'], session))

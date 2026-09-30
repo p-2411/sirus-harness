@@ -1,5 +1,5 @@
 import { openSettings } from '../../persistence/settings';
-import { isSignedIn, notSignedInMessage, runnableModelIds, signedInVendors } from '../../agent_runtime/providers';
+import { isSignedIn, NO_VENDOR_SIGNED_IN, notSignedInMessage, runnableModelIds, signedInVendors } from '../../agent_runtime/providers';
 import { listedDescription, modelIds, modelInfo, modelNamed, modelsOf, vendorOf, VENDOR_INFO } from '../../agent_runtime/providers/catalog';
 import { resolveSubagent, type SubagentRun } from '../../agent_runtime/tools/subagents';
 import { renderTranscript, workerLabel, workerName, workerTitle } from '../../agent_runtime/tools/subagents/report';
@@ -99,7 +99,7 @@ export function modelMenuItems(args: readonly string[] = [], session?: CommandSe
   const current = session?.getParticipants()
     .find(candidate => candidate.name.toLocaleLowerCase() === (participant ?? DEFAULT_PARTICIPANT).toLocaleLowerCase())?.model;
   const vendors = signedInVendors();
-  if (vendors.length === 0) throw new Error('No vendor is signed in yet. Use /login to sign in to Claude or Codex, or add an API key.');
+  if (vendors.length === 0) throw new Error(NO_VENDOR_SIGNED_IN);
 
   return vendors.flatMap(vendor => {
     // Until the vendor has listed its models there is nothing to choose from.

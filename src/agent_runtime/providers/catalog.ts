@@ -326,9 +326,6 @@ export const MODELS: readonly ModelInfo[] = [
   },
 ];
 
-// The model a new session starts with when nothing else has been chosen.
-export const DEFAULT_MODEL = 'gpt-5.6-luna';
-
 const BY_ID = new Map(MODELS.map(model => [model.id, model]));
 
 export function modelInfo(id: string): ModelInfo | undefined {

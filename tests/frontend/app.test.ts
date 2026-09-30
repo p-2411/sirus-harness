@@ -11,10 +11,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { Session } from '../../src/agent_runtime/session';
-import { DEFAULT_MODEL } from '../../src/agent_runtime/providers/catalog';
 import * as naming from '../../src/agent_runtime/session/naming';
 import { providerFor } from '../../src/agent_runtime/providers';
-import { asSignedIn, bindScriptedRuntime, textTurn, unbindRuntime } from '../support/runtime';
+import { asSignedIn, bindScriptedRuntime, signInToVendors, textTurn, unbindRuntime } from '../support/runtime';
 import { isAbortError } from '../../src/abort';
 import App, { REFRESH_MS, createWorkspace, nextSessionName, startSession } from '../../src/frontend/app';
 import { changeModel } from '../../src/commands/agents/behavior';
@@ -28,10 +27,15 @@ import { foreignOwner, holdsSession } from '../../src/persistence/sessionOwners'
 import * as sessionOwners from '../../src/persistence/sessionOwners';
 import * as processStart from '../../src/persistence/processStart';
 import * as remote from '../../src/remote';
+import { viewOf } from '../../src/remote/view';
 import * as keepAwake from '../../src/keepAwake';
 import type { CliOptions } from '../../src/cli';
 import type { SessionSnapshot } from '../../src/agent_runtime/session';
 import { claimFromAnotherWindow, crash, deleteFrom, letGoFrom, otherWindow, quit, renameFrom } from '../support/window';
+
+// The model the sessions these tests build are saved with, and run on where a
+// scripted runtime is bound to it.
+const SESSION_MODEL = 'gpt-5.6-luna';
 
 describe('app workspace startup', () => {
   let settingsDirectory: string;
@@ -96,28 +100,78 @@ describe('app workspace startup', () => {
     }
   });
 
-  test('new sessions keep the saved or default model through the first prompt', async () => {
+  test('new sessions keep the saved or starting model through the first prompt', async () => {
     const name = spyOn(naming, 'generateSessionName').mockResolvedValue(null);
     const preferred = 'claude-fable-5-1';
     providerFor('gpt').sources.addApiKey('test-openai-key');
     providerFor('claude').sources.addApiKey('test-anthropic-key');
-    const fallbackRuntime = bindScriptedRuntime(DEFAULT_MODEL, textTurn('Done'));
+    const startingRuntime = bindScriptedRuntime('claude-haiku-4-5', textTurn('Done'));
     const preferredRuntime = bindScriptedRuntime(preferred, textTurn('Done'));
     try {
       for (const preference of [null, preferred]) {
         const { draftSession } = createWorkspace([], settingsDirectory, preference);
-        const model = preference ?? DEFAULT_MODEL;
+        const model = preference ?? 'claude-haiku-4-5';
         expect(draftSession.getModel()).toBe(model);
         await draftSession.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Review this project' }] });
         expect(draftSession.getModel()).toBe(model);
         expect(draftSession.toSnapshot().defaultModel.model).toBe(model);
       }
-      expect(fallbackRuntime.starts).toHaveLength(1);
+      expect(startingRuntime.starts).toHaveLength(1);
       expect(preferredRuntime.starts).toHaveLength(1);
     } finally {
       name.mockRestore();
-      unbindRuntime(DEFAULT_MODEL);
+      unbindRuntime('claude-haiku-4-5');
       unbindRuntime(preferred);
+    }
+  });
+
+  // There is no built-in model. A new session starts on the saved default
+  // when it can run; else on the first model a vendor the user is signed in
+  // to lists, Claude's before Codex's and each in the vendor's own order,
+  // which puts its recommended model first; and on no model at all while no
+  // vendor is signed in.
+  test('a new session starts on what the user can run, and on no model without a sign-in', () => {
+    rememberListedModels('gpt', [{ id: 'gpt-6-sol', description: 'Sol' }, { id: 'gpt-6-luna', description: 'Luna' }]);
+    rememberListedModels('claude', [{ id: 'opus[1m]', description: 'Opus' }, { id: 'claude-haiku-4-5', description: 'Haiku' }]);
+    const starting = (preference: string | null) => {
+      const { draftSession } = createWorkspace([], settingsDirectory, preference);
+      expect(draftSession.getNotice()).toBeNull();
+      return draftSession.getModel();
+    };
+    expect(starting(null)).toBe('');
+    expect(starting('gpt-6-luna')).toBe('');
+    const codex = providerFor('gpt').sources.addApiKey('test-openai-key');
+    expect(starting(null)).toBe('gpt-6-sol');
+    expect(starting('gpt-6-luna')).toBe('gpt-6-luna');
+    expect(starting('claude-haiku-4-5')).toBe('gpt-6-sol');
+    providerFor('claude').sources.addApiKey('test-anthropic-key');
+    expect(starting(null)).toBe('opus[1m]');
+    expect(starting('gpt-6-luna')).toBe('gpt-6-luna');
+    providerFor('gpt').sources.remove(codex.id);
+    expect(starting('gpt-6-luna')).toBe('opus[1m]');
+  });
+
+  // An empty session with no model to run says to sign in when prompted, and
+  // takes the model a new session would start on once there is one to run.
+  test('an empty session without a model asks for a sign-in, and follows the first sign-in', async () => {
+    rememberListedModels('claude', [{ id: 'opus[1m]', description: 'Opus' }]);
+    const binding = bindScriptedRuntime('opus[1m]', textTurn('Ready'));
+    const { draftSession } = createWorkspace([], settingsDirectory, null);
+    try {
+      expect(draftSession.getModel()).toBe('');
+      // The phone shows no model, as the terminal does.
+      expect(viewOf(draftSession, 'sirus').header.participants[0]).not.toHaveProperty('model');
+      await expect(draftSession.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Hello' }] }))
+        .rejects.toThrow('No vendor is signed in yet. Use /login to sign in to Claude or Codex, or add an API key.');
+      expect(draftSession.isEmpty()).toBe(true);
+      expect(draftSession.getNotice()).toBeNull();
+      providerFor('claude').sources.addApiKey('test-anthropic-key');
+      await draftSession.warmup();
+      expect(draftSession.getModel()).toBe('opus[1m]');
+      expect(binding.starts).toHaveLength(1);
+    } finally {
+      await draftSession.dispose();
+      unbindRuntime('opus[1m]');
     }
   });
 
@@ -259,7 +313,7 @@ describe('app workspace startup', () => {
     }
   });
   test('reloads inactive sessions, preserves other files, and never resurrects an external deletion', async () => {
-    const first = new Session({ id: 'external-first', name: 'Original title', directory: settingsDirectory,
+    const first = new Session({ id: 'external-first', name: 'Original title', directory: settingsDirectory, model: SESSION_MODEL,
       messages: [{ role: 'user', content: [{ type: 'text', text: 'First history' }] }] }).toSnapshot();
     const second = { ...first, id: 'external-second', name: 'Untouched title' };
     saveSessionSnapshots([first, second], null);
@@ -319,7 +373,7 @@ describe('app workspace startup', () => {
   }, 12_000);
 
   test('shows a session another window owns read-only, follows its saves, and takes it over once that window is gone', async () => {
-    const owned = new Session({ id: 'owned-elsewhere', name: 'Owned', directory: settingsDirectory, model: DEFAULT_MODEL,
+    const owned = new Session({ id: 'owned-elsewhere', name: 'Owned', directory: settingsDirectory, model: SESSION_MODEL,
       messages: [{ role: 'user', content: [{ type: 'text', text: 'Owner history' }] }] }).toSnapshot();
     saveSessionSnapshots([owned], null);
     const revision = loadSessionRevision(owned.id);
@@ -386,9 +440,9 @@ describe('app workspace startup', () => {
   }, 15_000);
 
   test('keeps a session that is running after leaving it, and saves its whole reply', async () => {
-    const first = new Session({ id: 'running-first', name: 'Running', directory: settingsDirectory, model: DEFAULT_MODEL,
+    const first = new Session({ id: 'running-first', name: 'Running', directory: settingsDirectory, model: SESSION_MODEL,
       messages: [{ role: 'user', content: [{ type: 'text', text: 'Running history' }] }] }).toSnapshot();
-    const second = new Session({ id: 'running-second', name: 'Other', directory: settingsDirectory, model: DEFAULT_MODEL,
+    const second = new Session({ id: 'running-second', name: 'Other', directory: settingsDirectory, model: SESSION_MODEL,
       messages: [{ role: 'user', content: [{ type: 'text', text: 'Other history' }] }] }).toSnapshot();
     saveSessionSnapshots([first, second], null);
     const originalRestore = Session.fromSnapshot;
@@ -405,7 +459,7 @@ describe('app workspace startup', () => {
     let started = false;
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
-    const binding = bindScriptedRuntime(DEFAULT_MODEL, async (_input, emit) => {
+    const binding = bindScriptedRuntime(SESSION_MODEL, async (_input, emit) => {
       started = true;
       emit({ type: 'text', text: 'Answer' });
       await gate;
@@ -454,14 +508,14 @@ describe('app workspace startup', () => {
       release();
       await turn?.catch(() => undefined);
       app.unmount(); stdin.destroy(); stdout.destroy();
-      restore.mockRestore(); update.mockRestore(); unbindRuntime(DEFAULT_MODEL);
+      restore.mockRestore(); update.mockRestore(); unbindRuntime(SESSION_MODEL);
     }
   }, 12_000);
 
   test('keeps a session it saved and then left, with its warm runtime and context gauge', async () => {
-    const first = new Session({ id: 'left-first', name: 'Left', directory: settingsDirectory, model: DEFAULT_MODEL,
+    const first = new Session({ id: 'left-first', name: 'Left', directory: settingsDirectory, model: SESSION_MODEL,
       messages: [{ role: 'user', content: [{ type: 'text', text: 'Left history' }] }] }).toSnapshot();
-    const second = new Session({ id: 'left-second', name: 'Other', directory: settingsDirectory, model: DEFAULT_MODEL,
+    const second = new Session({ id: 'left-second', name: 'Other', directory: settingsDirectory, model: SESSION_MODEL,
       messages: [{ role: 'user', content: [{ type: 'text', text: 'Other history' }] }] }).toSnapshot();
     saveSessionSnapshots([first, second], null);
     const originalRestore = Session.fromSnapshot;
@@ -475,7 +529,7 @@ describe('app workspace startup', () => {
       kind: 'current', running: '1.0.0', installed: '1.0.0', latest: '1.0.0',
     });
     providerFor('gpt').sources.addApiKey('test-openai-key');
-    const binding = bindScriptedRuntime(DEFAULT_MODEL, (_input, emit) => {
+    const binding = bindScriptedRuntime(SESSION_MODEL, (_input, emit) => {
       emit({ type: 'text', text: 'Answer' });
       emit({ type: 'context', usage: { tokens: 12_345, window: 200_000 } });
     });
@@ -512,13 +566,13 @@ describe('app workspace startup', () => {
       expect(left.getContextUsage()).toEqual(gauge);
     } finally {
       app.unmount(); stdin.destroy(); stdout.destroy();
-      restore.mockRestore(); update.mockRestore(); unbindRuntime(DEFAULT_MODEL);
+      restore.mockRestore(); update.mockRestore(); unbindRuntime(SESSION_MODEL);
     }
   }, 12_000);
 
   test.each(['exit', 'cleanup'])('%s saves a final stream chunk before its throttled notification', async finalSave => {
     const first = new Session({ id: 'streaming-final', name: 'Streaming', directory: settingsDirectory,
-      model: DEFAULT_MODEL, messages: [{ role: 'user', content: [{ type: 'text', text: 'Existing history' }] }] }).toSnapshot();
+      model: SESSION_MODEL, messages: [{ role: 'user', content: [{ type: 'text', text: 'Existing history' }] }] }).toSnapshot();
     const second = { ...first, id: 'untouched-final', name: 'Untouched' };
     saveSessionSnapshots([first, second], null);
     const untouchedRevision = loadSessionRevision(second.id);
@@ -536,7 +590,7 @@ describe('app workspace startup', () => {
     let emitChunk: ((text: string) => void) | undefined;
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
-    const binding = bindScriptedRuntime(DEFAULT_MODEL, async (_input, emit) => {
+    const binding = bindScriptedRuntime(SESSION_MODEL, async (_input, emit) => {
       emitChunk = text => emit({ type: 'text', text });
       await gate;
     });
@@ -590,13 +644,13 @@ describe('app workspace startup', () => {
       await turn;
       expect(binding.runtimes.every(runtime => runtime.disposed)).toBe(true);
       await restored?.dispose();
-      restore.mockRestore(); update.mockRestore(); unbindRuntime(DEFAULT_MODEL);
+      restore.mockRestore(); update.mockRestore(); unbindRuntime(SESSION_MODEL);
       stdin.destroy(); stdout.destroy();
     }
   });
 
   test('gathers a burst of session changes into one save, and saves what is left on unmount', async () => {
-    const saved = new Session({ id: 'burst', name: 'Burst', directory: settingsDirectory,
+    const saved = new Session({ id: 'burst', name: 'Burst', directory: settingsDirectory, model: SESSION_MODEL,
       messages: [{ role: 'user', content: [{ type: 'text', text: 'Existing history' }] }] }).toSnapshot();
     saveSessionSnapshots([saved], null);
     const update = spyOn(updater, 'checkSirusUpdate').mockResolvedValue({
@@ -689,8 +743,8 @@ describe('app workspace startup', () => {
     const first = new Session({ id: 'first', name: 'First', model: 'gpt-5.6-luna' });
     const second = new Session({ id: 'second', name: 'Second', model: 'gpt-5.6-terra' });
     asSignedIn(() => second.addParticipant('reviewer', 'claude-fable-5-1'));
-    const workspace = createWorkspace([first, second].map(session => new SavedSession(session.toSnapshot(), 'revision')),
-      '/projects/current', 'claude-sonnet-5');
+    const workspace = asSignedIn(() => createWorkspace([first, second].map(session => new SavedSession(session.toSnapshot(), 'revision')),
+      '/projects/current', 'claude-sonnet-5'));
 
     expect([first, second].map(session => Session.fromSnapshot(session.toSnapshot()).getModel()))
       .toEqual(['gpt-5.6-luna', 'gpt-5.6-terra']);
@@ -699,21 +753,28 @@ describe('app workspace startup', () => {
   });
 
   test('an empty-session choice supplies future defaults while populated-session choices survive restart', () => {
-    const workspace = createWorkspace([], '/projects/current');
-    asSignedIn(() => changeModel('sirus', 'sol', workspace.draftSession));
-    workspace.draftSession.append({ role: 'user', content: [{ type: 'text', text: 'Hello' }] });
-    asSignedIn(() => changeModel('sirus', 'haiku', workspace.draftSession));
-    const started = startSession(workspace, workspace.draftSession, '/projects/current');
-    expect(started.selectedSession?.getModel()).toBe('claude-haiku-4-5');
-    expect(started.draftSession.getModel()).toBe('gpt-6-sol');
-    saveSessionSnapshots(
-      started.sessions.filter(s => !s.isEmpty()).map(s => s.toSnapshot()),
-      started.selectedSession!.getId(),
-    );
-    const saved = loadSessionSnapshots();
-    const restored = createWorkspace(loadSavedSessions().sessions, '/projects/current');
-    expect(Session.fromSnapshot(saved.snapshots[0]!).getModel()).toBe('claude-haiku-4-5');
-    expect(restored.draftSession.getModel()).toBe('gpt-6-sol');
+    // A saved default is a model the user can run, so both vendors are
+    // signed in throughout.
+    const signOut = signInToVendors();
+    try {
+      const workspace = createWorkspace([], '/projects/current');
+      changeModel('sirus', 'sol', workspace.draftSession);
+      workspace.draftSession.append({ role: 'user', content: [{ type: 'text', text: 'Hello' }] });
+      changeModel('sirus', 'haiku', workspace.draftSession);
+      const started = startSession(workspace, workspace.draftSession, '/projects/current');
+      expect(started.selectedSession?.getModel()).toBe('claude-haiku-4-5');
+      expect(started.draftSession.getModel()).toBe('gpt-6-sol');
+      saveSessionSnapshots(
+        started.sessions.filter(s => !s.isEmpty()).map(s => s.toSnapshot()),
+        started.selectedSession!.getId(),
+      );
+      const saved = loadSessionSnapshots();
+      const restored = createWorkspace(loadSavedSessions().sessions, '/projects/current');
+      expect(Session.fromSnapshot(saved.snapshots[0]!).getModel()).toBe('claude-haiku-4-5');
+      expect(restored.draftSession.getModel()).toBe('gpt-6-sol');
+    } finally {
+      signOut();
+    }
   });
 });
 
@@ -792,7 +853,7 @@ describe('session ownership in a window', () => {
   let previousDirectory: string | undefined;
   let updates: ReturnType<typeof spyOn>;
   const snapshotOf = (id: string, name: string, extra: ConstructorParameters<typeof Session>[0] = {}): SessionSnapshot =>
-    new Session({ id, name, directory, model: DEFAULT_MODEL, ...extra,
+    new Session({ id, name, directory, model: SESSION_MODEL, ...extra,
       messages: extra.messages ?? [{ role: 'user', content: [{ type: 'text', text: `${name} history` }] }] }).toSnapshot();
   // These wait on other processes and on the window's own timers, and say what
   // they waited for when it does not happen, well before the test would time out.
@@ -1314,9 +1375,9 @@ describe('session ownership in a window', () => {
 
   // Shared by the scenarios below.
   const withReviewer = (id: string, name: string): SessionSnapshot => {
-    const session = new Session({ id, name, directory, model: DEFAULT_MODEL,
+    const session = new Session({ id, name, directory, model: SESSION_MODEL,
       messages: [{ role: 'user', content: [{ type: 'text', text: `${name} history` }] }] });
-    asSignedIn(() => session.addParticipant('reviewer', DEFAULT_MODEL));
+    asSignedIn(() => session.addParticipant('reviewer', SESSION_MODEL));
     return session.toSnapshot();
   };
   const fileOf = (id: string) => join(directory, 'sessions', `session-${id}.json`);

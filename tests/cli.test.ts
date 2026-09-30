@@ -14,6 +14,8 @@ import { otherWindow } from './support/window';
 import { bindScriptedRuntime, unbindRuntime } from './support/runtime';
 import { toolCallBlockFrom } from '../src/agent_runtime/runtime/runtime';
 import { stopSirusMcpServer } from '../src/agent_runtime/tools/server';
+import * as discoveryModule from '../src/agent_runtime/providers/discovery';
+import { rememberListedModels } from '../src/agent_runtime/providers/catalog';
 
 describe('sirus CLI', () => {
   test('is installed as a package-level executable', () => {
@@ -245,6 +247,43 @@ describe('sirus CLI', () => {
       stopSirusMcpServer();
       if (previous === undefined) delete process.env.SIRUS_DATA_DIR;
       else process.env.SIRUS_DATA_DIR = previous;
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  // There is no built-in model to print with: a run with no --model starts on
+  // a model a signed-in vendor lists, asking for the lists first when none is
+  // kept yet, and with no vendor signed in it asks for a sign-in and keeps
+  // nothing.
+  test('print starts on a signed-in vendor’s model, looking the list up first, and asks for a sign-in without one', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sirus-cli-starting-'));
+    const previous = { data: process.env.SIRUS_DATA_DIR, key: process.env.ANTHROPIC_API };
+    process.env.SIRUS_DATA_DIR = directory;
+    delete process.env.ANTHROPIC_API;
+    const model = 'test-cli-listed-claude';
+    bindScriptedRuntime(model, (_input, emit) => { emit({ type: 'text', text: 'Hello.' }); });
+    const discovery = spyOn(discoveryModule, 'discoverModels').mockImplementation(async () => {
+      if (!process.env.ANTHROPIC_API) return false;
+      rememberListedModels('claude', [{ id: model, description: 'Listed' }]);
+      return true;
+    });
+    try {
+      await expect(runPrint(parseCliArguments(['-p', 'hello'], directory), 'hello', () => {}))
+        .rejects.toThrow('No vendor is signed in yet. Use /login to sign in to Claude or Codex, or add an API key.');
+      expect(loadSessionSnapshots(undefined, directory).snapshots).toHaveLength(0);
+      process.env.ANTHROPIC_API = 'test-claude-key';
+      let output = '';
+      await runPrint(parseCliArguments(['-p', 'hello'], directory), 'hello', text => { output += text; });
+      expect(output).toBe('Hello.\n');
+      expect(loadSessionSnapshots(undefined, directory).snapshots[0]?.defaultModel.model).toBe(model);
+    } finally {
+      discovery.mockRestore();
+      unbindRuntime(model);
+      stopSirusMcpServer();
+      if (previous.key === undefined) delete process.env.ANTHROPIC_API;
+      else process.env.ANTHROPIC_API = previous.key;
+      if (previous.data === undefined) delete process.env.SIRUS_DATA_DIR;
+      else process.env.SIRUS_DATA_DIR = previous.data;
       rmSync(directory, { recursive: true, force: true });
     }
   });

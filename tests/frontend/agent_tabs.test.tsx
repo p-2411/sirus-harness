@@ -226,7 +226,7 @@ test('a queued command keeps explicit recipients when its text mentions other ag
 
 test('selected agent and independent drafts survive saving and reopening', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'sirus-agent-tabs-'));
-  const session = new Session(); asSignedIn(() => session.addParticipant('reviewer', 'claude-sonnet-5'));
+  const session = new Session({ model: 'gpt-5.6-luna' }); asSignedIn(() => session.addParticipant('reviewer', 'claude-sonnet-5'));
   session.append({ role: 'user', content: [{ type: 'text', text: 'Task' }] });
   session.setInputContent('builder draft');
   session.selectParticipant('reviewer'); session.setInputContent('reviewer draft');

@@ -16,7 +16,7 @@ describe('session conversation recency', () => {
     const clock = spyOn(Date, 'now').mockImplementation(() => now);
     const directory = mkdtempSync(path.join(os.tmpdir(), 'sirus-recency-'));
     try {
-      let session = new Session();
+      let session = new Session({ model: 'gpt-5.6-luna' });
       now = 2_000;
       session.append(prompt);
       expect(session.getConversationStartedAt()).toBe(2_000);

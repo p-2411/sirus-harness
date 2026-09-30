@@ -393,9 +393,23 @@ the ids `MODELS` profiles, for models that were saved. A session agent and a ses
 subagent model keep the id as it was given and read it through `listedSpelling`, so the
 runtime is asked for, and the session file holds, the spelling the vendors list now, even
 when the list changes while Sirus runs. What resolves to nothing is kept as saved, never
-swapped for another vendor's, and said so (`Session`'s opening notice, `startingModel` for
-the default of new sessions, `UnavailableModelError` on a turn); before any vendor has
-listed, nothing is judged. To add a vendor: a `VENDOR_TABLE` row, a
+swapped for another vendor's, and said so (`Session`'s opening notice, `UnavailableModelError`
+on a turn); before any vendor has listed, nothing is judged.
+
+There is no built-in model. `startingModelOf` in `providers/index.ts` is the one rule for the
+model a new session starts on (the draft, `--print` without `--model`, and `new Session()`):
+the saved default (`sirusModel`) while the user can run it, else `runnableModelIds()[0]`,
+the first model of the first signed-in vendor in `VENDORS` order, in the vendor's own order,
+which puts the model it recommends first. With no vendor signed in it is the empty string:
+the agent has no model, the terminal and the phone show none, and a prompt is refused before
+it enters the conversation with `noModelMessage`. `startingModel` adds the notice for a saved
+default nothing lists any more. An empty session whose model cannot run follows the rule
+again on its warm-up, so a draft opened before the first sign-in, or whose vendor was signed
+out of, takes a model once there is one. `/model` for `@sirus` on an empty session is the one
+writer of `sirusModel`; a source list that loses its vendor's last credential clears it when
+it names that vendor's model, so the saved default is always runnable or absent.
+
+To add a vendor: a `VENDOR_TABLE` row, a
 launch spec in `LAUNCHES` in `runtime/launch.ts`, its effort option in `EFFORT_OPTION_IDS`
 in `runtime/acp.ts`, a row in `providers/index.ts`, the exhaustive `switch` statements in
 `login.ts` and `usage.ts`, and the vendor enums in `persistence/settings.ts` and

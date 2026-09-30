@@ -562,15 +562,16 @@ test('a Claude question is asked with its custom answer folded into "Other", as 
 });
 
 describe('Session model', () => {
-  test('has a default model', () => {
+  // There is no built-in model: with no vendor signed in a session has none.
+  test('has no model before a vendor is signed in', () => {
     const session = new Session();
-    expect(session.getModel()).toBe('gpt-5.6-luna');
+    expect(session.getModel()).toBe('');
     // No level until one is chosen: the model runs at its own default.
     expect(session.getThinkingLevel()).toBeUndefined();
   });
 
   test('tracks thinking levels independently for each participant', () => {
-    const session = new Session();
+    const session = new Session({ model: 'gpt-5.6-luna' });
     asSignedIn(() => session.addParticipant('reviewer', 'claude-sonnet-5'));
 
     session.setThinkingLevel('low');
@@ -709,8 +710,8 @@ describe('Session model', () => {
   });
 
   test('changing a participant model changes it for that session only', () => {
-    const a = new Session({ name: 'A' });
-    const b = new Session({ name: 'B' });
+    const a = new Session({ name: 'A', model: 'gpt-5.6-luna' });
+    const b = new Session({ name: 'B', model: 'gpt-5.6-luna' });
     asSignedIn(() => a.changeParticipantModel('sirus', 'claude-fable-5-1'));
     expect(a.getModel()).toBe('claude-fable-5-1');
     expect(b.getModel()).toBe('gpt-5.6-luna');
@@ -2233,7 +2234,7 @@ describe('Session model', () => {
 
   test('persists all participants and their model choices in snapshots', () => {
     bindScriptedRuntime(testModel, textTurn(''));
-    const session = new Session({ name: 'Team' });
+    const session = new Session({ name: 'Team', model: 'gpt-5.6-luna' });
     session.addParticipant('reviewer', testModel);
 
     const restored = Session.fromSnapshot(session.toSnapshot());

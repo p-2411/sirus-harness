@@ -173,7 +173,7 @@ describe('notification event subscriptions', () => {
   });
 
   test('never uses a previous turn as the completion summary', () => {
-    const session = new Session();
+    const session = new Session({ model: 'gpt-5.6-luna' });
     asSignedIn(() => session.addParticipant('reviewer', session.getModel()));
     session.append({ role: 'assistant', content: [{ type: 'text', text: 'Old answer.' }] });
     session.append({ role: 'user', content: [{ type: 'text', text: 'New request.' }] });
@@ -189,7 +189,7 @@ describe('notification event subscriptions', () => {
   });
 
   test('passes over an entry the chat never showed', () => {
-    const session = new Session();
+    const session = new Session({ model: 'gpt-5.6-luna' });
     asSignedIn(() => session.addParticipant('reviewer', session.getModel()));
     session.append({ role: 'user', content: [{ type: 'text', text: 'Delegate it.' }] });
     session.append({ role: 'assistant', participant: 'reviewer', content: [{ type: 'text', text: 'Spawned a worker.' }] });
