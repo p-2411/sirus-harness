@@ -92,6 +92,13 @@ export function markdownBlocks(text: string): Block[] {
   return blocks;
 }
 
+// What you sent, as you typed it, as the terminal prints it. The app reads a
+// paragraph's inline Markdown, so every character that could start some is
+// escaped, as CommonMark lets any ASCII punctuation be.
+function typedBlocks(text: string): Block[] {
+  return text ? [{ kind: 'paragraph', text: text.replace(/[!-/:-@[-`{-~]/g, '\\$&') }] : [];
+}
+
 function codeBlock(lines: readonly string[]): Block[] {
   return lines.length ? [{ kind: 'code', text: lines.join('\n') }] : [];
 }
@@ -130,7 +137,10 @@ function rowsOf(message: Message, key: string, directory: string): Row[] {
   const rows: Row[] = [];
   let prose: { kind: Row['kind']; text: string[] } | null = null;
   const flush = () => {
-    if (prose) rows.push({ id: `${key}:${rows.length}`, kind: prose.kind, ...common, blocks: markdownBlocks(prose.text.join('\n\n')) });
+    if (prose) {
+      const text = prose.text.join('\n\n');
+      rows.push({ id: `${key}:${rows.length}`, kind: prose.kind, ...common, blocks: prose.kind === 'user' ? typedBlocks(text) : markdownBlocks(text) });
+    }
     prose = null;
   };
   const add = (kind: Row['kind'], text: string) => {

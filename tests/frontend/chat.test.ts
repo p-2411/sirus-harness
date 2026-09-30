@@ -1160,3 +1160,18 @@ test('/exit clears the command draft before the app exits', async () => {
     expect(session.getMessages()).toHaveLength(1);
   } finally { await chat.close(); await session.dispose(); }
 });
+
+// The phone shows what you sent as you typed it, as the terminal does: its
+// app reads a paragraph's inline Markdown, so nothing in your words may read
+// as any.
+test('the phone gets your own words as typed, not read as Markdown', async () => {
+  const { marked } = await import('marked');
+  const session = new Session({ name: 'Plain words' });
+  const typed = '# not a heading\n2) `code` and *x* and **y** \\ [a](b) @peer';
+  session.append({ role: 'user', content: [{ type: 'text', text: typed }] });
+  const [row] = viewOf(session, 'sirus').rows;
+  expect(row!.blocks).toHaveLength(1);
+  expect(row!.blocks![0]!.kind).toBe('paragraph');
+  expect(marked.parseInline(row!.blocks![0]!.text!)).toBe(typed);
+  await session.dispose();
+});
