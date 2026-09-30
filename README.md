@@ -253,7 +253,7 @@ The npm package includes the Bun runtime, so a separate Bun installation is not 
 bun install -g sirus-harness
 ```
 
-`/update` installs a newer release with `npm install --global` whichever way you installed Sirus, so a copy installed with Bun is left in place and the new release is installed through npm beside it. The sidebar shows `/update` in green when a newer release is out, and `restart → <version>` once it is installed, until Sirus is restarted. A source checkout is updated with git, and shows neither.
+`/update` installs a newer release with `npm install --global` whichever way you installed Sirus, so a copy installed with Bun is left in place and the new release is installed through npm beside it. The sidebar shows `/update` in green when a newer release is out, and `restart → <version>` once it is installed, until Sirus is restarted. Sirus reads the installed version from its own copy, and a copy installed with Bun is not where npm installs, so there `/update` stays in green after installing, until Sirus is restarted. A source checkout is updated with git, and shows neither.
 
 **Run in your current directory:**
 
