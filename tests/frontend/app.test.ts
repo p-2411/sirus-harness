@@ -18,6 +18,7 @@ import { isAbortError } from '../../src/abort';
 import App, { REFRESH_MS, createWorkspace, nextSessionName, startSession } from '../../src/frontend/app';
 import { changeModel } from '../../src/commands/agents/behavior';
 import { rememberListedModels } from '../../src/agent_runtime/providers/catalog';
+import { openSettings } from '../../src/persistence/settings';
 import * as sessionFile from '../../src/persistence/sessions';
 import {
   SavedSession, deleteSessionSnapshot, loadSavedSessions, loadSessionRevision, loadSessionSnapshot, loadSessionSnapshots, saveSessionSnapshot,
@@ -109,7 +110,8 @@ describe('app workspace startup', () => {
     const preferredRuntime = bindScriptedRuntime(preferred, textTurn('Done'));
     try {
       for (const preference of [null, preferred]) {
-        const { draftSession } = createWorkspace([], settingsDirectory, preference);
+        expect(openSettings().set({ sirusModel: preference })).toBe(true);
+        const { draftSession } = createWorkspace([], settingsDirectory);
         const model = preference ?? 'claude-haiku-4-5';
         expect(draftSession.getModel()).toBe(model);
         await draftSession.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Review this project' }] });
@@ -134,7 +136,8 @@ describe('app workspace startup', () => {
     rememberListedModels('gpt', [{ id: 'gpt-6-sol', description: 'Sol' }, { id: 'gpt-6-luna', description: 'Luna' }]);
     rememberListedModels('claude', [{ id: 'opus[1m]', description: 'Opus' }, { id: 'claude-haiku-4-5', description: 'Haiku' }]);
     const starting = (preference: string | null) => {
-      const { draftSession } = createWorkspace([], settingsDirectory, preference);
+      expect(openSettings().set({ sirusModel: preference })).toBe(true);
+      const { draftSession } = createWorkspace([], settingsDirectory);
       expect(draftSession.getNotice()).toBeNull();
       return draftSession.getModel();
     };
@@ -156,7 +159,7 @@ describe('app workspace startup', () => {
   test('an empty session without a model asks for a sign-in, and follows the first sign-in', async () => {
     rememberListedModels('claude', [{ id: 'opus[1m]', description: 'Opus' }]);
     const binding = bindScriptedRuntime('opus[1m]', textTurn('Ready'));
-    const { draftSession } = createWorkspace([], settingsDirectory, null);
+    const { draftSession } = createWorkspace([], settingsDirectory);
     try {
       expect(draftSession.getModel()).toBe('');
       // The phone shows no model, as the terminal does.
@@ -173,6 +176,86 @@ describe('app workspace startup', () => {
       await draftSession.dispose();
       unbindRuntime('opus[1m]');
     }
+  });
+
+  // An empty session runs on the model a new session would start on until
+  // one is chosen on it, so how the window got to a state does not change
+  // what it runs: signing out of the last vendor leaves an open draft with no
+  // model, as a fresh start in that state has none, and nothing to send.
+  test('signing out of the last vendor leaves an open draft with no model', async () => {
+    rememberListedModels('claude', [{ id: 'opus[1m]', description: 'Opus' }, { id: 'sonnet', description: 'Sonnet' }]);
+    const claude = providerFor('claude').sources.addApiKey('test-anthropic-key');
+    expect(openSettings().set({ sirusModel: 'opus[1m]' })).toBe(true);
+    const { draftSession } = createWorkspace([], settingsDirectory);
+    // The terminal and the phone redraw a session when it changes.
+    let changes = 0;
+    const stopWatching = draftSession.subscribe(() => { changes++; });
+    // What /new opens from the draft is a draft as well.
+    const next = draftSession.successor('Session 2');
+    try {
+      expect(draftSession.getModel()).toBe('opus[1m]');
+      expect(next.getModel()).toBe('opus[1m]');
+      providerFor('claude').sources.remove(claude.id);
+      expect(openSettings().get('sirusModel')).toBeNull();
+      expect(changes).toBeGreaterThan(0);
+      await draftSession.warmup();
+      expect(draftSession.getModel()).toBe('');
+      expect(next.getModel()).toBe('');
+      expect(viewOf(draftSession, 'sirus').header.participants[0]).not.toHaveProperty('model');
+      await expect(draftSession.sendMessage({ role: 'user', content: [{ type: 'text', text: 'hi' }] }))
+        .rejects.toThrow('No vendor is signed in yet. Use /login to sign in to Claude or Codex, or add an API key.');
+      expect(draftSession.isEmpty()).toBe(true);
+      expect(openSettings().get('sirusModel')).toBeNull();
+    } finally {
+      stopWatching();
+      await draftSession.dispose();
+      await next.dispose();
+    }
+  });
+
+  // A model chosen on the draft is its own: signing out of its vendor leaves
+  // it there, and a prompt is refused with the sign-in it needs before it
+  // enters the conversation.
+  test('a model chosen on a draft stays after signing out, and the prompt is refused for the sign-in', async () => {
+    rememberListedModels('claude', [{ id: 'opus[1m]', description: 'Opus' }, { id: 'sonnet', description: 'Sonnet' }]);
+    const claude = providerFor('claude').sources.addApiKey('test-anthropic-key');
+    providerFor('gpt').sources.addApiKey('test-openai-key');
+    const { draftSession } = createWorkspace([], settingsDirectory);
+    try {
+      expect(draftSession.getModel()).toBe('opus[1m]');
+      changeModel('sirus', 'sonnet', draftSession);
+      expect(openSettings().get('sirusModel')).toBe('sonnet');
+      providerFor('claude').sources.remove(claude.id);
+      expect(openSettings().get('sirusModel')).toBeNull();
+      expect(draftSession.getModel()).toBe('sonnet');
+      await expect(draftSession.sendMessage({ role: 'user', content: [{ type: 'text', text: 'hi' }] }))
+        .rejects.toThrow('Claude is not signed in. Use /login claude to sign in, or add an API key.');
+      expect(draftSession.isEmpty()).toBe(true);
+    } finally {
+      await draftSession.dispose();
+    }
+  });
+
+  // A saved default no list names yet, while a vendor that could list it has
+  // still to, is waited for rather than called gone: the draft says nothing
+  // of it, and moves to it once it is listed, while it is still empty. A
+  // restored session on such a model is not told it has gone either.
+  test('a saved default whose vendor has not listed yet is waited for, not called gone', () => {
+    rememberListedModels('claude', []);
+    providerFor('claude').sources.addApiKey('test-anthropic-key');
+    providerFor('gpt').sources.addApiKey('test-openai-key');
+    expect(openSettings().set({ sirusModel: 'opus[1m]' })).toBe(true);
+    const { draftSession } = createWorkspace([], settingsDirectory);
+    const restored = Session.fromSnapshot({ ...new Session({ model: 'gpt-6-sol' }).toSnapshot(), defaultModel: { name: 'sirus', model: 'opus[1m]' }, participants: [] });
+    expect(draftSession.getNotice()).toBeNull();
+    expect(restored.getNotice()).toBeNull();
+    expect(draftSession.getModel()).toBe('gpt-6-sol');
+    rememberListedModels('claude', [{ id: 'opus[1m]', description: 'Opus' }]);
+    expect(draftSession.getModel()).toBe('opus[1m]');
+    // Once every vendor signed in has listed, one that none lists is gone.
+    rememberListedModels('claude', [{ id: 'sonnet', description: 'Sonnet' }]);
+    expect(createWorkspace([], settingsDirectory).draftSession.getNotice()?.notice.title)
+      .toBe('Your default model opus[1m] is no longer available, so this session starts on sonnet. /model sets a new default.');
   });
 
   test('menus keep pane widths fixed and Ctrl+B leaves the dots in place', async () => {
@@ -743,12 +826,13 @@ describe('app workspace startup', () => {
     const first = new Session({ id: 'first', name: 'First', model: 'gpt-5.6-luna' });
     const second = new Session({ id: 'second', name: 'Second', model: 'gpt-5.6-terra' });
     asSignedIn(() => second.addParticipant('reviewer', 'claude-fable-5-1'));
+    expect(openSettings().set({ sirusModel: 'claude-sonnet-5' })).toBe(true);
     const workspace = asSignedIn(() => createWorkspace([first, second].map(session => new SavedSession(session.toSnapshot(), 'revision')),
-      '/projects/current', 'claude-sonnet-5'));
+      '/projects/current'));
 
     expect([first, second].map(session => Session.fromSnapshot(session.toSnapshot()).getModel()))
       .toEqual(['gpt-5.6-luna', 'gpt-5.6-terra']);
-    expect(workspace.draftSession.getModel()).toBe('claude-sonnet-5');
+    expect(asSignedIn(() => workspace.draftSession.getModel())).toBe('claude-sonnet-5');
     expect(Session.fromSnapshot(second.toSnapshot()).getParticipants()[1]).toEqual({ name: 'reviewer', model: 'claude-fable-5-1' });
   });
 

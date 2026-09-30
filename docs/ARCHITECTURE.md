@@ -394,7 +394,8 @@ subagent model keep the id as it was given and read it through `listedSpelling`,
 runtime is asked for, and the session file holds, the spelling the vendors list now, even
 when the list changes while Sirus runs. What resolves to nothing is kept as saved, never
 swapped for another vendor's, and said so (`Session`'s opening notice, `UnavailableModelError`
-on a turn); before any vendor has listed, nothing is judged.
+on a turn). It is judged gone only once some vendor has listed and every vendor the user is
+signed in to has (`isGoneModel`): until then it may be one a signed-in vendor has still to name.
 
 There is no built-in model. `startingModelOf` in `providers/index.ts` is the one rule for the
 model a new session starts on (the draft, `--print` without `--model`, and `new Session()`):
@@ -402,12 +403,20 @@ the saved default (`sirusModel`) while the user can run it, else `runnableModelI
 the first model of the first signed-in vendor in `VENDORS` order, in the vendor's own order,
 which puts the model it recommends first. With no vendor signed in it is the empty string:
 the agent has no model, the terminal and the phone show none, and a prompt is refused before
-it enters the conversation with `noModelMessage`. `startingModel` adds the notice for a saved
-default nothing lists any more. An empty session whose model cannot run follows the rule
-again on its warm-up, so a draft opened before the first sign-in, or whose vendor was signed
-out of, takes a model once there is one. `/model` for `@sirus` on an empty session is the one
-writer of `sirusModel`; a source list that loses its vendor's last credential clears it when
-it names that vendor's model, so the saved default is always runnable or absent.
+it enters the conversation with `noModelMessage`, which names the vendors still to list and,
+where discovery's last probe failed, why. `startingNotice` is the notice for a saved default
+that has gone. A session made without a model does not copy the rule's answer: its default
+agent reads `startingModelOf()` each time its model is asked for (`SessionAgent.model`), so a
+draft follows the saved default, sign-ins and sign-outs and the vendors' lists however the
+window got there, and has no model after the last sign-out as a fresh start would. A choice
+(`/model`, `--model`) makes the model the agent's own, and so does the session's first entry,
+so a conversation stays on the model it began on. A prompt for an agent with no model, or on a
+model of a vendor that is not signed in, is refused before it enters the conversation
+(`signInRefusal`). While anyone watches a session, a sign-in change is a change to it when its
+model is the one it follows, so the terminal and the phone redraw it. `/model` for `@sirus` on
+an empty session is the one writer of `sirusModel`; a source list that loses its vendor's last
+credential clears it when it names that vendor's model, so the saved default is always runnable
+or absent.
 
 To add a vendor: a `VENDOR_TABLE` row, a
 launch spec in `LAUNCHES` in `runtime/launch.ts`, its effort option in `EFFORT_OPTION_IDS`

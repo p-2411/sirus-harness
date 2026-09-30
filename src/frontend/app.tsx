@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Box, Text, useInput, useStdout } from "ink";
 import Chat, { keepView } from "./chat/Chat";
 import Sidebar, { COLLAPSED_SIDEBAR_WIDTH, SIDEBAR_WIDTH, type SessionListing } from "./Sidebar";
-import { Session, renamedSnapshot, startingModel } from "../agent_runtime/session";
+import { Session, renamedSnapshot, startingNotice } from "../agent_runtime/session";
 import {
   loadSavedSession,
   loadSavedSessions,
@@ -56,7 +56,6 @@ export function nextSessionName(sessions: readonly SessionListing[]): string {
 export function createWorkspace(
   saved: readonly SavedSession[],
   launchDirectory: string,
-  preferredSirusModel: string | null = openSettings().get('sirusModel'),
 ) {
   return {
     // The sessions this window holds: the ones it owns, and ones begun here
@@ -72,7 +71,7 @@ export function createWorkspace(
     // a conversation would. Whatever puts a session on screen puts this away
     // (`showing`).
     damaged: null as SavedSession | null,
-    draftSession: createDraft(saved, launchDirectory, preferredSirusModel),
+    draftSession: createDraft(saved, launchDirectory),
   };
 }
 
@@ -120,14 +119,12 @@ function listed(workspace: Workspace): SessionListing[] {
   return [...workspace.sessions, ...workspace.saved];
 }
 
-function createDraft(
-  sessions: readonly SessionListing[],
-  directory: string,
-  preference: string | null = openSettings().get('sirusModel'),
-): Session {
+// The draft runs on the model a new session starts on, whatever that is when
+// it is read, until its first prompt or a choice keeps one.
+function createDraft(sessions: readonly SessionListing[], directory: string): Session {
   const { permissionMode, thinkingLevel } = loadSessionDefaults();
   return new Session({
-    name: nextSessionName(sessions), directory, ...startingModel(preference), autoNamePending: true,
+    name: nextSessionName(sessions), directory, ...startingNotice(openSettings().get('sirusModel')), autoNamePending: true,
     ...(permissionMode ? { permissionMode } : {}), ...(thinkingLevel ? { thinkingLevel } : {}),
   });
 }

@@ -133,7 +133,7 @@ export async function runPrint(
 ): Promise<void> {
   if (!prompt.trim()) throw new Error('--print requires a prompt argument or piped input.');
   const [
-    { Session, startingModel }, persistence, owners, { openSettings, loadSessionDefaults }, permissions, questions, { textOf },
+    { Session, startingNotice }, persistence, owners, { openSettings, loadSessionDefaults }, permissions, questions, { textOf },
     { startingModelOf }, { discoverModels },
   ] = await Promise.all([
     import('./agent_runtime/session'), import('./persistence/sessions'), import('./persistence/sessionOwners'),
@@ -174,7 +174,7 @@ export async function runPrint(
   // With nothing listed yet there is no model to start on: the vendors signed
   // in are asked for their lists first, as a window's warm-up would.
   if (!snapshot && !options.model && !startingModelOf()) await discoverModels(options.directory!);
-  const start: ReturnType<typeof startingModel> = options.model ? { model: options.model } : startingModel(openSettings().get('sirusModel'));
+  const start: { model?: string; notice?: string } = options.model ? { model: options.model } : startingNotice(openSettings().get('sirusModel'));
   // No screen to show the session's own notice on.
   if (!snapshot && start.notice) process.stderr.write(`sirus: ${start.notice}\n`);
   const session = snapshot ? Session.fromSnapshot(snapshot) : new Session({

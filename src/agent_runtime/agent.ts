@@ -8,7 +8,7 @@ import type {
 import { abortable, abortReason, errorMessage, isAbortError, throwIfAborted, TurnCancelledError } from '../abort';
 import type { Requester } from './permissions/approvals';
 import { PERMISSION_MODE_NAMES } from './permissions/policy';
-import { noModelMessage, notSignedInMessage, providerFor } from './providers';
+import { noModelMessage, notSignedInMessage, providerFor, startingModelOf } from './providers';
 import { listedSpelling, modelFacts, rememberListedModels, rememberModelFacts, VENDOR_INFO, vendorOf, type Vendor } from './providers/catalog';
 import { sourceEnvironment, sourceProfileHome } from './providers/profiles';
 import { maskKeys, type Source } from './providers/sources';
@@ -90,7 +90,10 @@ export interface RuntimeHost {
   workerFinished(run: SubagentRun): void;
 }
 
-export interface AgentOptions extends Participant {
+export interface AgentOptions extends Omit<Participant, 'model'> {
+  // Null for an agent nobody has chosen a model for yet, the default agent of
+  // a new session: it runs on the model a new session starts on.
+  model: string | null;
   // Key for the credential bookkeeping this agent's runtime is filed under,
   // so agents sharing a Sirus session never share a row in the sidebar.
   runtimeId: string;
@@ -134,8 +137,8 @@ export class SessionAgent {
   readonly name: string;
   // The model as it was given, saved or chosen. A vendor may since have
   // renamed its alias (`opus[1m]` became `opus`), so it is read through
-  // `model`, never on its own.
-  private chosenModel: string;
+  // `model`, never on its own. Null while nobody has chosen one (see `model`).
+  private chosenModel: string | null;
   readonly runtimeId: string;
   readonly subagentId: string | null;
   readonly transcript = new Transcript();
@@ -195,9 +198,30 @@ export class SessionAgent {
   // The model this agent runs on, in the spelling the vendors list it under
   // now, so everything that asks (the runtime, the menus, the session file)
   // hears the current one even when the list changed since the agent was made.
-  // A model nothing lists is as it was given.
+  // A model nothing lists is as it was given. Until a model is chosen for it,
+  // it is the one a new session starts on now (`startingModelOf`), which is
+  // read rather than copied: it follows the saved default, sign-ins and the
+  // vendors' lists, and is none while there is nothing to run.
   get model(): string {
-    return listedSpelling(this.chosenModel);
+    return listedSpelling(this.chosenModel ?? startingModelOf());
+  }
+
+  // Whether the agent runs on the model a new session starts on, nobody
+  // having chosen one for it.
+  get followsStartingModel(): boolean {
+    return this.chosenModel === null;
+  }
+
+  // Keeps the model the agent runs on now as its own, from its session's first
+  // prompt on: a conversation stays on the model it began on. No model is
+  // none to keep, and it goes on following.
+  holdModel(): void {
+    if (this.chosenModel === null && this.model) this.chosenModel = this.model;
+  }
+
+  // Lets go of the agent's model, for the one a new session starts on.
+  followStartingModel(): void {
+    this.chosenModel = null;
   }
 
   // Whether a runtime started on `model` is on this agent's model, whatever
@@ -579,7 +603,11 @@ export class SessionAgent {
   // it; otherwise the next turn starts a runtime on the new model.
   setModel(model: string): void {
     model = listedSpelling(model);
-    if (this.model === model) return;
+    if (this.model === model) {
+      // Chosen, it is the agent's own even where it is what it followed.
+      this.chosenModel = model;
+      return;
+    }
     const previousVendor = this.vendor;
     const warn = () => {
       if (this.transcript.entries().length) this.host.notice(this, {

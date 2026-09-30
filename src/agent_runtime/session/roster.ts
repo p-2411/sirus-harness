@@ -23,7 +23,9 @@ export interface Mention {
 
 export interface RosterOptions {
   sessionId: string;
-  model: string;
+  // The default participant's model, where the participant list has no
+  // default participant; null for the one a new session starts on.
+  model: string | null;
   defaultParticipant: string;
   participants: readonly Participant[];
   host: RuntimeHost;
@@ -289,7 +291,7 @@ export class ParticipantRoster {
 
   // The session's default agent keeps the session id as its runtime id, so
   // the sidebar row it had before multi-agent support carries on.
-  private createAgent(participant: Participant): SessionAgent {
+  private createAgent(participant: Omit<Participant, 'model'> & { model: string | null }): SessionAgent {
     const isDefault = keyOf(participant.name) === keyOf(this.defaultName);
     return new SessionAgent({
       ...participant,

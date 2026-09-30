@@ -5,10 +5,10 @@ import { requestPermission } from '../permissions/approvals';
 import { requestAnswers } from '../permissions/questions';
 import { DEFAULT_PERMISSION_MODE } from '../permissions/policy';
 import { sirusPrompt } from '../prompt';
-import { noModelMessage, requireRunnableModel, runnableModel, servedModel, servesModel, startingModelOf } from '../providers';
-import { listedSpelling, modelIds, unavailableModelMessage, vendorOf, type Vendor } from '../providers/catalog';
+import { isGoneModel, requireRunnableModel, signInRefusal, startingModelOf } from '../providers';
+import { listedSpelling, unavailableModelMessage, vendorOf, type Vendor } from '../providers/catalog';
 import { discoverModels } from '../providers/discovery';
-import type { Source } from '../providers/sources';
+import { onProviderChange, type Source } from '../providers/sources';
 import { nativeCommands, type NativeCommand } from '../runtime/commands';
 import type { BackgroundTask, McpServerState } from '../runtime/runtime';
 import { registerToolSession, sirusMcpServerEntry, unregisterToolSession, workerRequester } from '../tools/server';
@@ -69,7 +69,9 @@ export interface SessionOptions {
   remote?: boolean;
   directory?: string;
   // The default participant's model. Ignored when the participant list
-  // already contains the default participant.
+  // already contains the default participant. Absent, it is the model a new
+  // session starts on, until the first prompt or a choice (see
+  // `SessionAgent.model`).
   model?: string;
   defaultParticipant?: string;
   participants?: readonly Participant[];
@@ -131,7 +133,7 @@ interface ResolvedSessionOptions {
   id: string;
   name: string;
   directory: string;
-  model: string;
+  model: string | null;
   defaultParticipant: string;
   participants: readonly Participant[];
   messages: readonly (Message | Draft)[];
@@ -154,7 +156,7 @@ function resolveSessionOptions(options: SessionOptions = {}): ResolvedSessionOpt
     id: options.id ?? crypto.randomUUID(),
     name: options.name ?? DEFAULT_SESSION_NAME,
     directory: options.directory ?? process.cwd(),
-    model: options.model ?? startingModelOf(),
+    model: options.model ?? null,
     defaultParticipant: options.defaultParticipant ?? DEFAULT_PARTICIPANT,
     participants: options.participants ?? [],
     messages,
@@ -175,17 +177,19 @@ function resolveSessionOptions(options: SessionOptions = {}): ResolvedSessionOpt
   };
 }
 
-// The model a new session starts on (`startingModelOf`), and what to say when
-// that is not the user's saved default because nothing lists it any more: it
-// is not quietly swapped for another model without a word. The default is
-// read as the vendors list it now (`opus[1m]` saved, `opus` listed). One of a
-// vendor the user has signed out of is not remarked on: signing out in Sirus
-// forgets it, and one signed out of elsewhere is back with the sign-in.
-export function startingModel(preference: string | null): Pick<SessionOptions, 'model' | 'notice'> {
+// What a new session says when the model it starts on (`startingModelOf`)
+// is not the user's saved default because nothing lists that any more: it is
+// not quietly swapped for another model without a word. The default is read
+// as the vendors list it now (`opus[1m]` saved, `opus` listed), and one no
+// list names while a vendor signed in has still to list is not gone, only
+// awaited (`isGoneModel`). One of a vendor the user has signed out of is not
+// remarked on: signing out in Sirus forgets it, and one signed out of
+// elsewhere is back with the sign-in.
+export function startingNotice(preference: string | null): Pick<SessionOptions, 'notice'> {
+  if (!preference || !isGoneModel(preference)) return {};
   const model = startingModelOf(preference);
-  if (!preference || modelIds().length === 0 || servedModel(preference) !== undefined) return { model };
   const instead = model ? `, so this session starts on ${model}` : '';
-  return { model, notice: `Your default model ${preference} is no longer available${instead}. /model sets a new default.` };
+  return { notice: `Your default model ${preference} is no longer available${instead}. /model sets a new default.` };
 }
 
 // A name the user gives a session, as the session keeps it: on one line, with
@@ -246,6 +250,8 @@ export class Session {
   private rewinding = false;
   private compacting = false;
   private disposed = false;
+  private watchers = 0;
+  private stopWatchingSignIns: () => void = () => {};
 
   constructor(options: SessionOptions = {}) {
     const resolved = resolveSessionOptions(options);
@@ -279,6 +285,12 @@ export class Session {
       lastResponseFinishedAt: resolved.lastResponseFinishedAt,
     });
     this.restore(resolved.messages);
+    // A conversation stays on the model it began on, however it began.
+    const holdOnceBegun = () => {
+      if (this.roster.default.followsStartingModel && !this.isEmpty()) this.roster.default.holdModel();
+    };
+    holdOnceBegun();
+    this.changes.subscribe(holdOnceBegun);
     this.restoreWorkers(resolved.workers);
     this.checkpoints = new CheckpointLog(this.directory, resolved.checkpoints, this.changes);
     this.checkpoints.observe(this.timeline.entries(), true);
@@ -324,15 +336,14 @@ export class Session {
 
   // A model kept as saved that nothing lists any more is never swapped for
   // another vendor's: the session opens on it and says so, as its first turn
-  // would. Nothing is judged until some vendor has listed, since a model no
-  // list names yet may be one its vendor has still to name.
+  // would. A model no list names while a vendor has still to list is not
+  // judged (`isGoneModel`), since it may be one that vendor has still to name.
   private unavailableModel(): { participant: string; title: string } | undefined {
-    if (modelIds().length === 0) return undefined;
     // An agent with no model has nothing that went away: it asks for a sign-in.
-    const agent = this.roster.all().find(candidate => candidate.model && !servesModel(candidate.model));
+    const agent = this.roster.all().find(candidate => candidate.model && isGoneModel(candidate.model));
     if (agent) return { participant: agent.name, title: unavailableModelMessage(agent.model) };
     const pinned = this.subagentModel;
-    if (pinned && !servesModel(pinned)) {
+    if (pinned && isGoneModel(pinned)) {
       return { participant: this.roster.default.name, title: `Subagents are set to ${pinned}, which is no longer available. Pick another with /model subagent.` };
     }
     return undefined;
@@ -471,10 +482,13 @@ export class Session {
       const targets = message.to?.length
         ? [...new Set(message.to.map(name => this.roster.require(name)))]
         : this.roster.resolveMentions(mentions);
-      // An agent with no model has nothing to run the prompt on until a vendor
-      // is signed in and has listed its models; the prompt is refused as a
-      // mention of a model nobody can run is, before it enters the conversation.
-      if (targets.some(target => !target.model)) throw new Error(noModelMessage());
+      // An agent with no model, or on a model of a vendor the user is not
+      // signed in to, has nothing to run the prompt on; the prompt is refused
+      // as a mention of such a model is, before it enters the conversation.
+      for (const target of targets) {
+        const refusal = signInRefusal(target.model);
+        if (refusal) throw new Error(refusal);
+      }
 
       // A model following a newly introduced @name is routing, not
       // conversation. The history keeps the prompt as typed and marks where
@@ -876,11 +890,15 @@ export class Session {
 
   // The empty session /new and /clear open: this one's settings and nothing
   // of its record, which stays here, still resumable.
+  // One opened from a draft is a draft too, following the model a new
+  // session starts on as the draft does rather than a copy of it.
   successor(name: string): Session {
-    return Session.fromSnapshot({
+    const successor = Session.fromSnapshot({
       ...this.carriedSettings(), id: crypto.randomUUID(), name,
       messages: [], updatedAt: Date.now(), autoNamePending: true,
     });
+    if (this.roster.default.followsStartingModel) successor.roster.default.followStartingModel();
+    return successor;
   }
 
   async previewRewind(checkpointId: string, options: RewindOptions): Promise<RewindPreview> {
@@ -1280,10 +1298,10 @@ export class Session {
 
   // The agent sets out to open its runtime before discovery looks, so that
   // discovery sees it opening and leaves its vendor to the list it reports,
-  // rather than starting a second adapter of the same vendor beside it.
+  // rather than starting a second adapter of the same vendor beside it. A
+  // list discovery writes can give an empty session the model it follows.
   async warmup(): Promise<void> {
     if (this.disposed) return;
-    this.followStartingModel();
     const opening = this.isEmpty() ? this.roster.default.warmup() : Promise.resolve();
     await Promise.all([
       opening,
@@ -1291,17 +1309,6 @@ export class Session {
         if (changed && !this.disposed) this.changes.notify();
       }),
     ]);
-  }
-
-  // An empty session whose model cannot run (no vendor was signed in when it
-  // began, or its model's vendor has been signed out of since) takes the model
-  // a new session would start on now, once there is one. A model it can run
-  // stays, whoever chose it.
-  private followStartingModel(): void {
-    const current = this.roster.default.model;
-    if (!this.isEmpty() || runnableModel(current) !== undefined) return;
-    const model = startingModelOf();
-    if (model && model !== current) this.roster.changeModel(this.roster.default.name, model);
   }
 
   releaseWarmup(): void {
@@ -1428,8 +1435,23 @@ export class Session {
     this.changes.notify();
   }
 
+  // While anyone watches the session, a sign-in or sign-out is a change to
+  // it when its model is the one a new session starts on, which follows the
+  // vendors the user is signed in to.
   subscribe(listener: () => void): () => void {
-    return this.changes.subscribe(listener);
+    const stop = this.changes.subscribe(listener);
+    if (this.watchers++ === 0) {
+      this.stopWatchingSignIns = onProviderChange(() => {
+        if (this.roster.default.followsStartingModel) this.changes.notify();
+      });
+    }
+    let stopped = false;
+    return () => {
+      if (stopped) return;
+      stopped = true;
+      stop();
+      if (--this.watchers === 0) this.stopWatchingSignIns();
+    };
   }
 
   // monotonic mutation counter — a cheap referentially-stable snapshot for

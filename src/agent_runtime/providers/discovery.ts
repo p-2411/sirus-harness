@@ -1,9 +1,12 @@
 import { dataDirectory } from '../../dataDirectory';
 import { isAbortError } from '../../abort';
-import { allProviders } from './index';
-import { modelsAskedAt, modelsListedAt, modelsOf, rememberAskingForModels, rememberListedModels, type Vendor } from './catalog';
+import { allProviders, rememberListingFailure } from './index';
+import { modelsAskedAt, modelsListedAt, modelsOf, rememberAskingForModels, rememberListedModels, VENDOR_INFO, type Vendor } from './catalog';
 import { sourceEnvironment } from './profiles';
+import { maskKeys } from './sources';
+import { turnFailure } from '../runtime/errors';
 import { createRuntime, runsVendor } from '../runtime/runtime';
+import { DEFAULT_PARTICIPANT } from '../types';
 
 // A vendor that has never been selected still needs to populate the picker.
 // Successful lists live in the catalog. While a vendor has no list, failed or
@@ -47,6 +50,10 @@ export async function discoverModels(directory: string): Promise<boolean> {
       if (inFlight.has(key) || (!refreshing && (retry.get(key)?.after ?? 0) > Date.now())) continue;
       inFlight.add(key);
       let discovered = false;
+      // Why this probe got no list, which a session left without a model
+      // tells the user: the adapter's failure as a turn would put it, or an
+      // answer that listed nothing.
+      let failure = `${VENDOR_INFO[vendor].displayName} answered without listing any models.`;
       let runtime;
       const signal = AbortSignal.timeout(15_000);
       try {
@@ -70,14 +77,17 @@ export async function discoverModels(directory: string): Promise<boolean> {
           // timed-out adapter can recover after backoff or via another source.
           if (isAbortError(error) && !signal.aborted) return false;
           // A failed connection contributes no invented models. Another
-          // credential may work; ordinary turns report connection failures.
+          // credential may work.
+          failure = maskKeys(turnFailure(error, vendor, DEFAULT_PARTICIPANT).message, [source]);
         } finally {
           runtime?.dispose();
         }
         if (discovered) {
           retry.delete(key);
+          rememberListingFailure(vendor, null);
           return true;
         }
+        rememberListingFailure(vendor, failure);
         if (!refreshing) {
           const failures = (retry.get(key)?.failures ?? 0) + 1;
           retry.set(key, { failures, after: Date.now() + Math.min(MAX_RETRY_DELAY_MS, 1_000 * 2 ** Math.min(failures - 1, 6)) });

@@ -1,3 +1,4 @@
+import { dataDirectory } from '../../dataDirectory';
 import { openSettings } from '../../persistence/settings';
 import { boundRuntimes } from '../runtime/runtime';
 import { VENDOR_INFO, VENDORS, modelIds, modelsOf, resolveModel, vendorOf, type Vendor } from './catalog';
@@ -42,13 +43,46 @@ export function notSignedInMessage(vendor: Vendor): string {
 // to choose or to start a session on.
 export const NO_VENDOR_SIGNED_IN = 'No vendor is signed in yet. Use /login to sign in to Claude or Codex, or add an API key.';
 
+// Why the vendor's model list could not be had the last time this process
+// asked for it (`discovery.ts`), in words for the user; kept per data
+// directory, as discovery's own retries are. A list that arrives makes it moot.
+const listingFailures = new Map<string, string>();
+
+function listingKey(vendor: Vendor): string {
+  return JSON.stringify([dataDirectory(), vendor]);
+}
+
+export function rememberListingFailure(vendor: Vendor, reason: string | null): void {
+  if (reason === null) listingFailures.delete(listingKey(vendor));
+  else listingFailures.set(listingKey(vendor), reason);
+}
+
 // What to tell the user of a session that has no model to run: no vendor is
-// signed in, or those that are have not listed their models yet.
+// signed in, or those that are have not listed their models yet, and why
+// not where asking for a list has failed.
 export function noModelMessage(): string {
   const vendors = signedInVendors();
   if (vendors.length === 0) return NO_VENDOR_SIGNED_IN;
-  const names = vendors.map(vendor => VENDOR_INFO[vendor].displayName).join(' and ');
-  return `${names} ${vendors.length === 1 ? 'has' : 'have'} not listed ${vendors.length === 1 ? 'its' : 'their'} models yet. Try again in a moment.`;
+  const waiting = vendors.filter(vendor => !listingFailures.has(listingKey(vendor)));
+  const names = waiting.map(vendor => VENDOR_INFO[vendor].displayName).join(' and ');
+  return [
+    ...waiting.length > 0 ? [`${names} ${waiting.length === 1 ? 'has' : 'have'} not listed ${waiting.length === 1 ? 'its' : 'their'} models yet.`] : [],
+    ...vendors.filter(vendor => !waiting.includes(vendor)).map(vendor =>
+      `${VENDOR_INFO[vendor].displayName} could not list its models. ${listingFailures.get(listingKey(vendor))!.replace(/[.\s]*$/, '.')}`),
+    'Try again in a moment.',
+  ].join(' ');
+}
+
+// What to tell the user of a prompt for an agent that cannot run for want of
+// a sign-in: it has no model, or its model's vendor is not signed in.
+// Undefined for any other model, a scripted one or one nothing lists
+// included: whether that runs is for its turn to find out, since a vendor
+// may yet list it.
+export function signInRefusal(model: string): string | undefined {
+  if (!model) return noModelMessage();
+  const served = servedModel(model);
+  const vendor = served === undefined || served in boundRuntimes ? undefined : vendorOf(served);
+  return vendor && !isSignedIn(vendor) ? notSignedInMessage(vendor) : undefined;
 }
 
 // The model Sirus knows for an id, in the spelling it is served under: one
@@ -62,6 +96,15 @@ export function servedModel(model: string): string | undefined {
 
 export function servesModel(model: string): boolean {
   return servedModel(model) !== undefined;
+}
+
+// Whether a model nothing lists or profiles has gone, rather than not been
+// listed yet: some vendor has listed its models, and every vendor the user is
+// signed in to has, and none has it. Until a signed-in vendor has said what it
+// offers, a model no list names may be one of its own.
+export function isGoneModel(model: string): boolean {
+  return servedModel(model) === undefined && modelIds().length > 0
+    && signedInVendors().every(vendor => modelsOf(vendor).length > 0);
 }
 
 // The ids a model name written in prose can mean, signed in or not, so that

@@ -103,6 +103,30 @@ test('disconnected and failing vendors never contribute built-in choices', async
   }
 });
 
+// A vendor signed in with no list yet leaves a new session with no model. A
+// prompt is refused before it enters the conversation, saying the list is
+// awaited, and once asking for it has failed, why.
+test('a session with no model says its vendor has not listed, and why asking failed', async () => {
+  providerFor('claude').sources.addApiKey('test-claude');
+  const spec = spyOn(launch, 'launchFor').mockImplementation(() => {
+    throw new Error('Claude Code native binary not found at /nonexistent.');
+  });
+  const session = new Session();
+  const hi = { role: 'user' as const, content: [{ type: 'text' as const, text: 'hi' }] };
+  try {
+    expect(session.getModel()).toBe('');
+    await expect(session.sendMessage(hi)).rejects.toThrow('Claude has not listed its models yet. Try again in a moment.');
+    await session.warmup();
+    expect(spec).toHaveBeenCalledTimes(1);
+    await expect(session.sendMessage(hi))
+      .rejects.toThrow('Claude could not list its models. Claude Code native binary not found at /nonexistent. Try again in a moment.');
+    expect(session.isEmpty()).toBe(true);
+  } finally {
+    await session.dispose();
+    spec.mockRestore();
+  }
+});
+
 test('an empty model list lets discovery try the next credential', async () => {
   providerFor('claude').sources.addApiKey('first-key');
   process.env.ANTHROPIC_API = 'second-key';
