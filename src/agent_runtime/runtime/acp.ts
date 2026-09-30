@@ -765,15 +765,12 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     return usage && (usage.totalTokens > 0 || (usage.costUsd ?? 0) > 0) ? usage : null;
   }
 
-  async function stopTask(state: SessionState, id: string): Promise<boolean> {
+  async function stopTask(state: SessionState, id: string): Promise<void> {
     live(state);
-    if (!state.tasks.get(id)?.canStop || state.stoppingTasks.has(id)) return false;
+    if (!state.tasks.get(id)?.canStop || state.stoppingTasks.has(id)) return;
     state.stoppingTasks.add(id);
     try {
-      const response = await connection.agent.request<{ stopped: boolean }>('_session/async_task/stop', {
-        sessionId: state.id, asyncTaskId: id,
-      });
-      return response.stopped === true;
+      await connection.agent.request('_session/async_task/stop', { sessionId: state.id, asyncTaskId: id });
     } catch (error) {
       throw settled(error);
     } finally {

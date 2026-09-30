@@ -196,15 +196,18 @@ import Foundation
         let before = String(decoding: text.utf16.prefix(max(0, cursor)), as: UTF16.self)
         let token = String(before.split(whereSeparator: \.isWhitespace).last ?? "")
         let start = max(0, cursor - token.utf16.count)
-        let commands = [
-            ("/model [name]", "Choose the model for this agent"),
-            ("/thinking [level]", "Set how hard the agent thinks"),
-            ("/permissions", "Choose what Sirus asks before running"),
-            ("/compact", "Summarise the conversation"),
-            ("/review", "Review the current changes")
+        // Sirus's own commands, and a vendor's tagged with the vendor, as Sirus sends them.
+        let commands: [(String, String, String?)] = [
+            ("/model [name]", "Choose the model for this agent", nil),
+            ("/thinking [level]", "Set how hard the agent thinks", nil),
+            ("/permissions", "Choose what Sirus asks before running", nil),
+            ("/compact", "Summarise the conversation", nil),
+            ("/review", "Review the current changes", "gpt")
         ]
-        if token.hasPrefix("/") { return commands.filter { $0.0.hasPrefix(token) || token == "/" }.map { label, description in
-            ["kind": "command", "label": label, "description": description, "start": start, "end": cursor, "insert": "\(label.split(separator: " ")[0]) "]
+        if token.hasPrefix("/") { return commands.filter { $0.0.hasPrefix(token) || token == "/" }.map { label, description, tag in
+            var item: [String: Any] = ["kind": "command", "label": label, "description": description, "start": start, "end": cursor, "insert": "\(label.split(separator: " ")[0]) "]
+            if let tag { item["tag"] = tag }
+            return item
         } }
         if token.hasPrefix("@") { return ["@codex", "@reviewer", "@Sources/Forecast/WeatherService.swift"].filter { $0.hasPrefix(token) || token == "@" }.map { label in
             ["kind": label.contains("/") ? "file" : "participant", "label": label, "description": label == "@codex" ? "gpt-6-sol" : "", "start": start, "end": cursor, "insert": "\(label) "]

@@ -131,7 +131,6 @@ export function nativeCommands(vendor: Vendor, directory: string): NativeCommand
   return (list?.commands ?? []).filter(command => !HIDDEN.has(command.name)).map(command => ({ ...command, vendor }));
 }
 
-
 // What a participant is sent for a prompt that opens with a `/command`: for
 // one of the vendor's, the vendor's own words (a Codex skill reads `$name`,
 // and a vendor prefix is dropped), and any other prompt as it is.
