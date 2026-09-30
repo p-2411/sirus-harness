@@ -213,26 +213,40 @@ describe('app workspace startup', () => {
     }
   });
 
-  // A model chosen on the draft is its own: signing out of its vendor leaves
-  // it there, and a prompt is refused with the sign-in it needs before it
-  // enters the conversation.
-  test('a model chosen on a draft stays after signing out, and the prompt is refused for the sign-in', async () => {
+  // On an empty draft, choosing @sirus's model is saving the default, so the
+  // draft goes on following the default: signing out of its vendor forgets
+  // it, and the draft moves to a model of a vendor still signed in, or to none
+  // once none is. A model given for one run (`--model`) saves no default and
+  // stays that run's.
+  test('a model chosen on a draft is the default, and signing out of its vendor moves the draft on', async () => {
     rememberListedModels('claude', [{ id: 'opus[1m]', description: 'Opus' }, { id: 'sonnet', description: 'Sonnet' }]);
     const claude = providerFor('claude').sources.addApiKey('test-anthropic-key');
-    providerFor('gpt').sources.addApiKey('test-openai-key');
+    const codex = providerFor('gpt').sources.addApiKey('test-openai-key');
     const { draftSession } = createWorkspace([], settingsDirectory);
+    const forThisRun = createWorkspace([], settingsDirectory).draftSession;
     try {
       expect(draftSession.getModel()).toBe('opus[1m]');
       changeModel('sirus', 'sonnet', draftSession);
       expect(openSettings().get('sirusModel')).toBe('sonnet');
+      expect(draftSession.getModel()).toBe('sonnet');
+      forThisRun.changeParticipantModel('sirus', 'opus[1m]');
+      expect(openSettings().get('sirusModel')).toBe('sonnet');
       providerFor('claude').sources.remove(claude.id);
       expect(openSettings().get('sirusModel')).toBeNull();
-      expect(draftSession.getModel()).toBe('sonnet');
+      expect(draftSession.getModel()).toBe('gpt-6-sol');
+      expect(forThisRun.getModel()).toBe('opus[1m]');
+      providerFor('gpt').sources.remove(codex.id);
+      expect(draftSession.getModel()).toBe('');
+      expect(viewOf(draftSession, 'sirus').header.participants[0]).not.toHaveProperty('model');
       await expect(draftSession.sendMessage({ role: 'user', content: [{ type: 'text', text: 'hi' }] }))
-        .rejects.toThrow('Claude is not signed in. Use /login claude to sign in, or add an API key.');
+        .rejects.toThrow('No vendor is signed in yet. Use /login to sign in to Claude or Codex, or add an API key.');
       expect(draftSession.isEmpty()).toBe(true);
+      await expect(forThisRun.sendMessage({ role: 'user', content: [{ type: 'text', text: 'hi' }] }))
+        .rejects.toThrow('Claude is not signed in. Use /login claude to sign in, or add an API key.');
+      expect(forThisRun.isEmpty()).toBe(true);
     } finally {
       await draftSession.dispose();
+      await forThisRun.dispose();
     }
   });
 

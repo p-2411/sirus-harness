@@ -408,9 +408,11 @@ where discovery's last probe failed, why. `startingNotice` is the notice for a s
 that has gone. A session made without a model does not copy the rule's answer: its default
 agent reads `startingModelOf()` each time its model is asked for (`SessionAgent.model`), so a
 draft follows the saved default, sign-ins and sign-outs and the vendors' lists however the
-window got there, and has no model after the last sign-out as a fresh start would. A choice
-(`/model`, `--model`) makes the model the agent's own, and so does the session's first entry,
-so a conversation stays on the model it began on. A prompt for an agent with no model, or on a
+window got there, and has no model after the last sign-out as a fresh start would. `/model`
+for `@sirus` on an empty session saves the default, which the session goes on following, so
+signing out of that model's vendor moves the draft on as it moves every new session on.
+`--model` is a choice for one run and saves no default: it makes the model the agent's own,
+and so does the session's first entry, so a conversation stays on the model it began on. A prompt for an agent with no model, or on a
 model of a vendor that is not signed in, is refused before it enters the conversation
 (`signInRefusal`). While anyone watches a session, a sign-in change is a change to it when its
 model is the one it follows, so the terminal and the phone redraw it. `/model` for `@sirus` on

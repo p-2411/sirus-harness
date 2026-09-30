@@ -141,14 +141,19 @@ export function changeModel(
   if (warning) notify?.(warning);
   const levelBefore = session.getThinkingLevel(normalizedParticipantName);
   session.changeParticipantModel(participantName, resolvedModel);
-  // Choosing Sirus before a conversation starts also chooses the default for
-  // future sessions. Existing sessions retain their own participant models.
-  if (session.isEmpty() && normalizedParticipantName.toLocaleLowerCase() === DEFAULT_PARTICIPANT
-    && !openSettings().set({ sirusModel: resolvedModel })) {
-    return {
-      kind: 'error',
-      text: `@${normalizedParticipantName} model set to ${resolvedModel}, but the default could not be saved.`,
-    };
+  // Choosing Sirus before a conversation starts is choosing the default for
+  // new sessions, this one included: it goes on following the default, as a
+  // new session does, until its first message. Existing sessions retain their
+  // own participant models, and so does this one if the default could not be
+  // saved.
+  if (session.isEmpty() && normalizedParticipantName.toLocaleLowerCase() === DEFAULT_PARTICIPANT) {
+    if (!openSettings().set({ sirusModel: resolvedModel })) {
+      return {
+        kind: 'error',
+        text: `@${normalizedParticipantName} model set to ${resolvedModel}, but the default could not be saved.`,
+      };
+    }
+    session.followStartingModel();
   }
   // A model without the level asked for runs at a lower one, and says so.
   const levelAfter = session.getThinkingLevel(normalizedParticipantName);

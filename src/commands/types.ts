@@ -48,6 +48,8 @@ export type CommandMenuResult = CommandMenuEntry[] | Promise<CommandMenuEntry[]>
 // no idea the commands exist.
 export interface CommandSession {
   changeParticipantModel(participantName: string, newModel: string): void;
+  // An empty session's default participant follows the saved default again.
+  followStartingModel(): void;
   getMessages(): Message[];
   getModel(): string;
   fork(): SessionSnapshot;

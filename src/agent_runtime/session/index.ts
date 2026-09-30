@@ -897,7 +897,7 @@ export class Session {
       ...this.carriedSettings(), id: crypto.randomUUID(), name,
       messages: [], updatedAt: Date.now(), autoNamePending: true,
     });
-    if (this.roster.default.followsStartingModel) successor.roster.default.followStartingModel();
+    if (this.roster.default.followsStartingModel) successor.followStartingModel();
     return successor;
   }
 
@@ -1326,6 +1326,17 @@ export class Session {
 
   changeParticipantModel(participantName: string, newModel: string): void {
     this.roster.changeModel(participantName, newModel);
+  }
+
+  // An empty session's default participant runs on the model a new session
+  // starts on again, read rather than kept (`SessionAgent.model`) until the
+  // first entry arrives. Choosing its model on an empty session is choosing
+  // that default, which the session goes on following, so that signing out of
+  // its vendor moves it on as it moves every new session on.
+  followStartingModel(): void {
+    if (!this.isEmpty() || this.roster.default.followsStartingModel) return;
+    this.roster.default.followStartingModel();
+    this.changes.notify();
   }
 
   getSubagentModel(): string | null {
