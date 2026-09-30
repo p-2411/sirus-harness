@@ -180,7 +180,7 @@ export async function runPrint(
   if (chosen && taken && !('loaded' in taken)) {
     stopWatchingClaims();
     if ('failed' in taken) {
-      throw new Error(taken.failed === 'gone' ? `${chosen.getName()} is no longer on disk.`
+      throw new Error(taken.failed === 'gone' ? persistence.deletedElsewhere(chosen.getName())
         : cannotOpen(persistence.SavedSession.damaged(taken.damaged)));
     }
     throw new Error(taken.owner === 'unreadable'

@@ -908,6 +908,12 @@ export function describeRefusal(refusal: SaveRefusal): string {
   return REFUSALS[refusal];
 }
 
+// What is said of a session whose file turns out to be gone, wherever that
+// is found: on screen, opening or renaming it in a window, and by `--print`.
+export function deletedElsewhere(name: string): string {
+  return `${name} was deleted outside this window.`;
+}
+
 // The revision of the file written, or why nothing was. Only the window that
 // owns a session writes it (see `sessionOwners.ts`); the windows that mean to
 // write claim it first, so this is the backstop that keeps a stale copy from

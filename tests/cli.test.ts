@@ -213,7 +213,7 @@ describe('sirus CLI', () => {
     });
     try {
       await expect(runPrint(parseCliArguments(['-p', '--resume', 'gone', 'next'], directory), 'next', () => {}))
-        .rejects.toThrow('Deleted meanwhile is no longer on disk');
+        .rejects.toThrow('Deleted meanwhile was deleted outside this window.');
       expect(turns).toBe(0);
       expect(holdsSession('gone')).toBe(false);
     } finally {

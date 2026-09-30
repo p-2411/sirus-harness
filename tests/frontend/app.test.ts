@@ -1680,6 +1680,27 @@ describe('session ownership in a window', () => {
     }
   });
 
+  // A listed session whose file is gone by the time it is opened is said to
+  // have been deleted in the words used of one on screen.
+  scenario('says a listed session deleted before it was opened was deleted outside this window', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    const other = snapshotOf('other', 'Other');
+    saveSessionSnapshots([mine, other], null);
+    const refresh = holdRefresh();
+    const window = mountApp(directory, 'mine');
+    try {
+      await until(() => window.screen().includes('Other'), 'Other to be listed');
+      expect(deleteSessionSnapshot(other.id)).toBe(true);
+      await window.press('\u0006');
+      await window.press('Other');
+      await window.press('\r');
+      await until(() => window.screen().includes('Other was deleted outside this window'), 'the deletion to be said');
+    } finally {
+      window.close();
+      refresh.restore();
+    }
+  });
+
   // A startup prompt is aimed at the session the window opens on. When that
   // one cannot be opened the prompt is dropped, and said so, rather than
   // waiting to go to whichever session is opened next.

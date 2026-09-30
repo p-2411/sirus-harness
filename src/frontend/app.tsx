@@ -12,6 +12,7 @@ import {
   takeSession,
   saveSessionSnapshot,
   describeRefusal,
+  deletedElsewhere,
   type SaveRefusal,
   saveSessionMetadata,
   deleteSessionSnapshot,
@@ -601,7 +602,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   // it said, as a migration that could not be done does, is kept before that.
   const dropMissing = (listing: SessionListing, notices: readonly string[]) => {
     const id = listing.getId();
-    setStorageNotice([...notices, `${listing.getName()} is no longer available on disk.`].join('\n'));
+    setStorageNotice([...notices, deletedElsewhere(listing.getName())].join('\n'));
     change(current => without(current, id));
   };
 
@@ -791,7 +792,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
             // Its listing went with the file, in the change above.
             const name = 'session' in screen ? screen.session.getName() : previous.saved.find(item => item.getId() === shownId)?.getName();
             change(current => current.screen === screen ? showing(current, null) : current);
-            if (name) flashNotice(`${name} was deleted outside this window.`);
+            if (name) flashNotice(deletedElsewhere(name));
           } else if ('damagedId' in screen) {
             // Opened once it can be; until then its listing says what the file says now.
             const now = damagedOf(currentWorkspace.current);
