@@ -54,7 +54,8 @@ export interface InputDraftState {
   cursor?: number;
   images: DraftImageState;
   // Drafts taken out of the input unsent, by Esc or by a startup prompt put
-  // in their place, each kept for ↑ among the prompts sent before it.
+  // in their place, each kept for ↑ after the session's prompts sent before
+  // it: `after` is how many there were.
   cleared: { text: string; after: number }[];
 }
 
@@ -264,16 +265,16 @@ export function InputBar({
   // ── Earlier prompts ────────────────────────────────────────────────────
   // Which one ↑ has brought back, and the draft it replaced so ↓ past the
   // newest one restores it. Editing leaves the recall.
-  const recallHistory = [...savedHistory];
-  const recalled = new Set(recallHistory);
-  for (const prompt of history) {
-    if (recalled.has(prompt)) continue;
-    recallHistory.push(prompt);
-    recalled.add(prompt);
-  }
-  for (const [offset, prompt] of memory.cleared.entries()) {
-    recallHistory.splice(Math.min(prompt.after + offset, recallHistory.length), 0, prompt.text);
-  }
+  // The list ↑ walks back through, oldest first: the directory's saved
+  // prompts that are not the session's, then the session's prompts in the
+  // order they were sent, each cleared draft after the ones sent before it,
+  // as `after` counts.
+  const sessionTexts = new Set([...history, ...memory.cleared.map(draft => draft.text)]);
+  const recallHistory = savedHistory.filter(text => !sessionTexts.has(text));
+  const clearedAt = (index: number) => memory.cleared
+    .filter(draft => Math.min(draft.after, history.length) === index).map(draft => draft.text);
+  history.forEach((prompt, index) => recallHistory.push(...clearedAt(index), prompt));
+  recallHistory.push(...clearedAt(history.length));
   const [recall, setRecall] = useState<{ index: number; draft: InputState } | null>(null);
   const recallPrevious = () => {
     editHistory.current.undo = [];

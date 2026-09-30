@@ -35,6 +35,7 @@ import stringWidth from 'string-width';
 import { toolCallBlockFrom } from '../../src/agent_runtime/runtime/runtime';
 import { bindScriptedRuntime, unbindRuntime } from '../support/runtime';
 import { editInExternalEditor } from '../../src/frontend/chat/externalEditor';
+import { appendPromptHistory } from '../../src/persistence/promptHistory';
 
 describe('external draft editor', () => {
   let directory: string;
@@ -1323,7 +1324,7 @@ describe('walking the worker strip from the input bar', () => {
 });
 
 
-function renderQueueInput(session: Session, history: readonly string[] = []) {
+function renderQueueInput(session: Session, history: readonly string[] = [], directory?: string) {
   const events: string[] = [];
   const sentContent: (readonly MessageBlock[] | undefined)[] = [];
   let interrupt = false;
@@ -1342,6 +1343,7 @@ function renderQueueInput(session: Session, history: readonly string[] = []) {
       feedback={null}
       participants={[]}
       history={history}
+      directory={directory}
       queuedMessages={session.getQueuedMessages()}
       attachments={attachments}
       onAttachImage={image => setAttachments(current => [...current, image])}
@@ -1566,6 +1568,43 @@ describe('input queue and interrupt precedence', () => {
     } finally {
       bar.unmount();
       await session.dispose();
+    }
+  });
+
+  // ↑ walks the directory's saved prompts before the session's, so a cleared
+  // draft is placed among the session's prompts, not counted from the start
+  // of the saved ones.
+  test('keeps a cleared draft one ↑ away when the directory has saved prompts', async () => {
+    const session = new Session({ name: 'Recall with saved prompts' });
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'sirus-recall-'));
+    appendPromptHistory(directory, 'old one');
+    appendPromptHistory(directory, 'old two');
+    const history: string[] = [];
+    const bar = renderQueueInput(session, history, directory);
+    try {
+      await bar.flush();
+      await bar.press('cleared draft');
+      await bar.press('\u001b');
+      await bar.press('\u001b');
+      expect(session.getInputContent()).toBe('');
+      await bar.press('\u001b[A');
+      expect(session.getInputContent()).toBe('cleared draft');
+      await bar.press('\u001b[B');
+      await bar.press('later prompt');
+      history.push('later prompt');
+      await bar.press('\r');
+      session.setInputContent('');
+      await bar.flush();
+      const walked: string[] = [];
+      for (let step = 0; step < 4; step++) {
+        await bar.press('\u001b[A');
+        walked.push(session.getInputContent());
+      }
+      expect(walked).toEqual(['later prompt', 'cleared draft', 'old two', 'old one']);
+    } finally {
+      bar.unmount();
+      await session.dispose();
+      rmSync(directory, { recursive: true, force: true });
     }
   });
 

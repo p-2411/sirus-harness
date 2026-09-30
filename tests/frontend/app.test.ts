@@ -19,7 +19,7 @@ import App, { PERSIST_DELAY_MS, REFRESH_MS, createWorkspace, nextSessionName, se
 import { changeModel } from '../../src/commands/agents/behavior';
 import { rememberListedModels } from '../../src/agent_runtime/providers/catalog';
 import { openSettings } from '../../src/persistence/settings';
-import { readPromptHistory } from '../../src/persistence/promptHistory';
+import { appendPromptHistory, readPromptHistory } from '../../src/persistence/promptHistory';
 import { enableCheckpoints } from '../../src/checkpoints';
 import * as sessionFile from '../../src/persistence/sessions';
 import {
@@ -1167,6 +1167,7 @@ describe('session ownership in a window', () => {
     const mine = snapshotOf('mine', 'Mine', { inputContent: 'half typed note' });
     const other = snapshotOf('other', 'Other');
     saveSessionSnapshots([mine, other], null);
+    appendPromptHistory(directory, 'an older prompt');
     const refresh = holdRefresh();
     try {
       for (const [session, draft] of [[mine, 'half typed note'], [other, 'fix the parser']] as const) {
@@ -1194,6 +1195,7 @@ describe('session ownership in a window', () => {
   scenario('keeps a resumed session\'s saved draft one ↑ away when its startup prompt stays in the input', async () => {
     const mine = snapshotOf('mine', 'Mine', { inputContent: 'half typed note' });
     saveSessionSnapshots([mine], null);
+    appendPromptHistory(directory, 'an older prompt');
     const refresh = holdRefresh();
     const window = mountApp(directory, 'mine', '/thinking @nobody high fix the parser');
     try {
