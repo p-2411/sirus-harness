@@ -2987,8 +2987,8 @@ test.each([
     'crash', 'Claude adapter stopped unexpectedly'],
   ['gpt', 'a spent allowance', RequestError.internalError({ message: "You've hit your usage limit. Try again at 3:00 PM.", codexErrorInfo: 'usageLimitExceeded' }),
     'limit', 'Codex allowance is exhausted. Try again at 3:00 PM.'],
-  ['gpt', 'its app server exiting', new RequestError(1001, 'Codex process has exited with code 1'),
-    'crash', 'Codex adapter stopped unexpectedly'],
+  ['gpt', 'its app server exiting', new RequestError(1001, 'Codex process has exited with code 1:\nError loading config.toml: unknown field `modle`'),
+    'crash', 'Codex adapter stopped unexpectedly. Please try again.\nCodex process has exited with code 1:\nError loading config.toml: unknown field `modle`'],
   ['gpt', 'an adapter asking for sign-in', RequestError.authRequired({ message: 'Not signed in', codexErrorInfo: 'unauthorized' }, 'Not signed in'),
     'login', '/login'],
 ] as const)('a %s adapter reporting %s is read as its category says', async (vendor, _what, error, kind, message) => {

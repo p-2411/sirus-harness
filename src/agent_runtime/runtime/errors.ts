@@ -170,6 +170,12 @@ export function turnFailure(error: unknown, vendor: Vendor, participant: string,
     return { kind: 'limit', message: `${name} ${state}.${reset ? ` ${reset.replace(/[.\s]+$/, '')}.` : ''} ${instead}` };
   }
   if (category === 'login') return { kind: 'login', message: `${name} login expired or was rejected. Run /login to sign in again.` };
-  if (category === 'crash') return { kind: 'crash', message: `${name} adapter stopped unexpectedly. Please try again.` };
+  // What the adapter said of the crash, such as Codex's exit code and the
+  // last of what it printed, is often the only clue to why; Sirus's own
+  // account of a lost adapter is not the vendor's to show.
+  if (category === 'crash') {
+    const said = error instanceof VendorError && detail ? `\n${detail}` : '';
+    return { kind: 'crash', message: `${name} adapter stopped unexpectedly. Please try again.${said}` };
+  }
   return { kind: 'failed', message: detail || `${name} could not complete this request. Try again.` };
 }
