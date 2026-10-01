@@ -143,10 +143,10 @@ export function resolveResumeSelection(
   return matches[0];
 }
 
-// Once the session has nothing running (`isActive`: commands and workers
-// included), and nothing waiting to run.
+// Once the agents have nothing running, commands included, and nothing
+// waiting to run. Workers are not waited for: they stop with the session.
 function settled(session: Session): Promise<void> {
-  const done = () => !session.isActive() && session.getQueuedMessageCount() === 0;
+  const done = () => !session.isAgentsActive() && session.getQueuedMessageCount() === 0;
   if (done()) return Promise.resolve();
   return new Promise(resolve => {
     const stop = session.subscribe(() => {

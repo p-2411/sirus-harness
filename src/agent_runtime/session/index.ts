@@ -1631,14 +1631,20 @@ export class Session {
     return this.roster.workers().some(run => run.status === 'working' && (owner === undefined || run.owner === owner));
   }
 
-  // Whether anything runs in the session: an agent's turn, or its context
-  // folding; a worker; or work for the user not waiting on them (see
-  // `isParticipantWorking`). The sidebar's spinner, the phone's list,
+  // Whether anything runs in the session: a worker, or what the agents do
+  // themselves (`isAgentsActive`). The sidebar's spinner, the phone's list,
   // keeping the Mac awake and leaving a session whose file was removed all
   // go by this.
   isActive(): boolean {
-    return this.status === 'working' || this.hasWorkingWorkers()
-      || this.roster.all().some(agent => this.isParticipantWorking(agent.name));
+    return this.isAgentsActive() || this.hasWorkingWorkers();
+  }
+
+  // Whether the agents themselves are doing anything, workers aside: a turn,
+  // or its context folding, or work for the user not waiting on them (see
+  // `isParticipantWorking`). A `--print` run ends once they are not, and
+  // stops the workers left with the session.
+  isAgentsActive(): boolean {
+    return this.status === 'working' || this.roster.all().some(agent => this.isParticipantWorking(agent.name));
   }
 
   // Stops one working worker and waits for it to wind down.

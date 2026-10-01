@@ -17,6 +17,8 @@ import { stopSirusMcpServer } from '../src/agent_runtime/tools/server';
 import * as discoveryModule from '../src/agent_runtime/providers/discovery';
 import { rememberListedModels } from '../src/agent_runtime/providers/catalog';
 import { enableCheckpoints } from '../src/checkpoints';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 describe('sirus CLI', () => {
   test('is installed as a package-level executable', () => {
@@ -127,6 +129,48 @@ describe('sirus CLI', () => {
       expect(saved.snapshots.find(item => item.id !== existing.getId())?.messages).toHaveLength(2);
     } finally {
       await existing.dispose();
+      unbindRuntime(model);
+      stopSirusMcpServer();
+      if (previous === undefined) delete process.env.SIRUS_DATA_DIR;
+      else process.env.SIRUS_DATA_DIR = previous;
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  // A run ends with the agent's turn and what was queued: a worker the agent
+  // left running is stopped with the session, not waited for.
+  test('print ends without waiting for a worker the agent left running', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sirus-cli-worker-'));
+    const previous = process.env.SIRUS_DATA_DIR;
+    process.env.SIRUS_DATA_DIR = directory;
+    const model = 'test-cli-worker';
+    const binding = bindScriptedRuntime(model, async (input, emit, options, signal) => {
+      // The worker works until it is stopped.
+      if (input.text.includes('Work in the background')) {
+        await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+        return 'cancelled';
+      }
+      // The agent starts it as a vendor runtime would, over the session's own
+      // MCP server.
+      const server = options.mcpServer!;
+      const client = new Client({ name: 'cli-print-worker-test', version: '0' });
+      await client.connect(new StreamableHTTPClientTransport(new URL(server.url), {
+        requestInit: { headers: Object.fromEntries(server.headers.map(header => [header.name, header.value])) },
+      }));
+      try {
+        await client.callTool({ name: 'SpawnAgent', arguments: { prompt: 'Work in the background', context: 'fresh' } });
+      } finally {
+        await client.close();
+      }
+      emit({ type: 'text', text: 'Started.' });
+    });
+    try {
+      let output = '';
+      await runPrint(parseCliArguments(['-p', '--model', model, 'start a worker'], directory), 'start a worker', text => { output += text; });
+      expect(output).toBe('Started.\n');
+      expect(binding.runtimes).toHaveLength(2);
+      expect(binding.runtimes.every(runtime => runtime.disposed)).toBe(true);
+    } finally {
       unbindRuntime(model);
       stopSirusMcpServer();
       if (previous === undefined) delete process.env.SIRUS_DATA_DIR;
