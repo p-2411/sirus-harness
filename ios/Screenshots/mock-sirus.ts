@@ -109,8 +109,8 @@ function transcript(participant: string): Frame[] {
     return [
       row('user', 'you', { to: ['codex'], blocks: [paragraph(`@codex review \`${LONG_PATH}\` before I merge`)] }),
       row('assistant', 'codex', { blocks: [paragraph('Two things before this merges:'), { kind: 'list', ordered: true, items: [
-        '`closePicker()` bumps the epoch on every agent switch, even with no picker up. That is fine, but the comment should say so.',
-        `The toast can sit under the header while a picker is open; check it at ${LONG_URL}`,
+        '`chooseCompletion()` runs on every agent switch, even with no menu up. That is fine, but the comment should say so.',
+        `The toast can sit under the header while a menu is open; check it at ${LONG_URL}`,
       ] }] }),
     ];
   }
@@ -122,7 +122,7 @@ function transcript(participant: string): Frame[] {
     tool('Search for `safeAreaBar` and `GlassEffectContainer` in ios/SirusRemote', 'done', [], 'search'),
     row('assistant', 'sirus', { blocks: [
       { kind: 'heading', level: 2, text: 'Why the transcript moves' },
-      paragraph(`The completion menu and the picker are children of the bottom \`.safeAreaBar\`, so each one grows the bar, and the pinned transcript scrolls up by the same amount. Apple documents the bar at ${LONG_URL}.`),
+      paragraph(`The \`/\` and \`@\` menus are children of the bottom \`.safeAreaBar\`, so each one grows the bar, and the pinned transcript scrolls up by the same amount. Apple documents the bar at ${LONG_URL}.`),
       { kind: 'list', ordered: false, items: [
         'Move the menus into an `.overlay` placed from the measured `headerHeight`, `inputHeight` and `barHeight`.',
         'Hide the status line with opacity instead of removing it, so the bar keeps its height.',
@@ -145,17 +145,19 @@ function transcript(participant: string): Frame[] {
       code([
         'private var floating: some View {',
         '    ZStack(alignment: .bottom) {',
-        '        if let picker { PickerCard(picker: picker, dismiss: closePicker, run: { try await send($0, from: .picker) }).padding(.top, headerHeight + 12) }',
+        '        if showsMenu { CompletionMenu(items: completions.items, choose: chooseCompletion).padding(.top, headerHeight + 12) }',
         '    }',
         '}',
       ].join('\n'), 'swift'),
-      paragraph('`ConversationView.floating.PickerCard.padding.top.headerHeight.plus.twelve.points.and.nothing.else` is the only offset it needs.'),
+      paragraph('`ConversationView.floating.CompletionMenu.padding.top.headerHeight.plus.twelve.points.and.nothing.else` is the only offset it needs.'),
     ] }),
     tool('Run bun test tests/remote_push.test.ts', 'running', [], 'execute'),
   ];
 }
 
-function requests(): Frame[] {
+function requests(participant: string): Frame[] {
+  if (asking?.participant === participant) return [commandQuestion(asking)];
+  if (participant !== focusParticipant) return [];
   if (scene === 'stress') {
     const label = (text: string) => `${text}, ${'and remember this choice for every later command in this directory '.repeat(2)}`.slice(0, 110);
     return [{
@@ -174,23 +176,23 @@ function requests(): Frame[] {
   }
   if (scene === 'approval') {
     return [{
-      id: 'r-approval', kind: 'approval', requester: 'sirus',
+      id: 'r-approval', kind: 'approval', requester: '@sirus',
       title: 'Run rm -rf ios/build/DerivedData && xcodebuild -project ios/SirusRemote.xcodeproj -scheme SirusRemote -destination "platform=iOS Simulator,name=iPhone SE (3rd generation)" build',
       detail: [code([
         'rm -rf ios/build/DerivedData',
         'xcodebuild -project ios/SirusRemote.xcodeproj -scheme SirusRemote -destination "platform=iOS Simulator,name=iPhone SE (3rd generation)" -derivedDataPath ios/build/DerivedData build',
-        ...Array.from({ length: 14 }, (_, index) => `# step ${index + 1}: compile ios/SirusRemote/Views/${['ConversationView', 'PickerCard', 'Composer', 'Transcript', 'Sidebar', 'RootView', 'SetupView'][index % 7]}.swift`),
+        ...Array.from({ length: 14 }, (_, index) => `# step ${index + 1}: compile ios/SirusRemote/Views/${['ConversationView', 'RequestCard', 'Composer', 'Transcript', 'Sidebar', 'RootView', 'SetupView'][index % 7]}.swift`),
       ].join('\n'))],
       options: [
         { id: 'o-once', label: 'Yes', kind: 'allow_once' },
         { id: 'o-always', label: 'Yes, and don’t ask again for xcodebuild commands in ~/code/sirus-harness/ios', kind: 'allow_always' },
         { id: 'o-no', label: 'No, and tell Sirus what to do differently', kind: 'reject_once' },
       ],
-    }, { id: 'r-approval-2', kind: 'approval', requester: 'codex', title: 'Edit ios/README.md', detail: [], options: [{ id: 'y', label: 'Yes', kind: 'allow_once' }] }];
+    }, { id: 'r-approval-2', kind: 'approval', requester: '@codex', title: 'Edit ios/README.md', detail: [], options: [{ id: 'y', label: 'Yes', kind: 'allow_once' }] }];
   }
   if (scene === 'question') {
     return [{
-      id: 'r-question', kind: 'question', requester: 'sirus',
+      id: 'r-question', kind: 'question', requester: '@sirus',
       message: 'A few choices before I change the pickers.',
       fields: [
         { kind: 'choice', key: 'layout', title: 'Layout', description: 'Where should command pickers such as /model appear on the phone?', required: true, multiple: false,
@@ -208,11 +210,13 @@ function requests(): Frame[] {
   return [];
 }
 
-function view(participant: string): Frame {
+// The whole conversation, or on a change only what changed: here, never
+// a row, so only the header and requests.
+function view(participant: string, reset = true): Frame {
   return {
-    type: 'view', sessionId: focusId, participant, reset: true,
-    header: header(participant), rows: transcript(participant), removed: [],
-    requests: participant === focusParticipant ? requests() : [],
+    type: 'view', sessionId: focusId, participant, reset,
+    header: header(participant), rows: reset ? transcript(participant) : [], removed: [],
+    requests: requests(participant),
   };
 }
 
@@ -224,9 +228,11 @@ function sessionsFrame(): Frame {
   };
 }
 
-// What a command opens instead of running, in the terminal's order.
-const pickers: Record<string, Frame> = {
-  '/model': { title: '/model', entries: [
+// What a command opens instead of running, in the terminal's order: the
+// menu Sirus asks the user to choose from.
+type MenuEntry = { kind: 'heading' | 'info'; label: string } | { kind: 'item'; label: string; description?: string; command: string; current?: boolean };
+const pickers: Record<string, MenuEntry[]> = {
+  '/model': [
     { kind: 'heading', label: 'Claude' },
     { kind: 'item', label: 'Claude Opus 4.1 (1M context)', description: 'claude-opus-4-1-20250805[1m] · most capable, slower and uses your limits fastest', command: '/model claude-opus-4-1-20250805[1m]', current: true },
     { kind: 'item', label: 'Claude Sonnet 4.5', description: 'claude-sonnet-4-5 · fast, for everyday work', command: '/model claude-sonnet-4-5' },
@@ -235,30 +241,70 @@ const pickers: Record<string, Frame> = {
     { kind: 'item', label: 'gpt-5-codex', description: 'OpenAI’s coding model', command: '/model gpt-5-codex' },
     { kind: 'item', label: 'gpt-5', description: 'General purpose', command: '/model gpt-5' },
     { kind: 'info', label: 'Models your plan doesn’t include are hidden. Sign in with /login to see more.' },
-    { kind: 'item', label: 'Another model…', description: 'Type a model id', command: '/model', prompt: { text: 'Model id', secret: false } },
-  ] },
-  '/thinking': { title: '/thinking', entries: ['off', 'low', 'medium', 'high', 'max'].map(level => ({
-    kind: 'item', label: level, command: `/thinking ${level}`, current: level === 'high',
+  ],
+  '/thinking': ['off', 'low', 'medium', 'high', 'max'].map(level => ({
+    kind: 'item' as const, label: level, command: `/thinking ${level}`, current: level === 'high',
     ...(level === 'max' ? { description: 'Thinks longest; slower and uses more of your limits' } : {}),
-  })) },
-  '/permissions': { title: '/permissions', entries: [
+  })),
+  '/permissions': [
     { kind: 'item', label: 'Ask for approval', description: 'Sirus asks before anything that edits files or runs commands', command: '/permissions ask' },
     { kind: 'item', label: 'Auto approve', description: 'The vendor’s own reviewer decides what needs you', command: '/permissions auto' },
     { kind: 'item', label: 'Bypass permissions', description: 'Nothing is asked. Only use this in a sandbox.', command: '/permissions bypass' },
-  ] },
+  ],
 };
 
-function send(text: string): Frame {
+// The picker a command has open, asked of whoever opened it, until it is
+// answered.
+let asking: { participant: string; command: string; entries: MenuEntry[] } | null = null;
+const COMMAND_QUESTION = 'q-command';
+
+// A picker as Sirus asks one (src/input.ts `choose`): a question with one
+// choice among its items, titled by its first heading.
+function commandQuestion(picker: NonNullable<typeof asking>): Frame {
+  return {
+    id: COMMAND_QUESTION, kind: 'question', requester: `@${picker.participant}`, message: picker.command,
+    fields: [{
+      kind: 'choice', key: 'choice', required: true, multiple: false,
+      title: picker.entries.find(entry => entry.kind === 'heading')?.label ?? picker.command,
+      options: picker.entries.flatMap(entry => entry.kind === 'item' ? [{
+        value: entry.command, label: entry.current ? `${entry.label} (current)` : entry.label,
+        ...(entry.description ? { description: entry.description } : {}),
+      }] : []),
+    }],
+  };
+}
+
+// What a command says, as Sirus says it in the conversation it ran in.
+function feedback(participant: string, text: string, failed = false): Frame {
+  return { type: 'feedback', sessionId: focusId, participant, text, failed };
+}
+
+// Text sent from the phone: a command with a picker asks it as a question
+// in the next view; any other command says what it came to, failures
+// included. Either way the send itself went.
+function send(text: string, participant: string, emit: (frame: Frame) => void): void {
   const command = text.trim().split(/\s+/)[0] ?? '';
-  if (text.trim() in pickers) return { ok: true, picker: pickers[text.trim()] };
-  if (command === '/long-note') {
-    return { ok: true, feedback: `Compacted the conversation. ${'Kept the plan, the open files and the last three decisions; dropped tool output older than an hour. '.repeat(6)}`.slice(0, 600) };
+  const picker = pickers[text.trim()];
+  if (picker) {
+    asking = { participant, command: text.trim(), entries: picker };
+    emit(view(participant, false));
+  } else if (command === '/long-note') {
+    emit(feedback(participant, `Compacted the conversation. ${'Kept the plan, the open files and the last three decisions; dropped tool output older than an hour. '.repeat(6)}`.slice(0, 600)));
+  } else if (command === '/model' && text.includes('opus-9')) {
+    emit(feedback(participant, 'claude-opus-9 isn’t a model Sirus knows. Open /model to pick one, or check the id for typos.', true));
+  } else if (command.startsWith('/')) {
+    emit(feedback(participant, `Model changed to ${text.trim().split(/\s+/)[1] ?? 'claude-sonnet-4-5'} for @${participant}. Thinking stays at high.`));
   }
-  if (command === '/model' && text.includes('opus-9')) {
-    return { ok: false, error: 'claude-opus-9 isn’t a model Sirus knows. Open /model to pick one, or check the id for typos.' };
-  }
-  if (command.startsWith('/')) return { ok: true, feedback: `Model changed to ${text.trim().split(/\s+/)[1] ?? 'claude-sonnet-4-5'} for @sirus. Thinking stays at high.` };
-  return { ok: true };
+}
+
+// An answer to the open picker runs what was chosen as if it were typed.
+function answer(requestId: string, given: Frame | undefined, emit: (frame: Frame) => void): void {
+  if (requestId !== COMMAND_QUESTION || !asking) return;
+  const { participant } = asking;
+  asking = null;
+  const choice = (given?.content as Frame | undefined)?.choice;
+  emit(view(participant, false));
+  if (given?.action === 'accept' && typeof choice === 'string') send(choice, participant, emit);
 }
 
 // The menu for the `/` or `@` before the cursor, nearest match last.
@@ -281,7 +327,7 @@ function complete(text: string, cursor: number): Frame[] {
     return [
       { kind: 'directory', label: 'ios/SirusRemote/Connection/', description: '' },
       { kind: 'file', label: LONG_PATH, description: '' },
-      { kind: 'file', label: 'ios/SirusRemote/Views/PickerCard.swift', description: '' },
+      { kind: 'file', label: 'ios/SirusRemote/Views/RequestCard.swift', description: '' },
       { kind: 'participant', label: '@reviewer', description: 'claude-sonnet-4-5' },
       { kind: 'participant', label: '@codex', description: 'gpt-5-codex' },
     ].map(item => ({ ...item, start, end: cursor, insert: `${item.label.startsWith('@') ? item.label : `@${item.label}`} ` }));
@@ -311,13 +357,21 @@ Bun.serve({
       // One line per request, for the screenshot run's log.
       console.log(JSON.stringify({ type: frame.type, participant: frame.participant, text: frame.text, cursor: frame.cursor }));
       const reply = (extra: Frame) => socket.send(JSON.stringify({ type: 'result', id: frame.id, ...extra }));
+      const emit = (sent: Frame) => socket.send(JSON.stringify(sent));
       switch (frame.type) {
         case 'subscribe':
           reply({ ok: true });
           // Loading never gets its first view, so the app stays on it.
           if (scene !== 'loading') socket.send(JSON.stringify(view(String(frame.participant))));
           break;
-        case 'send': reply(send(String(frame.text))); break;
+        case 'send':
+          send(String(frame.text), String(frame.participant), emit);
+          reply({ ok: true });
+          break;
+        case 'answer':
+          answer(String(frame.requestId), frame.answer as Frame | undefined, emit);
+          reply({ ok: true });
+          break;
         case 'complete': reply({ ok: true, items: complete(String(frame.text), Number(frame.cursor)) }); break;
         default: reply({ ok: true });
       }
