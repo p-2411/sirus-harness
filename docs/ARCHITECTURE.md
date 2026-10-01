@@ -688,7 +688,7 @@ a saved session starts the same way, with `takeSession` in `persistence/sessions
 then read the file, and go on only from what was read, which is what the previous owner last
 saved; no object read before the claim is ever made editable. Opening (`open`), startup,
 renaming a listed session and `--print` all take it so, and deleting one claims it first. A
-session started from the draft or forked (`holdFork`) has no file another window could open,
+session started from the draft or forked (`openSession` in `windowFor`) has no file another window could open,
 and is claimed by its first save (every save claims first), so one that never has anything
 to save leaves no claim. Renaming a session in the sidebar does not open it: a session
 nobody has is claimed only while it is read, renamed and saved, and let go of at once
@@ -792,7 +792,10 @@ anywhere by then. A command's question asked at once answers what the user just 
 in front of them already. What a command comes to, the session says in the
 conversation it was typed in (`Session.say`), for every device to show. Only what a single
 window can do (open, resume or delete a session, quit) is the window's, passed to `submit`
-as `WindowCapabilities`; the phone and `--print` pass none.
+as `WindowCapabilities`; the phone and `--print` pass none. `app.tsx` makes all of them in
+one place (`windowFor`), for the session the command was typed in: a command that runs
+once the user has left that session neither opens a new session or the search nor quits,
+and says why, and a fork it makes is kept without being put on screen.
 
 `/agents` is the user's side of the workers: `agents/behavior.ts` lists the session's runs,
 shows one's record as a panel, cancels it, dismisses its line, or sends it a message. That

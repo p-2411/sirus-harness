@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Box, Text, useInput, useStdout } from "ink";
+import { Box, Text, useApp, useInput, useStdout } from "ink";
 import Chat, { keepView } from "./chat/Chat";
 import Sidebar, { COLLAPSED_SIDEBAR_WIDTH, SIDEBAR_WIDTH, type SessionListing } from "./Sidebar";
 import { Session, renamedSnapshot, startingNotice } from "../agent_runtime/session";
@@ -42,6 +42,7 @@ import { checkSirusUpdate, onUpdateState, type UpdateState } from '../updater';
 import { onProviderChange } from '../agent_runtime/providers/sources';
 import { keepAwake, type KeepAwake } from '../keepAwake';
 import { setRemoteFocus, syncRemoteSessions } from '../remote';
+import type { WindowCapabilities } from '../input';
 
 export function nextSessionName(sessions: readonly SessionListing[]): string {
   let sessionCount = sessions.length + 1;
@@ -376,6 +377,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   const readOnly = selectedSession !== null && !sessions.includes(selectedSession);
   const listings = useMemo(() => listed(workspace), [sessions, saved]);
   const { stdout } = useStdout();
+  const { exit } = useApp();
   const [terminalHeight, setTerminalHeight] = useState(() => stdout.rows ?? 24);
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -871,31 +873,42 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     change(current => showing(current, null));
   }
 
-  // A command can run a while after it was typed, once what it waits for is
-  // free (`CommandSpec.waitsFor`), by when the user may have gone to another
-  // session. What it opens goes on screen only while the session it was typed
-  // in is still there, so it never takes the user from where they went: a
-  // fork is kept all the same, in the sidebar, and a new session or the
-  // search, which are nothing but what they put on screen, are not opened,
-  // and the command says why.
   function shows(session: Session): boolean {
     const workspace = currentWorkspace.current;
     return (workspace.screen ? selectedOf(workspace) : workspace.draftSession) === session;
   }
 
-  function stillShown(session: Session) {
-    if (!shows(session)) throw new Error('This session was no longer on screen by the time this could run, so nothing was opened; you can run it again.');
-  }
-
-  function newSession(from: Session) {
-    stillShown(from);
-    const fresh = from.successor(nextSessionName(listed(currentWorkspace.current)));
-    change(current => ({ ...showing(current, null), draftSession: fresh }));
-  }
-
-  function openSearch(from: Session, query = '') {
-    stillShown(from);
-    setResumeQuery(query);
+  // What only this window can do for a command typed in `from`, all of it made
+  // here. A command can run a while after it was typed, once what it waits for
+  // is free (`CommandSpec.waitsFor`), by when the user may have gone to
+  // another session, and it never takes them from where they went: a new
+  // session, the search and quitting are done only while `from` is still on
+  // screen, and the command says why where it is not; a fork is kept all the
+  // same, in the sidebar, and goes on screen only if `from` is. Deleting
+  // takes the user nowhere: it is the session the command was typed in that
+  // goes.
+  function windowFor(from: Session): WindowCapabilities {
+    const whileShown = <A extends unknown[]>(otherwise: string, act: (...args: A) => void) => (...args: A) => {
+      if (!shows(from)) throw new Error(`This session was no longer on screen by the time this could run, so ${otherwise}; you can run it again.`);
+      act(...args);
+    };
+    return {
+      newSession: whileShown('nothing was opened', () => {
+        const fresh = from.successor(nextSessionName(listed(currentWorkspace.current)));
+        change(current => ({ ...showing(current, null), draftSession: fresh }));
+      }),
+      resumeSession: whileShown('nothing was opened', (query: string = '') => setResumeQuery(query)),
+      // The command is not left in the input it was typed into.
+      exit: whileShown('Sirus did not quit', () => {
+        from.setInputContent('');
+        exit();
+      }),
+      openSession: snapshot => {
+        const show = shows(from);
+        change(current => holding(current, Session.fromSnapshot(snapshot), show));
+      },
+      deleteSession: () => { void deleteSession(from); },
+    };
   }
 
   // A session begun here, from the draft or as a fork, has no file that
@@ -903,11 +916,6 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   // one that never has anything to save leaves no claim behind.
   function activateSession(session: Session) {
     change(current => startSession(current, session, launchDirectory));
-  }
-
-  function holdFork(snapshot: SessionSnapshot, from: Session) {
-    const show = shows(from);
-    change(current => holding(current, Session.fromSnapshot(snapshot), show));
   }
 
   // What another window owns is that window's to change: say whose it is and
@@ -1028,10 +1036,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
         active={resumeQuery === null && !sidebarFocused}
         key={activeSession.getId()}
         currSession={activeSession}
-        onNewSession={() => newSession(activeSession)}
-        onOpenSession={snapshot => holdFork(snapshot, activeSession)}
-        onResumeSession={query => openSearch(activeSession, query)}
-        onDeleteSession={() => deleteSession(activeSession)}
+        windowCapabilities={windowFor(activeSession)}
         sidebarWidth={sidebarWidth}
         onStartSession={selectedSession === null ? activateSession : undefined}
         readOnly={readOnly}

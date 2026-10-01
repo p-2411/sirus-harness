@@ -1376,20 +1376,6 @@ test('slash paths and unknown commands are sent as messages', async () => {
 });
 
 
-test('/exit clears the command draft before the app exits', async () => {
-  const session = new Session();
-  session.append({ role: 'user', content: [{ type: 'text', text: 'Saved conversation' }] });
-  const chat = renderChat(session);
-  try {
-    await chat.flush();
-    await chat.type('/exit');
-    expect(session.getInputContent()).toBe('/exit');
-    await chat.type('\r');
-    expect(session.toSnapshot().inputContent).toBe('');
-    expect(session.getMessages()).toHaveLength(1);
-  } finally { await chat.close(); await session.dispose(); }
-});
-
 // Quitting leaves every agent, so /quit waits for all of them: a peer at work
 // holds it as much as the agent it was typed to.
 test.each(['/quit', '/exit'])('%s typed while a peer works waits for the peer', async command => {

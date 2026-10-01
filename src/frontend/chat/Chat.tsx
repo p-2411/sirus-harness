@@ -9,7 +9,7 @@ import {
   type PlanEntry,
   type ToolCallBlock,
 } from '../../agent_runtime/types';
-import { Session, type SessionSnapshot } from '../../agent_runtime/session';
+import { Session } from '../../agent_runtime/session';
 import { readClipboard, removeStoredImage } from '../../images';
 import { Box, Text, measureElement, renderToString, useApp, useBoxMetrics, useInput, useStdout, type DOMElement } from 'ink';
 import { theme } from '../styles/theme';
@@ -340,7 +340,7 @@ function CommandFeedbackPanel({ feedback, participantColors, sidebarWidth, pause
   );
 }
 
-export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEBAR_WIDTH, onNewSession, onOpenSession, onResumeSession, onDeleteSession, active = true, readOnly = false, initialPrompt, onInitialPromptTaken }: {
+export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEBAR_WIDTH, windowCapabilities = {}, active = true, readOnly = false, initialPrompt, onInitialPromptTaken }: {
   currSession: Session;
   // A prompt to send once, as if typed here: the one given on the command
   // line. The owner forgets it when it is taken.
@@ -350,10 +350,9 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
   // Another Sirus window owns the session: it is shown as that window saves
   // it, and there is nothing to type into.
   readOnly?: boolean;
-  onNewSession?: () => void;
-  onOpenSession?: (snapshot: SessionSnapshot) => void;
-  onResumeSession?: (query?: string) => void;
-  onDeleteSession?: () => void;
+  // What only the window can do for a command typed here: open, resume or
+  // delete a session, or quit (see `windowFor` in `app.tsx`).
+  windowCapabilities?: WindowCapabilities;
   sidebarWidth?: number;
   onStartSession?: (session: Session) => void;
 }) {
@@ -557,15 +556,6 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
     view.said = said.id;
     setFeedback(said.feedback);
   }, [said?.id, selected]);
-
-  // What only this window can do for a command.
-  const windowCapabilities: WindowCapabilities = {
-    exit: () => { currSession.setInputContent(''); exit(); },
-    newSession: onNewSession,
-    openSession: onOpenSession,
-    resumeSession: onResumeSession,
-    deleteSession: onDeleteSession,
-  };
 
   // A line typed here goes to the session as a line from any device does
   // (`submit`); `now` is Ctrl+Enter. What the session keeps of it goes back in

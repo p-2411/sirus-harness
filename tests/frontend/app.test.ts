@@ -695,7 +695,7 @@ describe('app workspace startup', () => {
   // /fork and /new typed while the session works wait for its turn to end, by
   // when the user may be in another session. They do not take the user from
   // there: the fork is kept in the sidebar, and /new says why it opened none.
-  test('a fork or new session queued in a session left for another does not change the screen', async () => {
+  test('a fork, new session or quit queued in a session left for another does not change the screen', async () => {
     const first = new Session({ id: 'queued-first', name: 'Busy', directory: settingsDirectory, model: SESSION_MODEL,
       messages: [{ role: 'user', content: [{ type: 'text', text: 'Busy history' }] }] }).toSnapshot();
     const second = new Session({ id: 'queued-second', name: 'Other', directory: settingsDirectory, model: SESSION_MODEL,
@@ -726,11 +726,11 @@ describe('app workspace startup', () => {
       await window.flush();
       turn = restored.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Work on it' }] });
       await until(() => started, 'the turn to start');
-      for (const command of ['/fork', '/new']) {
+      for (const command of ['/fork', '/new', '/quit']) {
         await window.press(command);
         await window.press('\r');
       }
-      expect(restored.getQueuedMessages().map(message => message.text)).toEqual(['/fork', '/new']);
+      expect(restored.getQueuedMessages().map(message => message.text)).toEqual(['/fork', '/new', '/quit']);
       await window.press('\u001b[1;3B');
       expect(window.screen()).toContain('Other history');
       release();
@@ -739,6 +739,7 @@ describe('app workspace startup', () => {
       await window.flush();
       expect(window.screen()).toContain('Other history');
       expect(window.screen()).toContain('Busy (fork)');
+      expect(window.exited()).toBe(false);
       expect(restored.getSaid('sirus')?.feedback).toMatchObject({ kind: 'error', text: expect.stringContaining('no longer on screen') });
     } finally {
       release();
@@ -1613,6 +1614,26 @@ describe('session ownership in a window', () => {
       window.close();
       serve.mockRestore();
       awake.restore();
+    }
+  });
+
+  // Quitting saves the session it was typed in without the command left in
+  // its input.
+  scenario('/exit quits and saves the session it was typed in without the command in its input', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    saveSessionSnapshots([mine], null);
+    const refresh = holdRefresh();
+    const window = mountApp(directory, mine.id);
+    try {
+      await window.flush();
+      await window.press('/exit');
+      expect(built.get(mine.id)!.at(-1)!.getInputContent()).toBe('/exit');
+      await window.press('\r');
+      await until(() => window.exited(), 'the window to quit');
+      expect(loadSessionSnapshot(mine.id)?.inputContent).toBe('');
+    } finally {
+      window.close();
+      refresh.restore();
     }
   });
 
