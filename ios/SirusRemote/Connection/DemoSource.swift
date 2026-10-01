@@ -13,6 +13,9 @@ import Foundation
     private var weatherWorking = true
     private var sequence = 0
     private var replyTask: Task<Void, Never>?
+    // A command's picker waiting on the user, asked as Sirus asks one: a
+    // question in the conversation it was opened in.
+    private var asking: (session: String, participant: String, picker: Picker)?
 
     init(scene: String) { self.scene = scene }
 
@@ -46,20 +49,9 @@ import Foundation
         case "send":
             let text = (frame.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if let picker = picker(for: text, participant: participant) {
-                result["picker"] = picker
-            } else if text.hasPrefix("/model ") {
-                let model = String(text.dropFirst(7))
-                models[participant] = model
-                result["feedback"] = "Model changed to \(model)."
+                asking = (session, participant, picker)
                 emit(view(session, participant, reset: false))
-            } else if text.hasPrefix("/thinking ") {
-                let thinking = String(text.dropFirst(10))
-                thinkingLevels[participant] = thinking
-                result["feedback"] = "Thinking set to \(thinking)."
-                emit(view(session, participant, reset: false))
-            } else if text.hasPrefix("/permissions ") {
-                permissionMode = text.hasSuffix("auto") ? "auto approve" : "ask for approval"
-                result["feedback"] = "Permissions set to \(permissionMode)."
+            } else if run(text, participant: participant, emit: { said in emit(self.feedback(session, participant, said)) }) {
                 emit(view(session, participant, reset: false))
             } else if !text.isEmpty {
                 if session == "weather" { weatherWorking = true }
@@ -92,6 +84,14 @@ import Foundation
                     }
                 }
             }
+        case "answer" where frame.requestId == Self.commandQuestion:
+            guard let asked = asking else { break }
+            asking = nil
+            if frame.answer?.action == "accept", case .string(let choice)? = frame.answer?.content?["choice"],
+               let item = asked.picker.items.first(where: { $0.command == choice }) {
+                _ = run(item.command, participant: asked.participant, emit: { said in emit(self.feedback(asked.session, asked.participant, said)) })
+            }
+            emit(view(asked.session, asked.participant, reset: false))
         case "approve", "answer":
             let id = frame.requestId ?? ""
             answered.insert(id == "demo-approval" ? "approval" : "question")
@@ -175,6 +175,19 @@ import Foundation
     }
 
     private func requests(_ session: String, _ participant: String) -> [[String: Any]] {
+        if let asking, asking.session == session, asking.participant == participant {
+            // As Sirus asks a picker: one choice, titled by its first heading.
+            let picker = asking.picker
+            return [[
+                "id": Self.commandQuestion, "kind": "question", "requester": participant, "message": picker.command,
+                "fields": [["kind": "choice", "key": "choice", "title": picker.heading ?? picker.command, "required": true, "multiple": false,
+                            "options": picker.items.map { item -> [String: Any] in
+                                var option: [String: Any] = ["value": item.command, "label": item.current ? "\(item.label) (current)" : item.label]
+                                if let description = item.description { option["description"] = description }
+                                return option
+                            }]]
+            ]]
+        }
         guard participant == "sirus" else { return [] }
         if session == "review" && !answered.contains("approval") { return [[
             "id": "demo-approval", "kind": "approval", "requester": "sirus",
@@ -215,26 +228,59 @@ import Foundation
         return []
     }
 
-    private func picker(for text: String, participant: String) -> [String: Any]? {
+    // What a command picker offers: what its items run, under the heading
+    // Sirus titles the question with.
+    private struct Picker {
+        struct Item { let command: String; let label: String; let description: String?; let current: Bool }
+        let command: String
+        let heading: String?
+        let items: [Item]
+    }
+
+    private static let commandQuestion = "demo-command"
+
+    private func picker(for text: String, participant: String) -> Picker? {
         let model = models[participant] ?? ""
         let thinking = thinkingLevels[participant] ?? "high"
         switch text {
-        case "/model": return ["title": "/model", "entries": [
-            ["kind": "heading", "label": "Claude"],
-            ["kind": "item", "label": "Claude Sonnet 5", "description": "Fast, for everyday work", "command": "/model claude-sonnet-5", "current": model == "claude-sonnet-5"],
-            ["kind": "item", "label": "Claude Opus 5.5", "description": "Most capable, slower", "command": "/model claude-opus-5-5", "current": model == "claude-opus-5-5"],
-            ["kind": "heading", "label": "Codex"],
-            ["kind": "item", "label": "gpt-6-sol", "description": "Everyday coding", "command": "/model gpt-6-sol", "current": model == "gpt-6-sol"]
-        ]]
-        case "/thinking": return ["title": "/thinking", "entries": ["off", "low", "medium", "high", "max"].map { level in
-            ["kind": "item", "label": level, "command": "/thinking \(level)", "current": thinking == level] as [String: Any]
-        }]
-        case "/permissions": return ["title": "/permissions", "entries": [
-            ["kind": "item", "label": "Ask for approval", "command": "/permissions ask", "current": permissionMode == "ask for approval"],
-            ["kind": "item", "label": "Auto approve", "command": "/permissions auto", "current": permissionMode == "auto approve"]
-        ]]
+        case "/model": return Picker(command: text, heading: "Claude", items: [
+            .init(command: "/model claude-sonnet-5", label: "Claude Sonnet 5", description: "Fast, for everyday work", current: model == "claude-sonnet-5"),
+            .init(command: "/model claude-opus-5-5", label: "Claude Opus 5.5", description: "Most capable, slower", current: model == "claude-opus-5-5"),
+            .init(command: "/model gpt-6-sol", label: "gpt-6-sol", description: "Everyday coding", current: model == "gpt-6-sol")
+        ])
+        case "/thinking": return Picker(command: text, heading: nil, items: ["off", "low", "medium", "high", "max"].map { level in
+            .init(command: "/thinking \(level)", label: level, description: nil, current: thinking == level)
+        })
+        case "/permissions": return Picker(command: text, heading: nil, items: [
+            .init(command: "/permissions ask", label: "Ask for approval", description: nil, current: permissionMode == "ask for approval"),
+            .init(command: "/permissions auto", label: "Auto approve", description: nil, current: permissionMode == "auto approve")
+        ])
         default: return nil
         }
+    }
+
+    // Runs one of the commands the pickers offer, and says what it came to
+    // as Sirus does, in the conversation; false for any other text.
+    private func run(_ text: String, participant: String, emit said: (String) -> Void) -> Bool {
+        if text.hasPrefix("/model ") {
+            let model = String(text.dropFirst(7))
+            models[participant] = model
+            said("Model changed to \(model).")
+        } else if text.hasPrefix("/thinking ") {
+            let thinking = String(text.dropFirst(10))
+            thinkingLevels[participant] = thinking
+            said("Thinking set to \(thinking).")
+        } else if text.hasPrefix("/permissions ") {
+            permissionMode = text.hasSuffix("auto") ? "auto approve" : "ask for approval"
+            said("Permissions set to \(permissionMode).")
+        } else {
+            return false
+        }
+        return true
+    }
+
+    private func feedback(_ session: String, _ participant: String, _ text: String) -> Data {
+        json(["type": "feedback", "sessionId": session, "participant": participant, "text": text, "failed": false])
     }
 
     private static func row(_ id: String, _ kind: String, _ author: String, _ text: String) -> [String: Any] {

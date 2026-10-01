@@ -78,15 +78,9 @@ private struct Conversation: View {
     // never arrived, so the menu never had a query.
     @FocusState private var composerFocused: Bool
     @State private var completions = Completions()
-    @State private var picker: CommandPicker?
-    @State private var pickerRevision = 0
     @State private var chosenCompletion = 0
     // The caption's command whose picker is on its way.
     @State private var openingCommand: String?
-    // Bumped whenever a picker is put away or another agent is chosen. An
-    // answer to something sent before that opens no picker; what it said is
-    // still shown.
-    @State private var pickerEpoch = 0
     // Where the chrome ends, so the menus can float just above the input
     // and clear of the header without being laid out in either bar: a menu
     // in a bar would grow it and push the transcript up.
@@ -113,10 +107,6 @@ private struct Conversation: View {
         let cursor: Int
     }
 
-    // Where a message or command came from, which decides what its answer
-    // may do to the pickers.
-    private enum Origin { case composer, caption, picker }
-
     private var header: Header? { client.header }
     private var names: Set<String> { Set(header?.participants.map(\.name) ?? [participant]) }
     private var working: Bool {
@@ -131,15 +121,14 @@ private struct Conversation: View {
         client.requests.first.flatMap { $0.kind == .question ? nil : $0 }
     }
     private var showsCompletions: Bool {
-        !completions.items.isEmpty && composerFocused && picker == nil && waitingApproval == nil
+        !completions.items.isEmpty && composerFocused && waitingApproval == nil
     }
-    private var showsMenu: Bool { picker != nil || showsCompletions }
     private var showsStatus: Bool {
         waitingQuestion != nil || client.link != .live || working || status != nil
     }
 
     private var completionQuery: CompletionQuery? {
-        guard composerFocused, picker == nil, waitingApproval == nil, client.link == .live else { return nil }
+        guard composerFocused, waitingApproval == nil, client.link == .live else { return nil }
         let cursor = caret
         let before = String(decoding: draft.utf16.prefix(cursor), as: UTF16.self)
         guard before.contains("/") || before.contains("@") else { return nil }
@@ -173,29 +162,23 @@ private struct Conversation: View {
             .task(id: completionQuery) {
                 #if DEBUG
                 let query = completionQuery.map { "\($0.text)@\($0.cursor)" } ?? "none"
-                let line = "menu query \(query): focused \(composerFocused), picker \(picker != nil), approval \(waitingApproval != nil), live \(client.link == .live), draft \(draft), caret \(caret)"
+                let line = "menu query \(query): focused \(composerFocused), approval \(waitingApproval != nil), live \(client.link == .live), draft \(draft), caret \(caret)"
                 screensLog.notice("\(line, privacy: .public)")
                 #endif
                 await complete(completionQuery)
             }
             .onChange(of: client.requests.first?.id) { _, id in
                 guard id != nil, let request = client.requests.first else { return }
-                // A request needs the user more than a menu does, and
                 // VoiceOver says it arrived wherever focus is.
-                closePicker()
                 let arrival = request.kind == .question ? "asks you something" : "needs your approval"
                 let announcement: String = "\(request.requester) \(arrival)"
                 AccessibilityNotification.Announcement(announcement).post()
-            }
-            .onChange(of: participant) { _, _ in
-                // A picker belongs to the agent it was opened for.
-                closePicker()
             }
             // What a command came to arrives when it ends, whoever typed it.
             .onChange(of: client.said?.number) { _, _ in
                 if let said = client.said, !said.text.isEmpty { show(said.text, failed: said.failed) }
             }
-            .onChange(of: showsMenu, initial: true) { _, shown in menuOpen = shown }
+            .onChange(of: showsCompletions, initial: true) { _, shown in menuOpen = shown }
             .onDisappear {
                 menuOpen = false
                 // Leaving for another session, the one coming in has already
@@ -251,18 +234,14 @@ private struct Conversation: View {
                         // transcript stays where it is; its glass is turned
                         // off too, as the container draws glass itself, and
                         // its animations stop.
-                        .opacity(showsMenu ? 0 : 1)
-                        .allowsHitTesting(!showsMenu)
-                        .symbolEffectsRemoved(showsMenu)
+                        .opacity(showsCompletions ? 0 : 1)
+                        .allowsHitTesting(!showsCompletions)
+                        .symbolEffectsRemoved(showsCompletions)
                 }
                 VStack(spacing: 0) {
                     input
                     ModeCaption(header: header, participant: participant, openingCommand: openingCommand, open: openPicker)
                 }
-                // A picker floats in the input's place, as the TUI's menu
-                // takes the input bar's.
-                .opacity(picker == nil ? 1 : 0)
-                .allowsHitTesting(picker == nil)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { inputHeight = $0 }
             }
         }
@@ -276,17 +255,16 @@ private struct Conversation: View {
         .animation(Motion.settle, value: working || status != nil)
         .animation(Motion.settle, value: client.link)
         // What a menu hides fades in step with the menu coming over it.
-        .animation(motion.panel, value: showsMenu)
+        .animation(motion.panel, value: showsCompletions)
     }
 
-    // A note goes above the bar, unless a picker takes the bottom or the
-    // bar, with a question and the keyboard up, leaves too little room over
-    // it; then it goes under the header.
-    private var noteOnTop: Bool { picker != nil || barHeight > floatingHeight / 2 }
+    // A note goes above the bar, unless the bar, with a question and the
+    // keyboard up, leaves too little room over it; then it goes under the
+    // header.
+    private var noteOnTop: Bool { barHeight > floatingHeight / 2 }
 
     // Glass for what a menu hides: none while it is hidden.
-    private var statusGlass: Glass { showsMenu ? .identity : .regular }
-    private var inputGlass: Glass { picker == nil ? .regular : .identity }
+    private var statusGlass: Glass { showsCompletions ? .identity : .regular }
 
     // Whether Sirus can be reached, over a question that grows out of the
     // status line, or else what the agent is doing. The link stays in view
@@ -330,36 +308,26 @@ private struct Conversation: View {
         if let approval = waitingApproval {
             RequestCard(request: approval, waiting: client.requests.count - 1, client: client, names: names)
                 .id(approval.id)
-                .glassEffect(inputGlass, in: .rect(cornerRadius: 30, style: .continuous))
+                .glassEffect(.regular, in: .rect(cornerRadius: 30, style: .continuous))
                 .glassEffectID("input", in: glass)
         } else {
             Composer(client: client, sessionId: sessionId, participant: participant, working: working,
                      draft: $draft, selection: $selection,
                      focus: $composerFocused,
-                     send: { try await send($0, from: .composer) },
+                     send: { try await send($0) },
                      notify: notify)
-                .glassEffect(inputGlass, in: .rect(cornerRadius: 23, style: .continuous))
+                .glassEffect(.regular, in: .rect(cornerRadius: 23, style: .continuous))
                 .glassEffectID("input", in: glass)
         }
     }
 
-    // What floats over the conversation without being laid out in it: a
-    // command's picker in the input's place, over a scrim that closes it;
-    // the `/` and `@` completions just above the input; and a note above the
-    // whole bar, or under the header while a picker takes the bottom.
-    // The menus rise from the input's place and sink back into it; the
-    // scrim behind a picker only fades.
+    // What floats over the conversation without being laid out in it: the
+    // `/` and `@` completions just above the input, and a note above the
+    // whole bar, or under the header where the bar leaves too little room.
+    // The menu rises from the input's place and sinks back into it. A
+    // command's picker is a question Sirus asks, shown as the agents' are.
     private var floating: some View {
         ZStack(alignment: .bottom) {
-            if picker != nil {
-                Color.black.opacity(0.32)
-                    .ignoresSafeArea()
-                    .contentShape(Rectangle())
-                    .onTapGesture { closePicker() }
-                    .accessibilityLabel("Close Menu")
-                    .accessibilityAddTraits(.isButton)
-                    .transition(.opacity)
-            }
             if let note, !showsCompletions {
                 NoteToast(note: note) { notify(nil) }
                     .padding(.horizontal, 24)
@@ -369,20 +337,7 @@ private struct Conversation: View {
                     // Out from the bar it sits on, or down from the header.
                     .transition(motion.note(from: noteOnTop ? .top : .bottom))
             }
-            if let picker {
-                // The card slides up from the bottom edge, through the
-                // input's place, and back down when put away. A picker that
-                // opens the next one stays put and cross-fades to it, as
-                // only the card inside this place is new, not the place.
-                ZStack(alignment: .bottom) {
-                    PickerCard(picker: picker, dismiss: closePicker, run: { try await send($0, from: .picker) })
-                        .id(pickerRevision)
-                        .transition(.opacity)
-                }
-                .padding(.horizontal, 12)
-                .padding(.top, headerHeight + 12)
-                .transition(motion.sheet)
-            } else if showsCompletions {
+            if showsCompletions {
                 // Up from the foot of the input to just above it.
                 CompletionMenu(items: completions.items, choose: chooseCompletion)
                     .padding(.horizontal, 12)
@@ -393,11 +348,8 @@ private struct Conversation: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .bottom)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { floatingHeight = $0 }
-        // A picker opening or closing moves on the panel spring, which wins
-        // over the cross-fade when both change at once. The menu's rows
-        // follow the draft without animating, so typing never waits on them.
-        .animation(motion.panel, value: picker == nil)
-        .animation(Motion.fade, value: pickerRevision)
+        // The menu's rows follow the draft without animating, so typing
+        // never waits on them.
         .animation(motion.panel, value: showsCompletions)
         .animation(motion.snap, value: note)
     }
@@ -446,14 +398,14 @@ private struct Conversation: View {
         chosenCompletion += 1
     }
 
-    // A tap on the caption: its command opens a picker rather than running.
-    // The chip lets go after a while even if Sirus never answers, so the
-    // caption can't stay stuck.
+    // A tap on the caption: its command opens its picker, which Sirus asks
+    // as a question. The chip lets go after a while even if Sirus never
+    // answers, so the caption can't stay stuck.
     private func openPicker(_ command: String) {
         guard openingCommand == nil else { return }
         openingCommand = command
         Task {
-            do { try await send(command, from: .caption) }
+            do { try await send(command) }
             catch { show(error.localizedDescription, failed: true) }
             if openingCommand == command { openingCommand = nil }
         }
@@ -463,36 +415,14 @@ private struct Conversation: View {
         }
     }
 
-    private func closePicker() {
-        pickerEpoch += 1
-        picker = nil
-    }
-
     // Sends a message or command to the agent and applies what comes back:
-    // a picker to open, text held back behind it, and what Sirus said. A
-    // picker's entry that ran closes it. If a picker was put away or another
-    // agent chosen meanwhile, no picker opens and held-back text only
-    // returns to an empty composer. Failures are thrown to whoever sent,
-    // except that a picker already gone can't show one, so it is shown here.
-    private func send(_ text: String, from origin: Origin) async throws {
-        let epoch = pickerEpoch
-        let result: ResultFrame
-        do {
-            result = try await client.send(text, sessionId: sessionId, participant: participant)
-        } catch {
-            if origin == .picker, epoch != pickerEpoch { show(error.localizedDescription, failed: true) }
-            throw error
-        }
-        let current = epoch == pickerEpoch
-        if current, let next = result.picker {
-            pickerRevision += 1
-            picker = next
-            // The picker wants the room the keyboard takes.
-            dismissKeyboard()
-        } else if current, origin == .picker {
-            picker = nil
-        }
-        if let restored = result.draft, current || draft.isEmpty {
+    // text held back, as what a line has for the agents is while the picker
+    // of a command in it is open, and what Sirus said. What a command asks,
+    // its picker included, comes as a question. Failures are thrown to
+    // whoever sent.
+    private func send(_ text: String) async throws {
+        let result = try await client.send(text, sessionId: sessionId, participant: participant)
+        if let restored = result.draft {
             draft = restored
             selection = TextSelection(range: draft.endIndex..<draft.endIndex)
         }
@@ -518,7 +448,7 @@ private struct Conversation: View {
         }
         if let command { openPicker(command) }
         if let message {
-            do { try await send(message, from: .composer) } catch { show(error.localizedDescription, failed: true) }
+            do { try await send(message) } catch { show(error.localizedDescription, failed: true) }
         }
     }
     #endif

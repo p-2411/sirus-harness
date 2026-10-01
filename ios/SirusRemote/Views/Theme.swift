@@ -37,8 +37,8 @@ extension Font {
 }
 
 // How things move, kept in one place so the whole app moves one way. Glass
-// that travels (the sidebar, a menu, a picker, a card taking the input's
-// place) springs on one curve with little bounce, as a large surface should
+// that travels (the sidebar, a menu, a card taking the input's place)
+// springs on one curve with little bounce, as a large surface should
 // land rather than wobble; small controls take a quicker spring with a
 // touch more give; what changes in place eases without overshooting; what
 // only appears or goes, fades. Each thing comes from where it belongs, the
@@ -52,8 +52,8 @@ extension Font {
 struct Motion {
     var reduced = false
 
-    // Glass that travels: the sidebar opening, a menu or picker rising, a
-    // card taking the input's place, the rail stepping aside.
+    // Glass that travels: the sidebar opening, a menu rising, a card taking
+    // the input's place, the rail stepping aside.
     var panel: Animation { reduced ? Self.fade : .spring(duration: 0.45, bounce: 0.16) }
     // A small thing changing state or place: the tabs' thumb, send turning
     // into stop, a note, the jump to the latest message.
@@ -62,8 +62,8 @@ struct Motion {
     // Content changing in place: a row opening, a line appearing or going,
     // the rail taking the marks that fit.
     static var settle: Animation { .smooth(duration: 0.28) }
-    // What fades rather than moves: a control's tint, one screen or picker
-    // giving way to the next, and whatever Reduce Motion keeps still.
+    // What fades rather than moves: a control's tint, one screen giving way
+    // to the next, and whatever Reduce Motion keeps still.
     static var fade: Animation { .easeInOut(duration: 0.22) }
     // A row darkening under the finger, at once; it lets go on `fade`.
     static var press: Animation { .easeOut(duration: 0.12) }
@@ -75,13 +75,6 @@ struct Motion {
     func menu(rising distance: CGFloat) -> AnyTransition {
         if reduced { return .opacity }
         return .offset(y: distance).combined(with: .opacity)
-    }
-
-    // A picker sliding up from the bottom edge, through the input's place,
-    // as a sheet does: solid all the way, over a scrim that only fades.
-    var sheet: AnyTransition {
-        if reduced { return .opacity }
-        return .move(edge: .bottom)
     }
 
     // A note slipping in a little way from the edge it keeps to.
