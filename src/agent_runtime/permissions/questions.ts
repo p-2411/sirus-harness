@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import type { CreateElicitationRequest, CreateElicitationResponse } from '@agentclientprotocol/sdk';
 import { QUESTION_CANCELLED, QUESTION_DECLINED } from '../runtime/runtime';
 import type { PermissionContext } from './policy';
-import { userRequestQueue, type Requester } from './approvals';
+import { pendingApprovals, userRequestQueue, type ApprovalRequest, type Requester } from './approvals';
 import type { CommandMenuEntry } from '../../commands/types';
 
 // Questions an agent puts to the user: Claude's AskUserQuestion, Codex's
@@ -69,6 +69,20 @@ export const subscribeQuestions = questions.subscribe;
 export const getQuestionsVersion = questions.version;
 export const pendingQuestions = questions.pending;
 export const resolveQuestion = questions.resolve;
+
+// Whether a question is an agent asking the user. One of Sirus's commands
+// asks (`prompt`) for the answer to what the user just did, as a picker they
+// opened, and that is not the agent needing them.
+export function isAgentQuestion(request: QuestionRequest): boolean {
+  return !request.prompt;
+}
+
+// What the agents are waiting on the user for: every approval, and every
+// question of theirs. This alone marks an agent or a session as needing the
+// user, on every device, and is what notifies.
+export function agentRequests(sessionId?: string): (ApprovalRequest | QuestionRequest)[] {
+  return [...pendingApprovals(sessionId), ...questions.pending(sessionId).filter(isAgentQuestion)];
+}
 
 // A question Sirus puts to the user for one of its commands, whichever device
 // answers it: the answer, null once the signal ends it, and a way to change

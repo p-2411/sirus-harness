@@ -43,7 +43,9 @@ import {
   type Requester,
 } from '../../agent_runtime/permissions/approvals';
 import {
+  agentRequests,
   getQuestionsVersion,
+  isAgentQuestion,
   pendingQuestions,
   resolveQuestion,
   subscribeQuestions,
@@ -468,12 +470,10 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
   useSyncExternalStore(subscribePermissions, getPermissionsVersion);
   // A question an agent asks waits behind the approvals.
   useSyncExternalStore(subscribeQuestions, getQuestionsVersion);
-  const allApprovals = pendingApprovals(currSession.getId());
-  const allQuestions = pendingQuestions(currSession.getId());
-  const approvals = allApprovals.filter(request => belongsToSelected(request.requester));
-  const questions = allQuestions.filter(request => belongsToSelected(request.requester));
+  const approvals = pendingApprovals(currSession.getId()).filter(request => belongsToSelected(request.requester));
+  const questions = pendingQuestions(currSession.getId()).filter(request => belongsToSelected(request.requester));
   const activity = new Map<string, AgentActivity>(participants.map(participant => {
-    const needsAttention = [...allApprovals, ...allQuestions].some(({ requester }) =>
+    const needsAttention = agentRequests(currSession.getId()).some(({ requester }) =>
       'participant' in requester ? requester.participant === participant.name
         : currSession.getWorkers().find(worker => worker.id === requester.subagent)?.owner === participant.name);
     const working = currSession.isParticipantWorking(participant.name) || currSession.hasWorkingWorkers(participant.name);
@@ -671,7 +671,7 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
           reply={currSession.getActiveReply(selected)}
           directory={currSession.getDirectory()}
           awaitingApproval={approvals.length > 0}
-          awaitingAnswer={questions.length > 0}
+          awaitingAnswer={questions.some(isAgentQuestion)}
           compacting={currSession.isCompacting(selected)}
           running={currSession.getTask(selected)}
           startedAt={currSession.getTurnStartedAt(selected)}

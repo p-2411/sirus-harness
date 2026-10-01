@@ -4,7 +4,7 @@ import type { TurnOutcome } from '../agent_runtime/agent';
 import { keyOf } from '../agent_runtime/session/roster';
 import { DEFAULT_PARTICIPANT, textOf, type SubagentStatus } from '../agent_runtime/types';
 import { pendingApprovals, subscribePermissions } from '../agent_runtime/permissions/approvals';
-import { pendingQuestions, subscribeQuestions } from '../agent_runtime/permissions/questions';
+import { isAgentQuestion, pendingQuestions, subscribeQuestions } from '../agent_runtime/permissions/questions';
 import { listAllSubagents, subscribeSubagents } from '../agent_runtime/tools/subagents';
 import { workerName } from '../agent_runtime/tools/subagents/report';
 import { approvalAction } from './chat/ApprovalPrompt';
@@ -90,8 +90,7 @@ function subscribeQuestionNotifications(getSessions: () => readonly Session[], s
   return subscribeQuestions(() => {
     const current = pendingQuestions();
     for (const request of current) {
-      // What a command asks is the answer to what the user just did.
-      if (seen.has(request.id) || request.prompt) continue;
+      if (seen.has(request.id) || !isAgentQuestion(request)) continue;
       const session = getSessions().find(candidate => candidate.getId() === request.sessionId);
       const title = `Sirus · ${session?.getName() ?? 'question'}`;
       const body = `${titleText(questionTitle(request))}: ${firstLine(questionText(request, request.fields[0]).question)}`;

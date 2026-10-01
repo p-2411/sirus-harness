@@ -19,9 +19,9 @@ import {
 } from '../../src/frontend/interaction/selection';
 import { pressAt, releaseAt } from '../../src/frontend/interaction/clickable';
 import { toolCallBlockFrom } from '../../src/agent_runtime/runtime/runtime';
-import { viewOf } from '../../src/remote/view';
+import { sessionEntry, viewOf } from '../../src/remote/view';
 import { submit } from '../../src/input';
-import { pendingQuestions } from '../../src/agent_runtime/permissions/questions';
+import { askQuestion, pendingQuestions } from '../../src/agent_runtime/permissions/questions';
 import { asSignedIn, bindScriptedRuntime, signInToVendors, unbindRuntime } from '../support/runtime';
 import * as updater from '../../src/updater';
 
@@ -162,6 +162,54 @@ test('a picker a command typed on the phone opens is answered in the terminal', 
     await session.dispose();
   }
 });
+
+// A picker the user just opened is not the agent asking for them: its tab,
+// the session's mark and the phone's keep showing the turn, and only a
+// question of the agent's own marks it as needing the user.
+test('a command picker opened mid-turn leaves the agent working, not asking', async () => {
+  const model = 'test-chat-picker-attention';
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  bindScriptedRuntime(model, async (_input, emit) => { await gate; emit({ type: 'text', text: 'Done.' }); });
+  const session = new Session({ model, permissionMode: 'auto' });
+  session.addParticipant('peer', model);
+  const turn = session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Work' }] }).catch(() => {});
+  const chat = mountChat(session);
+  const asked = new AbortController();
+  try {
+    await chat.flush();
+    submit(session, 'sirus', { text: '/permissions' });
+    await chat.flush();
+    expect(chat.frame()).toContain('enter to select');
+    expect(chat.frame().split('\n')[0]).not.toContain('sirus!');
+    expect(chat.frame()).not.toContain('waiting for your answer');
+    const view = viewOf(session, 'sirus');
+    expect(view.header.participants.find(agent => agent.name === 'sirus')!.needsYou).toBe(false);
+    expect(view.header.status?.thought).not.toBe('waiting for your answer');
+    expect(sessionEntry(session).needsYou).toBe(false);
+    // The agent's own question does mark it.
+    void askAgentQuestion(session, 'peer', asked.signal);
+    await chat.flush();
+    expect(chat.frame().split('\n')[0]).toContain('peer!');
+    expect(viewOf(session, 'sirus').header.participants.find(agent => agent.name === 'peer')!.needsYou).toBe(true);
+    expect(sessionEntry(session).needsYou).toBe(true);
+  } finally {
+    asked.abort();
+    release();
+    await turn;
+    await chat.unmount();
+    await session.dispose();
+    unbindRuntime(model);
+  }
+});
+
+// A question as an agent asks one: no command prompt of Sirus's.
+function askAgentQuestion(session: Session, participant: string, signal: AbortSignal) {
+  return askQuestion({
+    sessionId: session.getId(), requester: { participant }, message: 'Which file?',
+    fields: [{ kind: 'text', key: 'file', title: 'Which file?', required: true, secret: false }],
+  }, signal).answer;
+}
 
 test('the status row shows the default model immediately and updates when changed', async () => {
   // Signed in: an empty session is not left on a model of a vendor signed out.
