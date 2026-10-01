@@ -263,6 +263,25 @@ test('a queued command asking once its turn comes marks the session as needing y
   }
 });
 
+// Stop on an agent (Esc, the phone's Stop) ends a command of its that waits
+// on the user's answer as well, so a confirmation left open does not go on
+// holding the session.
+test('stopping an agent puts away the confirmation its command is waiting on', async () => {
+  const session = new Session({ permissionMode: 'auto' });
+  try {
+    submit(session, 'sirus', { text: '/delete' }, { window: { deleteSession: () => {} } });
+    expect(pendingQuestions(session.getId())).toHaveLength(1);
+    expect(session.canRun('session', 'sirus')).toBe(false);
+    expect(session.cancelParticipant('sirus')).toBe(true);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(pendingQuestions(session.getId())).toEqual([]);
+    expect(session.canRun('session', 'sirus')).toBe(true);
+  } finally {
+    for (const request of pendingQuestions(session.getId())) resolveQuestion(request.id, { action: 'decline' });
+    await session.dispose();
+  }
+});
+
 // A command running for the user is the session at work, as a turn is: the
 // agent's tab, the sidebar's spinner and the phone's list all show it, and
 // the Mac is kept awake for it, until it waits on the user's answer.

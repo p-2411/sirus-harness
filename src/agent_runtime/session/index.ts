@@ -953,7 +953,8 @@ export class Session {
 
   // Stops one participant's turn, and whatever is waiting to start one for
   // it: a send still taking its checkpoint, a steer; and a command the
-  // session runs for it. Its peers carry on, their replies still reach
+  // session runs for it, one waiting on the user's answer too, whose
+  // question is put away. Its peers carry on, their replies still reach
   // whoever they mention, and the session stays working until they are done.
   // A peer that mentions the participant later wakes it as it would any idle
   // one. Its workers keep working, as with `cancel`. A participant with
@@ -961,9 +962,7 @@ export class Session {
   // left as it is, whatever its peers are doing: false.
   cancelParticipant(participantName: string): boolean {
     const agent = this.roster.require(participantName);
-    // Work waiting on the user's answer ends with the answer, or with the
-    // question put away.
-    const tasks = [...this.tasks].filter(task => task.agent === agent && task.asking === 0);
+    const tasks = [...this.tasks].filter(task => task.agent === agent);
     const working = agent.busy || this.starting.has(agent);
     if (!working && tasks.length === 0) return false;
     if (working) agent.cancel();
