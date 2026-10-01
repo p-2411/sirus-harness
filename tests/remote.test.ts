@@ -222,6 +222,18 @@ describe('the phone', () => {
     expect(opened).toEqual(['left-serving']);
   });
 
+  // Nothing runs in a session no window holds, so the phone's Stop has
+  // nothing to stop there, and opens nothing.
+  test('Stop on a session with /rc on that no window holds opens nothing', async () => {
+    const snapshot = new Session({ id: 'left-idle', name: 'Left idle', model, remote: true }).toSnapshot();
+    const opened: string[] = [];
+    syncRemoteSessions([], () => {}, { listed: [new SavedSession(snapshot, null)], open: async id => { opened.push(id); return null; } });
+    await until(() => remoteAddress() !== null, 'the listener to start');
+    const connected = await phone();
+    expect(await connected.request({ type: 'cancel', sessionId: 'left-idle', participant: 'sirus' })).toMatchObject({ ok: true });
+    expect(opened).toEqual([]);
+  });
+
   // While remote control cannot listen, each time the window hands over what
   // it serves it tries again, and a failure that has not changed is not said
   // again over whatever was said since. Here every port it may use is taken.

@@ -297,12 +297,17 @@ async function sendText(session: Session, participant: string, text: string): Pr
   return submission.kept ? { draft: submission.kept } : {};
 }
 
+// Whether the phone names a session serving /rc that nobody holds.
+function isListed(id: unknown): boolean {
+  return listedSessions().some(listing => listing.getId() === id);
+}
+
 // The session the phone names: one this window holds, or one serving /rc
 // that nobody holds, opened here on the spot.
 async function remoteSession(id: unknown): Promise<Session> {
   const session = typeof id === 'string' ? sessions.get(id) : undefined;
   if (session?.isRemote()) return session;
-  if (!session && listedSessions().some(listing => listing.getId() === id)) {
+  if (isListed(id)) {
     const opened = await unheld.open(id as string);
     if (opened?.isRemote()) return opened;
     throw new Error('That session could not be opened here: another Sirus window may have it open.');
@@ -354,6 +359,9 @@ async function handle(socket: Socket, frame: Frame): Promise<void> {
         break;
       }
       case 'cancel': {
+        // Nothing runs in a session nobody holds: Stop has nothing to stop
+        // there, and opens nothing.
+        if (isListed(frame.sessionId)) break;
         const session = await remoteSession(frame.sessionId);
         // Stop ends the agent the phone is showing and no other. A phone
         // build from before Stop named its agent gets the one it has open.
