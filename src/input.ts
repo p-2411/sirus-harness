@@ -135,32 +135,16 @@ function commandTarget(session: Session, participant: string, args: readonly str
   return session.getParticipants().find(agent => keyOf(agent.name) === named)?.name ?? participant;
 }
 
-// A command's picker, built once and handed on: its menu, and what stops
-// the menu loading once the picker is put away. Null when the command has
-// none for these arguments.
-interface Picker {
-  menu: NonNullable<CommandMenuResult>;
-  loading: AbortController;
-}
-
-function pickerOf(session: Session, participant: string, name: string, args: readonly string[]): Picker | null {
-  const loading = new AbortController();
-  const menu = commandMenu(name, args, session, loading.signal, participant);
-  return menu ? { menu, loading } : null;
-}
-
-// Whether a command can start now: it runs, it waits for what it waits for,
-// or its picker opens, whatever the agents are doing, since a picker only
-// reads them; what is chosen in it waits its turn. The picker, built to
-// tell, is handed on to open. A command whose picker cannot be built runs,
-// to fail as it starts and say why.
-function startsNow(session: Session, participant: string, command: Command): 'runs' | 'waits' | Picker {
+// Whether a command can start now. Its picker opens whatever the agents are
+// doing, since a picker only reads them; what is chosen in it waits its turn.
+function runsNow(session: Session, participant: string, command: Command): boolean {
   const { scope, agent } = waitsFor(session, participant, command);
-  if (session.canRun(scope, agent)) return 'runs';
+  if (session.canRun(scope, agent)) return true;
   try {
-    return pickerOf(session, participant, command.name, commandArgs(command.name, command.args, participant)) ?? 'waits';
+    return commandMenu(command.name, commandArgs(command.name, command.args, participant), session, undefined, participant) !== null;
   } catch {
-    return 'runs';
+    // It fails as it starts, and says why.
+    return true;
   }
 }
 
@@ -173,21 +157,13 @@ type CommandsStart = 'ran' | 'failed' | 'menu' | 'queued';
 // of them can start now; else every one waits in the queue. What follows a
 // command still running waits its turn there too.
 function startCommands(session: Session, participant: string, commands: readonly Command[], window: WindowCapabilities): CommandsStart {
-  const starts = commands.map(command => startsNow(session, participant, command));
-  // A picker built to tell, and not opened, stops loading.
-  const unused = (from: number) => {
-    for (const start of starts.slice(from)) if (typeof start === 'object') start.loading.abort(new TurnCancelledError());
-  };
-  if (starts.includes('waits')) {
-    unused(0);
+  if (commands.some(command => !runsNow(session, participant, command))) {
     for (const command of commands) queueCommand(session, participant, command, window);
     return 'queued';
   }
   for (const [index, command] of commands.entries()) {
-    const start = starts[index];
-    const outcome = startCommand(session, participant, command, window, false, typeof start === 'object' ? start : undefined);
+    const outcome = startCommand(session, participant, command, window, false);
     if (outcome === 'ran') continue;
-    unused(index + 1);
     if (outcome !== 'running') return outcome;
     for (const rest of commands.slice(index + 1)) queueCommand(session, participant, rest, window);
     return 'queued';
@@ -217,28 +193,27 @@ function queueCommand(session: Session, participant: string, command: Command, w
 type CommandStart = 'ran' | 'failed' | 'menu' | 'running';
 
 // Starts one of Sirus's commands as the session's work: its picker when it
-// has one for these arguments (the one `startsNow` built, when it did), else
-// the command. What it says goes to the conversation it was typed in.
-// `deferred` when it starts later than it was typed, so that what it asks
-// marks it as needing the user (see `needsUser`).
-function startCommand(session: Session, participant: string, command: Command, window: WindowCapabilities, deferred: boolean,
-  built?: Picker): CommandStart {
+// has one for these arguments, else the command. What it says goes to the
+// conversation it was typed in. `deferred` when it starts later than it was
+// typed, so that what it asks marks it as needing the user (see `needsUser`).
+function startCommand(session: Session, participant: string, command: Command, window: WindowCapabilities, deferred: boolean): CommandStart {
   const { name, text } = command;
   const args = commandArgs(name, command.args, participant);
   const say = (feedback: Feedback) => session.say(participant, feedback);
   // Args may carry a secret (see `pick`): never let it reach a menu label.
-  let picker: Picker | null;
+  const loading = new AbortController();
+  let menu: CommandMenuResult;
   try {
-    picker = built ?? pickerOf(session, participant, name, args);
+    menu = commandMenu(name, args, session, loading.signal, participant);
   } catch (error) {
     say({ kind: 'error', text: errorMessage(error) });
     return 'failed';
   }
-  if (picker) {
-    const { menu, loading } = picker;
+  if (menu) {
+    const entries = menu;
     // A picker only reads the session, so it holds nothing; a menu still
     // loading stops loading once the picker is put away.
-    session.runTask(participant, text, 'nothing', task => pick(session, participant, name, menu, window, task, deferred)
+    session.runTask(participant, text, 'nothing', task => pick(session, participant, name, entries, window, task, deferred)
       .finally(() => loading.abort(new TurnCancelledError())));
     return 'menu';
   }
