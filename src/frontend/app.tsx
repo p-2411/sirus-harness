@@ -24,7 +24,7 @@ import {
 import { SessionSaves } from "../persistence/sessionSaves";
 import { UNREADABLE } from "../persistence/atomicJson";
 import {
-  claimSession, claimsNotKeptNotice, foreignOwners, foreignOwnersInBackground, forgetSession, openElsewhere, ownerUnknown,
+  PHONE_SERVER, claimSession, claimsNotKeptNotice, foreignOwners, foreignOwnersInBackground, forgetSession, openElsewhere, ownerUnknown,
   releaseAllSessions, releaseSession,
   watchClaimsKept, type SessionOwner,
   type UnknownOwner,
@@ -380,9 +380,13 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   // is running has /rc on in its file, and this window must not serve it too.
   const processSessions = useMemo(() => [...sessions, draftSession], [sessions, draftSession]);
   // The sessions serving /rc that no running window holds: the phone reaches
-  // them through this window, which opens one when the phone does.
+  // them through one window, the one with the phone's claim (`PHONE_SERVER`),
+  // which opens one when the phone does. While another running window has
+  // that claim, as the last look found, this one leaves them to it; once that
+  // window has gone, the next look lets this one claim it.
   const unheldForPhone = useMemo(() => saved.filter(item => item.isRemote() && !item.getProblem() && !ownedElsewhere.has(item.getId())),
     [saved, ownedElsewhere]);
+  const servesPhone = () => unheldForPhone.length > 0 && !ownedElsewhere.has(PHONE_SERVER) && claimSession(PHONE_SERVER) === null;
   useNotifications(processSessions);
   // One watcher, handed the current list, so that opening a session does not
   // restart the `caffeinate` a working one needs.
@@ -395,7 +399,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   // Remote control serves whichever of them have /rc on, and the ones
   // nobody holds, and opens the phone at the session and agent on screen here.
   useEffect(() => syncRemoteSessions(processSessions, setStorageNotice, {
-    listed: unheldForPhone,
+    listed: servesPhone() ? unheldForPhone : [],
     open: id => {
       const listing = currentWorkspace.current.saved.find(item => item.getId() === id);
       return listing ? open(listing, false) : Promise.resolve(heldSession(id));

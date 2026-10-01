@@ -25,7 +25,7 @@ protocol is in `docs/superpowers/specs/2026-09-28-remote-control-design.md`.
    scan the QR code it shows with the Camera. You can also type the Mac's
    Tailscale name (for example `mac.tailnet.ts.net`) into the app.
    A session keeps `/rc` on in its file: after the window that turned it on
-   has closed, any Sirus window still running lists it, and opens it when the
+   has closed, one Sirus window still running lists it, and opens it when the
    phone does.
 
 Approval notifications carry a button for each of Allow, Always Allow and

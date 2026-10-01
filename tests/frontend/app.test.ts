@@ -26,7 +26,7 @@ import {
   SavedSession, deleteSessionSnapshot, loadSavedSessions, loadSessionRevision, loadSessionSnapshot, loadSessionSnapshots, saveSessionSnapshot,
   saveSessionSnapshots,
 } from '../../src/persistence/sessions';
-import { foreignOwner, holdsSession } from '../../src/persistence/sessionOwners';
+import { PHONE_SERVER, foreignOwner, holdsSession } from '../../src/persistence/sessionOwners';
 import * as sessionOwners from '../../src/persistence/sessionOwners';
 import * as processStart from '../../src/persistence/processStart';
 import * as remote from '../../src/remote';
@@ -1436,7 +1436,7 @@ describe('session ownership in a window', () => {
   });
 
   // A session serving /rc that no window has open is the phone's to reach
-  // through whichever window is running, which opens it when the phone does;
+  // through a window that is running, which opens it when the phone does;
   // nothing claims it at startup.
   scenario('hands the phone the sessions it owns, and lists the ones serving /rc that nobody has open', async () => {
     const plain = snapshotOf('plain', 'Plain');
@@ -1478,6 +1478,36 @@ describe('session ownership in a window', () => {
       window.close();
       serve.mockRestore();
       awake.mockRestore();
+    }
+  });
+
+  // However many windows run, one serves the phone the sessions nobody has
+  // open, so it lists each once and only one window listens for it: the one
+  // with the phone's claim, until it has gone and another takes it over.
+  scenario('lists the sessions serving /rc that nobody has open only while no other running window serves the phone', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    const left = snapshotOf('left', 'Left serving', { remote: true });
+    saveSessionSnapshots([mine, left], null);
+    const server = await otherWindow(PHONE_SERVER, directory);
+    const refresh = holdRefresh();
+    const serve = spyOn(remote, 'syncRemoteSessions').mockImplementation(() => () => {});
+    const window = mountApp(directory, mine.id);
+    const listedIds = () => (serve.mock.calls.at(-1)![2] as remote.UnheldSessions).listed.map(session => session.getId());
+    try {
+      await window.flush();
+      expect(listedIds()).toEqual([]);
+      expect(holdsSession(PHONE_SERVER)).toBe(false);
+      // The window serving the phone is gone: this one takes over.
+      await crash(server);
+      await refresh.look();
+      await window.flush();
+      expect(listedIds()).toEqual(['left']);
+      expect(claimFromAnotherWindow(PHONE_SERVER, directory)).toMatchObject({ pid: process.pid });
+    } finally {
+      server.kill();
+      window.close();
+      serve.mockRestore();
+      refresh.restore();
     }
   });
 

@@ -13,9 +13,10 @@ import { listedEntry, sessionEntry, viewOf } from './view';
 import type { SavedSession } from '../persistence/sessions';
 
 // Remote control: the sessions with /rc on, served to the phone over
-// Tailscale: the ones this process holds, and the ones no running window
-// holds, which it opens when the phone does, so that a session is out of the
-// phone's reach only while no Sirus window runs. One listener per process, on the Mac's own Tailscale
+// Tailscale: the ones this process holds, and, in the one window with the
+// phone's claim (`PHONE_SERVER`), the ones no running window holds, which it
+// opens when the phone does, so that a session is out of the phone's reach
+// only while no Sirus window runs. One listener per process, on the Mac's own Tailscale
 // address, never 0.0.0.0; a peer is let in only when Tailscale says its
 // device belongs to the same user as this Mac. Everything else is protocol
 // v1, as `docs/superpowers/specs/2026-09-28-remote-control-design.md` has it:

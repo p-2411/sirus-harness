@@ -717,7 +717,12 @@ reaching one has the window open it on the spot (`open` with nothing put on scre
 and a read like any other, and it runs there from then on. So a session serving `/rc` is out
 of the phone's reach only while no Sirus window runs, and nothing claims one at startup: the
 first window the phone reaches it through opens it, and another window lists it no longer
-once its refresh finds it owned.
+once its refresh finds it owned. Only one window is handed them: the one holding the phone's
+claim (`PHONE_SERVER` in `sessionOwners`), a claim like a session's under an id no session
+has, which a window makes while there are such sessions and no other running window has it.
+So however many windows run, each such session is listed once and one window listens for
+it; when that window goes, the next refresh elsewhere takes the claim over. A window still
+serves the `/rc` sessions it holds itself.
 
 A session another window owns is not claimed when it is selected. It is shown as a view: a
 `Session` built from its file, read live (its open tool calls are shown as still going,

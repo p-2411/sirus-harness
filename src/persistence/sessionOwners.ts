@@ -38,6 +38,13 @@ import { describeProcesses, describeProcessesInBackground, processExists, type P
 // (`claimSession` again), and `saveSessionSnapshot` refuses when the newest
 // claim is another running window's whatever this one believes.
 
+// The claim of the one window that serves the phone the sessions with /rc on
+// that no window holds (see `src/remote`), made and taken over as a session's
+// is, under an id no session has (theirs are UUIDs): of any number of running
+// windows exactly one has it, and once that one has gone the next to claim it
+// does.
+export const PHONE_SERVER = 'phone-server';
+
 // One window, as another window can recognise it: the pid, and when that
 // process started (see `processStart.ts`), since a pid names a process only
 // while it runs. Once it is gone the system hands the number to another, and a
