@@ -80,26 +80,28 @@ export function submit(session: Session, participant: string, typed: Typed, opti
   const draft = splitDraft(session, text, participant, content);
   const hasPrompt = Boolean(draft.prompt || images.length);
   const taken: Submission = { sent: Promise.resolve() };
-  const queueRest = (commands: readonly PromptCommand[]): Submission => {
-    for (const command of commands) queueCommand(session, participant, command, window);
+  // What the line has for the agents waits behind its commands.
+  const queueRest = (): Submission => {
     const shownIn = hasPrompt ? queuePrompt(session, participant, draft.prompt, images, draft.promptBlocks) : undefined;
     return { ...taken, ...(shownIn ? { shownIn } : {}) };
   };
   if (options.now && (session.getQueuedMessageCount() > 0 || !session.canRun('session', participant))) {
-    const queued = queueRest(draft.commands);
+    for (const command of draft.commands) queueCommand(session, participant, command, window);
+    const queued = queueRest();
     void session.deliverQueuedMessages();
     return queued;
   }
-  if (draft.commands.some(command => !runsNow(session, participant, command))) return queueRest(draft.commands);
-  for (const [index, command] of draft.commands.entries()) {
-    const outcome = startCommand(session, participant, command.name, command.args, window, command.text);
-    if (outcome === 'failed') return { ...taken, ...(hasPrompt ? { kept: text } : {}) };
-    if (outcome === 'menu') return { ...taken, ...(hasPrompt ? { kept: draft.prompt } : {}) };
-    // What follows it in the line waits its turn in the queue.
-    if (outcome === 'running') return queueRest(draft.commands.slice(index + 1));
-  }
+  const started = startCommands(session, participant, draft.commands, window);
+  if (started === 'failed') return { ...taken, ...(hasPrompt ? { kept: text } : {}) };
+  if (started === 'menu') return { ...taken, ...(hasPrompt ? { kept: draft.prompt } : {}) };
+  if (started === 'queued') return queueRest();
   return hasPrompt ? submitPrompt(session, participant, draft.prompt, images, draft.promptBlocks) : taken;
 }
+
+// One of Sirus's commands as the session runs it: its name, its arguments
+// as typed, and the line it is shown as, which a secret given as its last
+// argument (see `pick`) is never part of.
+type Command = Pick<PromptCommand, 'name' | 'text'> & { args: readonly string[] };
 
 // A draft read into Sirus's own commands, wherever they are written, and
 // what is left of it for the agents (see splitPrompt).
@@ -133,25 +135,72 @@ function commandTarget(session: Session, participant: string, args: readonly str
   return session.getParticipants().find(agent => keyOf(agent.name) === named)?.name ?? participant;
 }
 
-// Whether a command can start now. Its picker opens whatever the agents are
-// doing, since a picker only reads them; what is chosen in it waits its turn.
-function runsNow(session: Session, participant: string, command: PromptCommand): boolean {
+// A command's picker, built once and handed on: its menu, and what stops
+// the menu loading once the picker is put away. Null when the command has
+// none for these arguments.
+interface Picker {
+  menu: NonNullable<CommandMenuResult>;
+  loading: AbortController;
+}
+
+function pickerOf(session: Session, participant: string, name: string, args: readonly string[]): Picker | null {
+  const loading = new AbortController();
+  const menu = commandMenu(name, args, session, loading.signal, participant);
+  return menu ? { menu, loading } : null;
+}
+
+// Whether a command can start now: it runs, it waits for what it waits for,
+// or its picker opens, whatever the agents are doing, since a picker only
+// reads them; what is chosen in it waits its turn. The picker, built to
+// tell, is handed on to open. A command whose picker cannot be built runs,
+// to fail as it starts and say why.
+function startsNow(session: Session, participant: string, command: Command): 'runs' | 'waits' | Picker {
   const args = commandArgs(command.name, command.args, participant);
-  if (session.canRun(commandScope(command.name), commandTarget(session, participant, args))) return true;
+  if (session.canRun(commandScope(command.name), commandTarget(session, participant, args))) return 'runs';
   try {
-    return commandMenu(command.name, args, session, undefined, participant) !== null;
+    return pickerOf(session, participant, command.name, args) ?? 'waits';
   } catch {
-    // It fails as it starts, and says why.
-    return true;
+    return 'runs';
   }
+}
+
+// How starting a line's commands went, as far as it went at once: they ran;
+// one failed, or opened its picker, and none after it started; or what
+// could not start yet is queued.
+type CommandsStart = 'ran' | 'failed' | 'menu' | 'queued';
+
+// Starts a line's commands, typed or chosen in a picker, in order, once all
+// of them can start now; else every one waits in the queue. What follows a
+// command still running waits its turn there too.
+function startCommands(session: Session, participant: string, commands: readonly Command[], window: WindowCapabilities): CommandsStart {
+  const starts = commands.map(command => startsNow(session, participant, command));
+  // A picker built to tell, and not opened, stops loading.
+  const unused = (from: number) => {
+    for (const start of starts.slice(from)) if (typeof start === 'object') start.loading.abort(new TurnCancelledError());
+  };
+  if (starts.includes('waits')) {
+    unused(0);
+    for (const command of commands) queueCommand(session, participant, command, window);
+    return 'queued';
+  }
+  for (const [index, command] of commands.entries()) {
+    const start = starts[index];
+    const outcome = startCommand(session, participant, command, window, false, typeof start === 'object' ? start : undefined);
+    if (outcome === 'ran') continue;
+    unused(index + 1);
+    if (outcome !== 'running') return outcome;
+    for (const rest of commands.slice(index + 1)) queueCommand(session, participant, rest, window);
+    return 'queued';
+  }
+  return 'ran';
 }
 
 // What it asks when its turn comes is deferred: the user may have gone
 // elsewhere since they typed it.
-function queueCommand(session: Session, participant: string, command: PromptCommand, window: WindowCapabilities): void {
+function queueCommand(session: Session, participant: string, command: Command, window: WindowCapabilities): void {
   const args = commandArgs(command.name, command.args, participant);
   session.queueTask(command.text, commandTarget(session, participant, args), commandScope(command.name),
-    () => { startCommand(session, participant, command.name, command.args, window, command.text, true); });
+    () => { startCommand(session, participant, command, window, true); });
 }
 
 // How starting a command went, as far as it went at once: it ran, it failed,
@@ -159,28 +208,29 @@ function queueCommand(session: Session, participant: string, command: PromptComm
 type CommandStart = 'ran' | 'failed' | 'menu' | 'running';
 
 // Starts one of Sirus's commands as the session's work: its picker when it
-// has one for these arguments, else the command. What it says goes to the
-// conversation it was typed in. `deferred` when it starts later than it was
-// typed, so that what it asks marks it as needing the user (see `needsUser`).
-function startCommand(session: Session, participant: string, name: string, typedArgs: readonly string[], window: WindowCapabilities, text: string,
-  deferred = false): CommandStart {
-  const args = commandArgs(name, typedArgs, participant);
+// has one for these arguments (the one `startsNow` built, when it did), else
+// the command. What it says goes to the conversation it was typed in.
+// `deferred` when it starts later than it was typed, so that what it asks
+// marks it as needing the user (see `needsUser`).
+function startCommand(session: Session, participant: string, command: Command, window: WindowCapabilities, deferred: boolean,
+  built?: Picker): CommandStart {
+  const { name, text } = command;
+  const args = commandArgs(name, command.args, participant);
   const say = (feedback: Feedback) => session.say(participant, feedback);
   const fail = (error: unknown) => say({ kind: 'error', text: error instanceof Error ? error.message : 'Something went wrong.' });
   // Args may carry a secret (see `pick`): never let it reach a menu label.
-  const loading = new AbortController();
-  let menu: CommandMenuResult;
+  let picker: Picker | null;
   try {
-    menu = commandMenu(name, args, session, loading.signal, participant);
+    picker = built ?? pickerOf(session, participant, name, args);
   } catch (error) {
     fail(error);
     return 'failed';
   }
-  if (menu) {
-    const entries = menu;
+  if (picker) {
+    const { menu, loading } = picker;
     // A picker only reads the session, so it holds nothing; a menu still
     // loading stops loading once the picker is put away.
-    session.runTask(participant, text, 'nothing', task => pick(session, participant, name, entries, window, task, deferred)
+    session.runTask(participant, text, 'nothing', task => pick(session, participant, name, menu, window, task, deferred)
       .finally(() => loading.abort(new TurnCancelledError())));
     return 'menu';
   }
@@ -211,11 +261,12 @@ function startCommand(session: Session, participant: string, name: string, typed
   return started;
 }
 
-// A command's picker, asked of the user; what is chosen runs as if typed.
-// An item that still needs a value asks for it and hands it over as the
-// command's last argument, so a key or a message containing spaces survives
-// whole and a secret never becomes part of what the command is shown as.
-// What follows the choice answers it, so only the picker itself is deferred.
+// A command's picker, asked of the user; what is chosen runs as if typed,
+// waiting its turn as anything typed does. An item that still needs a value
+// asks for it and hands it over as the command's last argument, so a key or
+// a message containing spaces survives whole and a secret never becomes
+// part of what the command is shown as. What follows the choice answers it,
+// so only the picker itself is deferred.
 async function pick(session: Session, participant: string, name: string, menu: CommandMenuEntry[] | Promise<CommandMenuEntry[]>,
   window: WindowCapabilities, task: TaskControl, deferred: boolean): Promise<void> {
   const item = await task.waitOnUser(choose(session, participant, `/${name}`, menu, task.signal, deferred));
@@ -228,7 +279,7 @@ async function pick(session: Session, participant: string, name: string, menu: C
   const value = await task.waitOnUser(enter(session, participant, asked.prompt, item.secret !== undefined, task.signal));
   if (value === null) return;
   const { name: command, args } = parseCommandLine(item.command);
-  startCommand(session, participant, command, [...args, value], window, item.command);
+  startCommands(session, participant, [{ name: command, args: [...args, value], text: item.command }], window);
 }
 
 // The picker as a question: the terminal draws it as the command's menu, the

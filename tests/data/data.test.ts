@@ -22,6 +22,7 @@ import { subagentDone } from '../../src/agent_runtime/tools/subagents/run';
 import * as worktree from '../../src/agent_runtime/tools/subagents/worktree';
 import { textOf } from '../../src/agent_runtime/types';
 import { submit } from '../../src/input';
+import { providerFor } from '../../src/agent_runtime/providers';
 import { asSignedIn, bindScriptedRuntime, type ScriptedTurn, textTurn, unbindRuntime, vendorModes } from '../support/runtime';
 
 const testModel = 'test-session-model';
@@ -1220,6 +1221,37 @@ describe('Session model', () => {
       resolveQuestion(pendingQuestions(session.getId())[0].id, { action: 'decline' });
     } finally {
       finish();
+      await session.dispose();
+    }
+  });
+
+  // What is chosen in a picker opened mid-turn waits its turn as anything
+  // typed does, with the value it asks for, which never becomes its text.
+  test('a value entered after a picker choice waits for the agent it is for', async () => {
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    bindScriptedRuntime(testModel, async (_input, emit) => {
+      await gate;
+      emit({ type: 'text', text: 'Done' });
+    });
+    const session = new Session({ id: 'picker-value', name: 'Value', model: testModel });
+    const turn = session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'first' }] }).catch(() => {});
+    const asked = () => pendingQuestions(session.getId())[0];
+    const keys = () => providerFor('claude').sources.list().filter(source => source.kind === 'api');
+    try {
+      submit(session, 'sirus', { text: '/login claude' });
+      resolveQuestion(asked().id, { action: 'accept', content: { choice: 'api' } });
+      await until(() => asked()?.prompt?.kind === 'entry', 'the key\'s entry');
+      resolveQuestion(asked().id, { action: 'accept', content: { value: 'sk-ant-queued-login' } });
+      await until(() => session.getQueuedMessageCount() === 1, 'the chosen login to queue');
+      expect(session.getQueuedMessages().map(item => item.text)).toEqual(['/login claude api']);
+      expect(keys()).toEqual([]);
+      finish();
+      await turn;
+      await until(() => keys().length === 1, 'the key to be saved');
+    } finally {
+      finish();
+      for (const key of keys()) providerFor('claude').sources.remove(key.id);
       await session.dispose();
     }
   });
