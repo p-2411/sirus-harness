@@ -864,7 +864,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   }
 
   function stillShown(session: Session) {
-    if (!shows(session)) throw new Error('This session was no longer on screen by the time this could run, so nothing was opened.');
+    if (!shows(session)) throw new Error('This session was no longer on screen by the time this could run, so nothing was opened; you can run it again.');
   }
 
   function newSession(from: Session) {

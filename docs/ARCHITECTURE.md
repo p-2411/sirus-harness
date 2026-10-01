@@ -718,8 +718,9 @@ and a read like any other, and it runs there from then on. So a session serving 
 of the phone's reach only while no Sirus window runs, and nothing claims one at startup: the
 first window the phone reaches it through opens it, and another window lists it no longer
 once its refresh finds it owned. Only one window is handed them: the one holding the phone's
-claim (`PHONE_SERVER` in `sessionOwners`), a claim like a session's under an id no session
-has, which a window makes while there are such sessions and no other running window has it.
+claim (`PHONE_SERVER` in `sessionOwners`), a claim like a session's but of no session: a
+symbol rather than an id, in a file named `@phone-server.<generation>`, which no session's
+percent-encoded id can be. A window makes it while there are such sessions and no other running window has it.
 So however many windows run, each such session is listed once and one window listens for
 it; when that window goes, the next refresh elsewhere takes the claim over. A window still
 serves the `/rc` sessions it holds itself.
@@ -769,7 +770,7 @@ the line's commands (`splitPrompt`), runs each as a task of the session (`Sessio
 and sends or queues what is left for the agents. A task is the session's whoever typed it and
 whether or not they stay: it holds what its `waitsFor` says (the agent it is for, the one its
 first argument names with @ or the tab it was typed on; every agent, for `/rewind`, `/fork`,
-`/new`, `/clear` and `/delete`; or nothing, for the commands that only read or set what a turn
+`/new`, `/clear`, `/delete`, `/quit` and `/exit`; or nothing, for the commands that only read or set what a turn
 under way does not mind), what is sent to that meanwhile waits for it, and Stop or Esc on its
 agent ends it as they end a turn. A command whose agent is busy waits in that agent's queue,
 and the session's `drain` runs it when its turn comes, whether or not any frontend shows the
@@ -778,7 +779,13 @@ and what is chosen in it waits its turn. What a command needs of the user (its p
 value an item needs, a confirmation) is asked as a question of the session
 (`askQuestion` in `permissions/questions.ts`, with `prompt` saying which), so whichever device
 shows the session answers it: the terminal draws it as the command's menu, entry or
-confirmation, the phone as a question. What a command comes to, the session says in the
+confirmation, the phone as a question. Which requests mark an agent and its session as
+needing the user (the `!` on its tab, the sidebar's and the phone's marks, the status line,
+notifications) is one rule, `needsUser` and `requestsNeedingUser` in the same file: every
+approval and every question an agent asks, and a command's question only when work that
+waited in the queue asks it (`deferred`, set by `queueCommand`), since the user may be
+anywhere by then. A command's question asked at once answers what the user just typed and is
+in front of them already. What a command comes to, the session says in the
 conversation it was typed in (`Session.say`), for every device to show. Only what a single
 window can do (open, resume or delete a session, quit) is the window's, passed to `submit`
 as `WindowCapabilities`; the phone and `--print` pass none.
