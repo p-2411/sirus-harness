@@ -43,10 +43,10 @@ import {
   type Requester,
 } from '../../agent_runtime/permissions/approvals';
 import {
-  agentRequests,
   getQuestionsVersion,
-  isAgentQuestion,
+  needsUser,
   pendingQuestions,
+  requestsNeedingUser,
   resolveQuestion,
   subscribeQuestions,
 } from '../../agent_runtime/permissions/questions';
@@ -473,7 +473,7 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
   const approvals = pendingApprovals(currSession.getId()).filter(request => belongsToSelected(request.requester));
   const questions = pendingQuestions(currSession.getId()).filter(request => belongsToSelected(request.requester));
   const activity = new Map<string, AgentActivity>(participants.map(participant => {
-    const needsAttention = agentRequests(currSession.getId()).some(({ requester }) =>
+    const needsAttention = requestsNeedingUser(currSession.getId()).some(({ requester }) =>
       'participant' in requester ? requester.participant === participant.name
         : currSession.getWorkers().find(worker => worker.id === requester.subagent)?.owner === participant.name);
     const working = currSession.isParticipantWorking(participant.name) || currSession.hasWorkingWorkers(participant.name);
@@ -671,7 +671,7 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
           reply={currSession.getActiveReply(selected)}
           directory={currSession.getDirectory()}
           awaitingApproval={approvals.length > 0}
-          awaitingAnswer={questions.some(isAgentQuestion)}
+          awaitingAnswer={questions.some(needsUser)}
           compacting={currSession.isCompacting(selected)}
           running={currSession.getTask(selected)}
           startedAt={currSession.getTurnStartedAt(selected)}

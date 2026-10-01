@@ -4,7 +4,7 @@ import type { Session } from '../agent_runtime/session';
 import type { SavedSession } from '../persistence/sessions';
 import { DEFAULT_PARTICIPANT, type Message, type ToolCallBlock } from '../agent_runtime/types';
 import { describeRequester, pendingApprovals, type Requester } from '../agent_runtime/permissions/approvals';
-import { agentRequests, isAgentQuestion, pendingQuestions } from '../agent_runtime/permissions/questions';
+import { needsUser, pendingQuestions, requestsNeedingUser } from '../agent_runtime/permissions/questions';
 import { PERMISSION_MODE_NAMES } from '../agent_runtime/permissions/policy';
 import { VENDOR_INFO, vendorOf } from '../agent_runtime/providers/catalog';
 import { statusPhrase } from '../frontend/chat/Chat';
@@ -188,7 +188,7 @@ function requestsOf(session: Session): Record<string, unknown>[] {
 
 // Whether an approval or question is waiting on this participant or its workers.
 function needsYou(session: Session, participant: string): boolean {
-  return agentRequests(session.getId())
+  return requestsNeedingUser(session.getId())
     .some(request => requestOwner(session, request.requester) === participant);
 }
 
@@ -199,7 +199,7 @@ function statusOf(session: Session, participant: string, messages: readonly Mess
     requests.some(request => requestOwner(session, request.requester) === participant);
   const thought = statusPhrase({
     awaitingApproval: waiting(pendingApprovals(session.getId())),
-    awaitingAnswer: waiting(pendingQuestions(session.getId()).filter(isAgentQuestion)),
+    awaitingAnswer: waiting(pendingQuestions(session.getId()).filter(needsUser)),
     compacting: session.isCompacting(participant),
     running: session.getTask(participant),
     messages, reply: session.getActiveReply(participant), directory: session.getDirectory(),
@@ -252,7 +252,7 @@ export function sessionEntry(session: Session) {
     status: session.getStatus(),
     // A running worker counts, as in the TUI's sidebar and header.
     working: session.isActive(),
-    needsYou: agentRequests(session.getId()).length > 0,
+    needsYou: requestsNeedingUser(session.getId()).length > 0,
     lastActivity: session.getLastActivity(),
     assistantVersion: session.getAssistantVersion(),
   };

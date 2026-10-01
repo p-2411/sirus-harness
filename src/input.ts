@@ -146,10 +146,12 @@ function runsNow(session: Session, participant: string, command: PromptCommand):
   }
 }
 
+// What it asks when its turn comes is deferred: the user may have gone
+// elsewhere since they typed it.
 function queueCommand(session: Session, participant: string, command: PromptCommand, window: WindowCapabilities): void {
   const args = commandArgs(command.name, command.args, participant);
   session.queueTask(command.text, commandTarget(session, participant, args), commandScope(command.name),
-    () => { startCommand(session, participant, command.name, command.args, window, command.text); });
+    () => { startCommand(session, participant, command.name, command.args, window, command.text, true); });
 }
 
 // How starting a command went, as far as it went at once: it ran, it failed,
@@ -158,8 +160,10 @@ type CommandStart = 'ran' | 'failed' | 'menu' | 'running';
 
 // Starts one of Sirus's commands as the session's work: its picker when it
 // has one for these arguments, else the command. What it says goes to the
-// conversation it was typed in.
-function startCommand(session: Session, participant: string, name: string, typedArgs: readonly string[], window: WindowCapabilities, text: string): CommandStart {
+// conversation it was typed in. `deferred` when it starts later than it was
+// typed, so that what it asks marks it as needing the user (see `needsUser`).
+function startCommand(session: Session, participant: string, name: string, typedArgs: readonly string[], window: WindowCapabilities, text: string,
+  deferred = false): CommandStart {
   const args = commandArgs(name, typedArgs, participant);
   const say = (feedback: Feedback) => session.say(participant, feedback);
   const fail = (error: unknown) => say({ kind: 'error', text: error instanceof Error ? error.message : 'Something went wrong.' });
@@ -176,7 +180,7 @@ function startCommand(session: Session, participant: string, name: string, typed
     const entries = menu;
     // A picker only reads the session, so it holds nothing; a menu still
     // loading stops loading once the picker is put away.
-    session.runTask(participant, text, 'nothing', task => pick(session, participant, name, entries, window, task)
+    session.runTask(participant, text, 'nothing', task => pick(session, participant, name, entries, window, task, deferred)
       .finally(() => loading.abort(new TurnCancelledError())));
     return 'menu';
   }
@@ -190,7 +194,7 @@ function startCommand(session: Session, participant: string, name: string, typed
         participant,
         signal: task.signal,
         notify: progress => say({ kind: 'info', text: progress }),
-        confirm: question => task.waitOnUser(confirm(session, participant, question, task.signal)),
+        confirm: question => task.waitOnUser(confirm(session, participant, question, task.signal, deferred)),
       });
     } catch (error) {
       started = 'failed';
@@ -211,9 +215,10 @@ function startCommand(session: Session, participant: string, name: string, typed
 // An item that still needs a value asks for it and hands it over as the
 // command's last argument, so a key or a message containing spaces survives
 // whole and a secret never becomes part of what the command is shown as.
+// What follows the choice answers it, so only the picker itself is deferred.
 async function pick(session: Session, participant: string, name: string, menu: CommandMenuEntry[] | Promise<CommandMenuEntry[]>,
-  window: WindowCapabilities, task: TaskControl): Promise<void> {
-  const item = await task.waitOnUser(choose(session, participant, `/${name}`, menu, task.signal));
+  window: WindowCapabilities, task: TaskControl, deferred: boolean): Promise<void> {
+  const item = await task.waitOnUser(choose(session, participant, `/${name}`, menu, task.signal, deferred));
   if (!item) return;
   const asked = item.secret ?? item.input;
   if (!asked) {
@@ -230,7 +235,7 @@ async function pick(session: Session, participant: string, name: string, menu: C
 // phone as a choice among its items. A menu still loading is asked at once
 // and filled in when it has loaded. Null when it was put away.
 async function choose(session: Session, participant: string, command: string, menu: CommandMenuEntry[] | Promise<CommandMenuEntry[]>,
-  signal: AbortSignal): Promise<CommandMenuItem | null> {
+  signal: AbortSignal, deferred: boolean): Promise<CommandMenuItem | null> {
   const choice = (entries: readonly CommandMenuEntry[]): QuestionField => ({
     kind: 'choice', key: 'choice', required: true, multiple: false,
     title: entries.find(entry => entry.type === 'heading')?.label ?? command,
@@ -242,7 +247,7 @@ async function choose(session: Session, participant: string, command: string, me
   let entries: readonly CommandMenuEntry[] = menu instanceof Promise ? [{ type: 'info', key: 'loading', label: 'Loading…' }] : menu;
   const asked = askQuestion({
     sessionId: session.getId(), requester: { participant }, message: command,
-    fields: [choice(entries)], prompt: { kind: 'menu', command, entries },
+    fields: [choice(entries)], prompt: { kind: 'menu', command, entries }, ...(deferred ? { deferred } : {}),
   }, signal);
   if (menu instanceof Promise) {
     const loaded = (next: readonly CommandMenuEntry[]) => {
@@ -268,12 +273,12 @@ async function enter(session: Session, participant: string, prompt: string, secr
 }
 
 // A command's confirmation, asked of the user.
-async function confirm(session: Session, participant: string, text: string, signal: AbortSignal): Promise<boolean> {
+async function confirm(session: Session, participant: string, text: string, signal: AbortSignal, deferred: boolean): Promise<boolean> {
   const answer = await askQuestion({
     sessionId: session.getId(), requester: { participant }, message: text,
     fields: [{ kind: 'choice', key: 'choice', title: 'Go ahead?', required: true, multiple: false,
       options: [{ value: 'cancel', label: 'Cancel' }, { value: 'confirm', label: 'Confirm' }] }],
-    prompt: { kind: 'confirm', text },
+    prompt: { kind: 'confirm', text }, ...(deferred ? { deferred } : {}),
   }, signal).answer;
   return answer?.action === 'accept' && answer.content.choice === 'confirm';
 }

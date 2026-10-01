@@ -21,7 +21,8 @@ import { pressAt, releaseAt } from '../../src/frontend/interaction/clickable';
 import { toolCallBlockFrom } from '../../src/agent_runtime/runtime/runtime';
 import { sessionEntry, viewOf } from '../../src/remote/view';
 import { submit } from '../../src/input';
-import { askQuestion, pendingQuestions } from '../../src/agent_runtime/permissions/questions';
+import { askQuestion, pendingQuestions, resolveQuestion } from '../../src/agent_runtime/permissions/questions';
+import { subscribeQuestionNotifications } from '../../src/frontend/useNotifications';
 import { asSignedIn, bindScriptedRuntime, signInToVendors, unbindRuntime } from '../support/runtime';
 import * as updater from '../../src/updater';
 
@@ -197,6 +198,65 @@ test('a command picker opened mid-turn leaves the agent working, not asking', as
     asked.abort();
     release();
     await turn;
+    await chat.unmount();
+    await session.dispose();
+    unbindRuntime(model);
+  }
+});
+
+// A command's confirmation asked at once is in front of the user who typed
+// it. One a queued command asks when its turn comes may find them in another
+// session or away, while it holds the whole session: that marks the agent and
+// the session, as the agent's own question does, and notifies.
+test('a queued command asking once its turn comes marks the session as needing you', async () => {
+  const model = 'test-chat-queued-confirm';
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  bindScriptedRuntime(model, async (_input, emit) => { await gate; emit({ type: 'text', text: 'Done.' }); });
+  const session = new Session({ model, permissionMode: 'auto' });
+  session.addParticipant('peer', model);
+  const notified: string[] = [];
+  const unsubscribe = subscribeQuestionNotifications(() => [session], (_title, body) => { notified.push(body); });
+  const chat = mountChat(session);
+  const window = { deleteSession: () => {} };
+  const confirmation = () => pendingQuestions(session.getId()).find(request => request.prompt?.kind === 'confirm');
+  const cancel = () => {
+    const asked = confirmation();
+    if (asked) resolveQuestion(asked.id, { action: 'accept', content: { choice: 'cancel' } });
+  };
+  let turn: Promise<unknown> = Promise.resolve();
+  try {
+    await chat.flush();
+    // Asked at once: the user is looking at it.
+    submit(session, 'sirus', { text: '/delete' }, { window });
+    await chat.flush();
+    expect(confirmation()).toBeDefined();
+    expect(sessionEntry(session).needsYou).toBe(false);
+    expect(notified).toEqual([]);
+    cancel();
+    await chat.flush();
+
+    turn = session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Work' }] }).catch(() => {});
+    await chat.flush();
+    submit(session, 'sirus', { text: '/delete' }, { window });
+    await chat.flush();
+    expect(confirmation()).toBeUndefined();
+    expect(session.getQueuedMessageCount()).toBe(1);
+    release();
+    await turn;
+    await chat.flush();
+    expect(confirmation()).toBeDefined();
+    expect(session.canRun('session', 'sirus')).toBe(false);
+    expect(sessionEntry(session).needsYou).toBe(true);
+    expect(viewOf(session, 'sirus').header.participants.find(agent => agent.name === 'sirus')!.needsYou).toBe(true);
+    expect(chat.frame().split('\n')[0]).toContain('sirus!');
+    expect(notified).toHaveLength(1);
+    expect(notified[0]).toContain('Delete');
+  } finally {
+    cancel();
+    release();
+    await turn;
+    unsubscribe();
     await chat.unmount();
     await session.dispose();
     unbindRuntime(model);

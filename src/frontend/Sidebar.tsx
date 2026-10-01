@@ -9,7 +9,7 @@ import { useClickable } from './interaction/clickable';
 import { terminalText } from './terminal/text';
 import { Spinner } from './chat/Spinner';
 import { getPermissionsVersion, subscribePermissions } from '../agent_runtime/permissions/approvals';
-import { agentRequests, getQuestionsVersion, subscribeQuestions } from '../agent_runtime/permissions/questions';
+import { getQuestionsVersion, requestsNeedingUser, subscribeQuestions } from '../agent_runtime/permissions/questions';
 import { getSubagentsVersion, subscribeSubagents } from '../agent_runtime/tools/subagents';
 import { parseMouseWheel } from './interaction/mouse';
 import { rowToLine } from './terminal/screen';
@@ -216,7 +216,7 @@ export function SessionItem<T extends SessionListing>({ session, isSelected, onS
   useSyncExternalStore(subscribePermissions, getPermissionsVersion);
   useSyncExternalStore(subscribeQuestions, getQuestionsVersion);
   useSyncExternalStore(subscribeSubagents, getSubagentsVersion);
-  const needsYou = agentRequests(session.getId()).length > 0;
+  const needsYou = requestsNeedingUser(session.getId()).length > 0;
   const status = sessionStatusAppearance(held?.getStatus() ?? 'idle', hasUnread && !isSelected, needsYou, ownedElsewhere, cannotOpen(session));
   const activity = formatRelativeTime(session.getLastActivity(), now);
 

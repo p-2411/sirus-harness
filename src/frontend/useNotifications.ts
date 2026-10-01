@@ -4,7 +4,7 @@ import type { TurnOutcome } from '../agent_runtime/agent';
 import { keyOf } from '../agent_runtime/session/roster';
 import { DEFAULT_PARTICIPANT, textOf, type SubagentStatus } from '../agent_runtime/types';
 import { pendingApprovals, subscribePermissions } from '../agent_runtime/permissions/approvals';
-import { isAgentQuestion, pendingQuestions, subscribeQuestions } from '../agent_runtime/permissions/questions';
+import { needsUser, pendingQuestions, subscribeQuestions } from '../agent_runtime/permissions/questions';
 import { listAllSubagents, subscribeSubagents } from '../agent_runtime/tools/subagents';
 import { workerName } from '../agent_runtime/tools/subagents/report';
 import { approvalAction } from './chat/ApprovalPrompt';
@@ -84,16 +84,19 @@ export function subscribeApprovalNotifications(getSessions: () => readonly Sessi
   });
 }
 
-// A question waits on the user like an approval does.
-function subscribeQuestionNotifications(getSessions: () => readonly Session[], send = notify): () => void {
+// A question waits on the user like an approval does, and so does a
+// command's that queued work asks once its turn comes (see `needsUser`).
+export function subscribeQuestionNotifications(getSessions: () => readonly Session[], send = notify): () => void {
   let seen = new Set(pendingQuestions().map(request => request.id));
   return subscribeQuestions(() => {
     const current = pendingQuestions();
     for (const request of current) {
-      if (seen.has(request.id) || !isAgentQuestion(request)) continue;
+      if (seen.has(request.id) || !needsUser(request)) continue;
       const session = getSessions().find(candidate => candidate.getId() === request.sessionId);
       const title = `Sirus · ${session?.getName() ?? 'question'}`;
-      const body = `${titleText(questionTitle(request))}: ${firstLine(questionText(request, request.fields[0]).question)}`;
+      // A command's prompt says what it asks in its message, as its card does.
+      const asked = request.prompt ? request.message : questionText(request, request.fields[0]).question;
+      const body = `${titleText(questionTitle(request))}: ${firstLine(asked)}`;
       send(title, body);
       if (session) pushRemote(session, title, body, { kind: 'question', request });
     }

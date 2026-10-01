@@ -50,6 +50,10 @@ export interface QuestionRequest {
   // terminal draws it as that command's menu, entry or confirmation, and
   // anything else, the phone included, as the question its fields make.
   prompt?: CommandPrompt;
+  // Set on a command's prompt asked by work that waited in the queue: it
+  // comes when the work's turn comes, not in answer to what the user just
+  // did, so they may be anywhere (see `needsUser`).
+  deferred?: true;
 }
 
 // What a command of Sirus's asks the user: to pick from its menu, to type the
@@ -70,18 +74,19 @@ export const getQuestionsVersion = questions.version;
 export const pendingQuestions = questions.pending;
 export const resolveQuestion = questions.resolve;
 
-// Whether a question is an agent asking the user. One of Sirus's commands
-// asks (`prompt`) for the answer to what the user just did, as a picker they
-// opened, and that is not the agent needing them.
-export function isAgentQuestion(request: QuestionRequest): boolean {
-  return !request.prompt;
+// Whether a question waits on a user who may not be looking at it. A
+// command's prompt asked at once answers what the user just did, as a picker
+// they opened, so it is already in front of them; an agent's question, or a
+// command's that queued work asks later (`deferred`), comes whenever it comes.
+export function needsUser(request: QuestionRequest): boolean {
+  return !request.prompt || Boolean(request.deferred);
 }
 
-// What the agents are waiting on the user for: every approval, and every
-// question of theirs. This alone marks an agent or a session as needing the
-// user, on every device, and is what notifies.
-export function agentRequests(sessionId?: string): (ApprovalRequest | QuestionRequest)[] {
-  return [...pendingApprovals(sessionId), ...questions.pending(sessionId).filter(isAgentQuestion)];
+// What is waiting on the user who may not be looking: every approval, and
+// every question that needs them. This alone marks an agent or a session as
+// needing the user, on every device, and is what notifies.
+export function requestsNeedingUser(sessionId?: string): (ApprovalRequest | QuestionRequest)[] {
+  return [...pendingApprovals(sessionId), ...questions.pending(sessionId).filter(needsUser)];
 }
 
 // A question Sirus puts to the user for one of its commands, whichever device
