@@ -85,7 +85,7 @@ export function submit(session: Session, participant: string, typed: Typed, opti
     const shownIn = hasPrompt ? queuePrompt(session, participant, draft.prompt, images, draft.promptBlocks) : undefined;
     return { ...taken, ...(shownIn ? { shownIn } : {}) };
   };
-  if (options.now && !session.canRun('session', participant)) {
+  if (options.now && (session.getQueuedMessageCount() > 0 || !session.canRun('session', participant))) {
     for (const command of draft.commands) queueCommand(session, participant, command, window, true);
     const queued = queueRest();
     void session.deliverQueuedMessages();

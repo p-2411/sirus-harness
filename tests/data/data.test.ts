@@ -1371,6 +1371,43 @@ describe('Session model', () => {
     }
   });
 
+  // Ctrl+Enter sends the queue now, a prompt refused before it was accepted
+  // included, and what is typed with it goes behind what was queued first: a
+  // command in it waits for that turn, so what it asks is deferred.
+  test('what is sent with Ctrl+Enter goes behind a queued prompt that was refused, sent again', async () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'sirus-parked-now-'));
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    const binding = bindScriptedRuntime(testModel, async input => {
+      if (input.text === 'Work') await gate;
+    });
+    const session = new Session({ model: testModel, directory });
+    const turn = session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Work' }] });
+    try {
+      await until(() => binding.runtimes[0]?.prompts.length === 1, 'initial prompt');
+      submit(session, 'sirus', { text: 'Read @"missing.txt"' });
+      finish();
+      await turn;
+      await until(() => session.getStatus() === 'error', 'missing attachment failure');
+      writeFileSync(path.join(directory, 'missing.txt'), 'Found');
+      submit(session, 'sirus', { text: '/delete Sent now' }, { window: { deleteSession: () => {} }, now: true });
+      await until(() => pendingQuestions(session.getId()).length === 1, 'the confirmation');
+      const [confirmation] = pendingQuestions(session.getId());
+      expect(confirmation.deferred).toBe(true);
+      expect(binding.runtimes[0].prompts.map(prompt => prompt.text.split('\n')[0])).toEqual(['Work', 'Read @"missing.txt"']);
+      resolveQuestion(confirmation.id, { action: 'accept', content: { choice: 'cancel' } });
+      await until(() => binding.runtimes[0].prompts.length === 3, 'the queue sent again');
+      expect(binding.runtimes[0].prompts.map(prompt => prompt.text.split('\n')[0]))
+        .toEqual(['Work', 'Read @"missing.txt"', 'Sent now']);
+      expect(session.getQueuedMessageCount()).toBe(0);
+    } finally {
+      finish();
+      await turn;
+      await session.dispose();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   test('cancelling sends that session queue next and leaves other sessions running', async () => {
     let finish!: () => void;
     const gate = new Promise<void>(resolve => { finish = resolve; });

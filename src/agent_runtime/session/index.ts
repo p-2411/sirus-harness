@@ -738,19 +738,23 @@ export class Session {
   }
 
   // Whether new input that waits for `scope` could go for the agent now:
-  // what it waits for is free, and nothing queued before it waits for any of
-  // that, since what is queued goes first, in order (see `drain`).
+  // what it waits for is free, and nothing queued before it that goes when
+  // its turn comes waits for any of that, since that goes first, in order
+  // (see `waiting`).
   canRun(scope: TaskScope, participantName: string): boolean {
     if (scope === 'nothing') return true;
     const agents = scope === 'agent' ? [this.roster.require(participantName)] : this.roster.all();
-    return agents.every(agent => this.canStart(agent)) && !this.isQueuedFor(scope, participantName);
+    const queued = new Set(this.waiting().flatMap(item => this.agentsOf(item)));
+    return agents.every(agent => this.canStart(agent) && !queued.has(agent));
   }
 
-  // Whether something queued goes before work for the agent queued now: for
-  // `session` work, before anything queued at all (see `agentsOf`).
+  // Whether something queued goes before work for the agent queued now with
+  // Ctrl+Enter, which sends the whole queue, a parked prompt included (see
+  // `deliverNow`): for `session` work, before anything queued at all (see
+  // `agentsOf`).
   isQueuedFor(scope: TaskScope, participantName: string): boolean {
     const agents = scope === 'session' ? this.roster.all() : [this.roster.require(participantName)];
-    const queued = new Set(this.waiting().flatMap(item => this.agentsOf(item)));
+    const queued = new Set(this.queue.all().flatMap(item => this.agentsOf(item)));
     return agents.some(agent => queued.has(agent));
   }
 
