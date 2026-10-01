@@ -51,8 +51,9 @@ struct ConversationView: View {
     }
 }
 
-// What was said about the last thing sent, a moment over the conversation:
-// long enough to read, then out of the way. A failure stays a little
+// What a command said in this conversation, whichever device sent it, or
+// why something sent did not go, a moment over the conversation: long
+// enough to read, then out of the way. A failure stays a little
 // longer, and a long note longer still.
 struct Note: Equatable {
     let text: String
@@ -417,16 +418,15 @@ private struct Conversation: View {
 
     // Sends a message or command to the agent and applies what comes back:
     // text held back, as what a line has for the agents is while the picker
-    // of a command in it is open, and what Sirus said. What a command asks,
-    // its picker included, comes as a question. Failures are thrown to
-    // whoever sent.
+    // of a command in it is open. What a command asks, its picker included,
+    // comes as a question, and what it says comes as a note. Failures are
+    // thrown to whoever sent.
     private func send(_ text: String) async throws {
         let result = try await client.send(text, sessionId: sessionId, participant: participant)
         if let restored = result.draft {
             draft = restored
             selection = TextSelection(range: draft.endIndex..<draft.endIndex)
         }
-        if let feedback = result.feedback, !feedback.isEmpty { show(feedback, failed: false) }
     }
 
     private func show(_ text: String, failed: Bool) {

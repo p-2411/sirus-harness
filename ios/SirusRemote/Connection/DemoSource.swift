@@ -108,7 +108,7 @@ import Foundation
             weatherWorking = false
             emit(view(session, participant, reset: false, changed: []))
             emit(start())
-            result["feedback"] = "Stopped."
+            emit(feedback(session, participant, "Stopped."))
         default: break
         }
         return json(result)
@@ -179,7 +179,7 @@ import Foundation
             // As Sirus asks a picker: one choice, titled by its first heading.
             let picker = asking.picker
             return [[
-                "id": Self.commandQuestion, "kind": "question", "requester": participant, "message": picker.command,
+                "id": Self.commandQuestion, "kind": "question", "requester": "@\(participant)", "message": picker.command,
                 "fields": [["kind": "choice", "key": "choice", "title": picker.heading ?? picker.command, "required": true, "multiple": false,
                             "options": picker.items.map { item -> [String: Any] in
                                 var option: [String: Any] = ["value": item.command, "label": item.current ? "\(item.label) (current)" : item.label]
@@ -190,13 +190,13 @@ import Foundation
         }
         guard participant == "sirus" else { return [] }
         if session == "review" && !answered.contains("approval") { return [[
-            "id": "demo-approval", "kind": "approval", "requester": "sirus",
+            "id": "demo-approval", "kind": "approval", "requester": "@sirus",
             "title": "Run the WeatherApp simulator preview build",
             "detail": [["kind": "code", "text": "xcodebuild -project WeatherApp.xcodeproj -scheme WeatherApp -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max' build"]],
             "options": [["id": "allow", "label": "Allow", "kind": "allow_once"], ["id": "deny", "label": "Deny", "kind": "reject_once"]]
         ]] }
         if session == "forecast" && !answered.contains("question") { return [[
-            "id": "demo-question", "kind": "question", "requester": "sirus",
+            "id": "demo-question", "kind": "question", "requester": "@sirus",
             "message": "How should the hourly forecast appear on the home screen?",
             "fields": [["kind": "choice", "key": "layout", "title": "Chart layout", "description": "Choose a starting point for the forecast.", "required": true, "multiple": false,
                         "options": [["value": "strip", "label": "Compact hourly strip", "description": "Temperatures and conditions in one scrolling row"],

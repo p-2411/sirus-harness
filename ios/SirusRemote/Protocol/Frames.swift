@@ -295,7 +295,6 @@ struct ResultFrame: Decodable {
     let id: String
     let ok: Bool
     let error: String?
-    let feedback: String?
     let draft: String?
     let items: [CompletionItem]
 
@@ -304,7 +303,6 @@ struct ResultFrame: Decodable {
         id = try c.decode(String.self, forKey: "id")
         ok = c.take("ok") ?? false
         error = c.take("error")
-        feedback = c.take("feedback")
         draft = c.take("draft")
         items = c.list("items")
     }
