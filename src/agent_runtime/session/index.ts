@@ -736,11 +736,14 @@ export class Session {
       && ![...this.tasks].some(task => task.scope === 'session' || (task.scope === 'agent' && task.agent === agent));
   }
 
-  // Whether work that waits for `scope` could start for the agent now.
+  // Whether new input that waits for `scope` could go for the agent now:
+  // what it waits for is free, and nothing queued before it waits for any of
+  // that, since what is queued goes first, in order (see `drain`).
   canRun(scope: TaskScope, participantName: string): boolean {
     if (scope === 'nothing') return true;
-    if (scope === 'agent') return this.canStart(this.roster.require(participantName));
-    return this.roster.all().every(agent => this.canStart(agent));
+    const agents = scope === 'agent' ? [this.roster.require(participantName)] : this.roster.all();
+    const queued = new Set(this.queue.all().flatMap(item => this.agentsOf(item)));
+    return agents.every(agent => this.canStart(agent) && !queued.has(agent));
   }
 
   // Runs a piece of work for the user in one agent's conversation, other
@@ -1196,10 +1199,11 @@ export class Session {
     return this.recipientsOf(item.text, item.to).map(name => this.roster.require(name));
   }
 
-  // Whether a queued item could go now, its place in the queue aside.
+  // Whether a queued item could go now, its place in the queue aside: a task
+  // that waits for nothing can, anything else once its agents are free.
   private canGo(item: QueuedMessage, agents: readonly SessionAgent[]): boolean {
     if (item.id === this.blockedQueuedPromptId) return false;
-    return item.task ? this.canRun(item.task.scope, agents[0].name) : agents.every(agent => this.canStart(agent));
+    return item.task?.scope === 'nothing' || agents.every(agent => this.canStart(agent));
   }
 
   // Sends a queued message, or starts a queued task.

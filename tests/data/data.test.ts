@@ -1224,6 +1224,40 @@ describe('Session model', () => {
     }
   });
 
+  // A command queued for every agent holds each of them from the moment it
+  // is queued, not only once it runs: what is typed after it waits behind it.
+  test('what is typed after a queued session-wide command waits behind it', async () => {
+    let releasePeer!: () => void;
+    const gate = new Promise<void>(resolve => { releasePeer = resolve; });
+    const prompts: string[] = [];
+    bindScriptedRuntime(testModel, async (input, emit) => {
+      prompts.push(input.text);
+      emit({ type: 'text', text: 'Done' });
+    });
+    bindScriptedRuntime(secondTestModel, async (_input, emit) => {
+      await gate;
+      emit({ type: 'text', text: 'Peer done' });
+    });
+    const session = new Session({ id: 'queued-fork', name: 'Order', model: testModel });
+    session.addParticipant('peer', secondTestModel);
+    const peerTurn = session.sendMessage({ role: 'user', to: ['peer'], content: [{ type: 'text', text: 'Take your time' }] }).catch(() => {});
+    let forked = null as string[] | null;
+    try {
+      await until(() => session.isParticipantWorking('peer'), 'the peer\'s turn');
+      submit(session, 'sirus', { text: '/fork' }, { window: { openSession: snapshot => { forked = snapshot.messages.map(textOf); } } });
+      submit(session, 'sirus', { text: 'Typed after fork' });
+      expect(session.getQueuedMessages().map(item => item.text)).toEqual(['/fork', 'Typed after fork']);
+      expect(prompts).toEqual([]);
+      releasePeer();
+      await peerTurn;
+      await until(() => prompts.length === 1, 'the prompt typed after the fork');
+      expect(forked).toEqual(['Take your time', 'Peer done']);
+    } finally {
+      releasePeer();
+      await session.dispose();
+    }
+  });
+
   test('retains a queued file mention that fails before acceptance and retries it once fixed', async () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), 'sirus-queued-file-'));
     let finish!: () => void;

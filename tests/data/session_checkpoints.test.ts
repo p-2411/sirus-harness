@@ -12,6 +12,8 @@ import { activeSubagentCount, registerSubagent, unregisterSubagent, type Subagen
 import * as checkpointStore from '../../src/checkpoints';
 import { enableCheckpoints } from '../../src/checkpoints';
 import { TurnCancelledError } from '../../src/abort';
+import { pendingQuestions, resolveQuestion } from '../../src/agent_runtime/permissions/questions';
+import { submit } from '../../src/input';
 import { bindScriptedRuntime, unbindRuntime, type ScriptedBinding } from '../support/runtime';
 
 const model = 'test-checkpoint-session';
@@ -680,6 +682,34 @@ describe('session checkpoint integration', () => {
       expect(git(repository, ['worktree', 'list']).trim().split('\n')).toHaveLength(1);
     } finally {
       await owner.dispose();
+    }
+  });
+
+  // A queued /rewind of the last turn means the last turn when it was typed:
+  // a prompt typed after it waits behind it rather than becoming that turn.
+  test('a queued rewind of the last turn does not rewind a turn typed after it', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    bindScriptedRuntime(model, async (input, emit) => {
+      if (input.text.includes('Take your time')) await gate;
+      emit({ type: 'text', text: 'Done' });
+    });
+    session.addParticipant('peer', model);
+    const peerTurn = session.sendMessage({ role: 'user', to: ['peer'], content: [{ type: 'text', text: 'Take your time' }] }).catch(() => {});
+    const confirmation = () => pendingQuestions(session.getId()).find(request => request.prompt?.kind === 'confirm');
+    try {
+      await until(() => session.getCheckpoints().length === 1, 'the peer\'s checkpoint');
+      submit(session, 'sirus', { text: '/rewind files' });
+      submit(session, 'sirus', { text: 'Typed after rewind' });
+      release();
+      await peerTurn;
+      await until(() => confirmation() !== undefined, 'the rewind\'s confirmation');
+      expect(confirmation()!.message).toStartWith('Rewind to before "Take your time"?');
+    } finally {
+      const asked = confirmation();
+      if (asked) resolveQuestion(asked.id, { action: 'accept', content: { choice: 'cancel' } });
+      release();
+      await until(() => session.getStatus() !== 'working' && session.getQueuedMessageCount() === 0, 'the prompt after the rewind');
     }
   });
 });

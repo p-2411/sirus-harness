@@ -289,8 +289,9 @@ async function confirm(session: Session, participant: string, text: string, sign
 // slash, or a name nobody knows, goes out as a message and the agent's
 // harness makes of it what it will. A vendor command that only reports runs
 // aside at once, whatever the agents are doing, and is kept nowhere. A
-// message for an agent that is busy waits: its text for the next tool
-// boundary, anything else for the turn to end.
+// message for an agent that is busy, or has something queued already,
+// waits: its text for the next tool boundary, anything else for the turn to
+// end, and for what was queued before it (`Session.canRun`).
 function submitPrompt(session: Session, participant: string, text: string, images: readonly ImageBlock[], content?: MessageBlock[]): Submission {
   const vendorCommand = vendorCommandFor(text, session.getNativeCommands(participant));
   const vendorTarget = vendorCommand?.vendor ? session.participantOn(vendorCommand.vendor, participant) : null;

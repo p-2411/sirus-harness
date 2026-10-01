@@ -27,7 +27,7 @@ One user prompt, in the order a reader opens the files:
 
 1. `frontend/chat/Chat.tsx`: `send()` hands the line to `submit` (`src/input.ts`), as the
    phone and `sirus -p` do, which runs its commands and calls `session.sendMessage(draft)`
-   with what is left, or queues it for an agent that is busy.
+   with what is left, or queues it for an agent that is busy or has something queued already.
 2. `agent_runtime/session/index.ts`: `Session.sendMessage` reads the mentions through
    `ParticipantRoster`, stamps the entry with the session-wide sequence number and puts it
    in the transcript of every participant it addresses, and nothing else's. The entry keeps
@@ -166,7 +166,8 @@ reach.
 held an agent lets go of it: the agent's own turn ending (`RuntimeHost.turnEnded`), a send,
 compaction or rewind ending. For each agent that is free it sends that agent's reports first,
 then what was queued for it, oldest first, a turn at a time; a message waits for every agent it
-goes to, and what was queued after it for any of them waits behind it. At a tool boundary
+goes to, and what was queued after it for any of them waits behind it, as does new input for
+any of them (`canRun`). At a tool boundary
 (`toolsSettled`) an agent is steered with the text queued for it alone, up to anything that
 needs a turn of its own. Ctrl+Enter (`deliverQueuedMessages` with no agent) steers the text into
 the turns it is for and stops only the agents that what cannot be steered waits for.
@@ -776,7 +777,8 @@ whether or not they stay: it holds what its `waitsFor` says (the agent it is for
 first argument names with @ or the tab it was typed on; every agent, for `/rewind`, `/fork`,
 `/new`, `/clear`, `/delete`, `/quit` and `/exit`; or nothing, for the commands that only read or set what a turn
 under way does not mind), what is sent to that meanwhile waits for it, and Stop or Esc on its
-agent ends it as they end a turn. A command whose agent is busy waits in that agent's queue,
+agent ends it as they end a turn. A command whose agent is busy, or has something queued
+already, waits in that agent's queue,
 and the session's `drain` runs it when its turn comes, whether or not any frontend shows the
 session; a command's picker opens at once whatever the agents are doing, since it only reads,
 and what is chosen in it waits its turn. What a command needs of the user (its picker, the one
