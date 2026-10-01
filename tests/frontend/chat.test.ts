@@ -315,6 +315,35 @@ test('a command sent with Ctrl+Enter mid-turn asks without marking the session',
   }
 });
 
+// Of several commands on a line sent with Ctrl+Enter, each after the first
+// waits behind the one before it, so what it asks once its turn comes marks
+// the session, as a queued command's question does.
+test('a command sent with Ctrl+Enter behind another on its line marks the session when it asks', async () => {
+  const model = 'test-chat-now-behind';
+  bindScriptedRuntime(model, async (_input, emit, _options, signal) => {
+    await new Promise(resolve => signal.addEventListener('abort', resolve));
+    emit({ type: 'text', text: 'Stopped.' });
+  });
+  const session = new Session({ model, permissionMode: 'auto' });
+  const asked = (kind: string) => pendingQuestions(session.getId()).find(request => request.prompt?.kind === kind);
+  const turn = session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Work' }] }).catch(() => {});
+  try {
+    for (let attempt = 0; attempt < 200 && !session.isParticipantWorking('sirus'); attempt++) await new Promise(resolve => setTimeout(resolve, 5));
+    submit(session, 'sirus', { text: '/delete /permissions' }, { window: { deleteSession: () => {} }, now: true });
+    for (let attempt = 0; attempt < 200 && !asked('confirm'); attempt++) await new Promise(resolve => setTimeout(resolve, 5));
+    expect(sessionEntry(session).needsYou).toBe(false);
+    resolveQuestion(asked('confirm')!.id, { action: 'accept', content: { choice: 'cancel' } });
+    for (let attempt = 0; attempt < 200 && !asked('menu'); attempt++) await new Promise(resolve => setTimeout(resolve, 5));
+    expect(asked('menu')).toBeDefined();
+    expect(sessionEntry(session).needsYou).toBe(true);
+  } finally {
+    for (const request of pendingQuestions(session.getId())) resolveQuestion(request.id, { action: 'decline' });
+    await turn;
+    await session.dispose();
+    unbindRuntime(model);
+  }
+});
+
 // Stop on an agent (Esc, the phone's Stop) ends a command of its that waits
 // on the user's answer as well, so a confirmation left open does not go on
 // holding the session.

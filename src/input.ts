@@ -86,13 +86,7 @@ export function submit(session: Session, participant: string, typed: Typed, opti
     return { ...taken, ...(shownIn ? { shownIn } : {}) };
   };
   if (options.now && !session.canRun('session', participant)) {
-    // Sent now, a command waits only for what it stops, in front of whoever
-    // sent it, unless something queued before it goes first.
-    const behind = draft.commands.map(command => {
-      const { scope, agent } = waitsFor(session, participant, command);
-      return session.isQueuedFor(scope, agent);
-    });
-    draft.commands.forEach((command, index) => queueCommand(session, participant, command, window, behind[index]));
+    for (const command of draft.commands) queueCommand(session, participant, command, window, true);
     const queued = queueRest();
     void session.deliverQueuedMessages();
     return queued;
@@ -208,9 +202,13 @@ function waitsFor(session: Session, participant: string, command: Command): { sc
 }
 
 // What it asks when its turn comes is deferred when it waited for that
-// turn: the user may have gone elsewhere since they typed it.
-function queueCommand(session: Session, participant: string, command: Command, window: WindowCapabilities, deferred = true): void {
+// turn: the user may have gone elsewhere since they typed it. Sent `now`, it
+// waits only for what it stops, in front of whoever sent it, unless
+// something queued before it goes first, a command before it on the line
+// included.
+function queueCommand(session: Session, participant: string, command: Command, window: WindowCapabilities, now = false): void {
   const { scope, agent } = waitsFor(session, participant, command);
+  const deferred = !now || session.isQueuedFor(scope, agent);
   session.queueTask(command.text, agent, scope, () => { startCommand(session, participant, command, window, deferred); });
 }
 
