@@ -70,7 +70,10 @@ export interface Submission {
 // session runs them in order once they can. A command that fails at once
 // keeps the line in the input; one that opens its picker keeps what the line
 // has for the agents there until the choice is made. `now`, Ctrl+Enter, puts
-// the line in the queue and delivers the queue at once.
+// the line in the queue and delivers the queue at once, which steers text
+// into turns and stops whatever else holds what the line waits for, a
+// running command as much as a turn; with nothing running and nothing
+// queued, the line goes as Enter sends it.
 export function submit(session: Session, participant: string, typed: Typed, options: { window?: WindowCapabilities; now?: boolean } = {}): Submission {
   const { text, images = [], content } = typed;
   const window = options.window ?? {};
@@ -82,7 +85,7 @@ export function submit(session: Session, participant: string, typed: Typed, opti
     const shownIn = hasPrompt ? queuePrompt(session, participant, draft.prompt, images, draft.promptBlocks) : undefined;
     return { ...taken, ...(shownIn ? { shownIn } : {}) };
   };
-  if (options.now) {
+  if (options.now && (session.getQueuedMessageCount() > 0 || !session.canRun('session', participant))) {
     const queued = queueRest(draft.commands);
     void session.deliverQueuedMessages();
     return queued;

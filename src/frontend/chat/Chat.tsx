@@ -611,11 +611,8 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
     interrupt();
   };
 
+  // Ctrl+Enter: the session decides what sending now stops (see `submit`).
   const sendNow = (text = '', images: readonly ImageBlock[] = [], content?: MessageBlock[]) => {
-    if (currSession.getStatus() !== 'working' && currSession.getQueuedMessageCount() === 0) {
-      if (text || images.length) send(text, images, content);
-      return;
-    }
     if (text || images.length) send(text, images, content, selected, true);
     else void currSession.deliverQueuedMessages();
   };

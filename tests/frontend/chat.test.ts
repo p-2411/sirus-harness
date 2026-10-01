@@ -599,6 +599,33 @@ test.each(['\u001b[13;5u', '\u0018\u0013'])('Enter queues, Tab completes only, %
   }
 });
 
+// A command holding the agent (`/login` waiting on the browser, say) is not
+// a turn, but Ctrl+Enter on text for that agent stops it as it would one,
+// and the text goes.
+test('Ctrl+Enter on text for an agent a running command holds stops the command and sends the text', async () => {
+  const model = 'test-chat-send-now-task';
+  const binding = bindScriptedRuntime(model, (_input, emit) => emit({ type: 'text', text: 'Hello back.' }));
+  const session = new Session({ model });
+  let stopped = false;
+  session.runTask('sirus', '/login claude subscription', 'agent', task => new Promise<void>(resolve => {
+    task.signal.addEventListener('abort', () => { stopped = true; resolve(); });
+  }));
+  const chat = renderChat(session);
+  try {
+    await chat.flush();
+    await chat.type('hello');
+    await chat.type('\u001b[13;5u');
+    await chat.waitFor('Hello back.');
+    expect(stopped).toBe(true);
+    expect(binding.runtimes[0].prompts.map(prompt => prompt.text)).toEqual(['hello']);
+    expect(session.getQueuedMessageCount()).toBe(0);
+  } finally {
+    await chat.close();
+    await session.dispose();
+    unbindRuntime(model);
+  }
+});
+
 // A message for a working agent waits for its tool boundary, whether it is
 // typed on that agent's tab or mentions it from another one.
 test('a mention of a working agent typed on another tab waits as a message on its own tab does', async () => {
