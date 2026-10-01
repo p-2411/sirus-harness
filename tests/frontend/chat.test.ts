@@ -23,6 +23,7 @@ import { sessionEntry, viewOf } from '../../src/remote/view';
 import { submit } from '../../src/input';
 import { askQuestion, pendingQuestions, resolveQuestion } from '../../src/agent_runtime/permissions/questions';
 import { subscribeQuestionNotifications } from '../../src/frontend/useNotifications';
+import { questionText } from '../../src/frontend/chat/QuestionCard';
 import { asSignedIn, bindScriptedRuntime, signInToVendors, unbindRuntime } from '../support/runtime';
 import * as updater from '../../src/updater';
 
@@ -260,6 +261,27 @@ test('a queued command asking once its turn comes marks the session as needing y
     await chat.unmount();
     await session.dispose();
     unbindRuntime(model);
+  }
+});
+
+// The phone reads a command's question by its fields, as `questionText`
+// does: a confirmation says what it confirms, and a picker is the command's,
+// not its first section's.
+test('a command\'s question says what it asks where it is read by its fields', () => {
+  const session = new Session({ permissionMode: 'auto' });
+  try {
+    submit(session, 'sirus', { text: '/delete' }, { window: { deleteSession: () => {} } });
+    const [confirmation] = pendingQuestions(session.getId());
+    expect(questionText(confirmation, confirmation.fields[0])).toEqual({ question: confirmation.message });
+    expect(confirmation.message).toContain('This cannot be undone.');
+    resolveQuestion(confirmation.id, { action: 'accept', content: { choice: 'cancel' } });
+
+    asSignedIn(() => submit(session, 'sirus', { text: '/model' }));
+    const [picker] = pendingQuestions(session.getId());
+    expect(picker.prompt?.kind).toBe('menu');
+    expect(questionText(picker, picker.fields[0])).toEqual({ question: '/model' });
+  } finally {
+    for (const request of pendingQuestions(session.getId())) resolveQuestion(request.id, { action: 'decline' });
   }
 });
 

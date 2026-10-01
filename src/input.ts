@@ -294,13 +294,13 @@ async function pick(session: Session, participant: string, name: string, menu: C
 }
 
 // The picker as a question: the terminal draws it as the command's menu, the
-// phone as a choice among its items. A menu still loading is asked at once
-// and filled in when it has loaded. Null when it was put away.
+// phone as a choice among its items, under the command's name, since a
+// heading names only the section it opens. A menu still loading is asked at
+// once and filled in when it has loaded. Null when it was put away.
 async function choose(session: Session, participant: string, command: string, menu: CommandMenuEntry[] | Promise<CommandMenuEntry[]>,
   signal: AbortSignal, deferred: boolean): Promise<CommandMenuItem | null> {
   const choice = (entries: readonly CommandMenuEntry[]): QuestionField => ({
-    kind: 'choice', key: 'choice', required: true, multiple: false,
-    title: entries.find(entry => entry.type === 'heading')?.label ?? command,
+    kind: 'choice', key: 'choice', required: true, multiple: false, title: command,
     options: entries.flatMap(entry => entry.type === 'item' ? [{
       value: entry.key, label: entry.current ? `${entry.label} (current)` : entry.label,
       ...(entry.description ? { description: entry.description } : {}),
@@ -334,11 +334,13 @@ async function enter(session: Session, participant: string, prompt: string, secr
   return typeof value === 'string' && value ? value : null;
 }
 
-// A command's confirmation, asked of the user.
+// A command's confirmation, asked of the user. Its one field is titled with
+// what it confirms, since a device reading the question by its fields shows
+// a question-like title before the message.
 async function confirm(session: Session, participant: string, text: string, signal: AbortSignal, deferred: boolean): Promise<boolean> {
   const answer = await askQuestion({
     sessionId: session.getId(), requester: { participant }, message: text,
-    fields: [{ kind: 'choice', key: 'choice', title: 'Go ahead?', required: true, multiple: false,
+    fields: [{ kind: 'choice', key: 'choice', title: text, required: true, multiple: false,
       options: [{ value: 'cancel', label: 'Cancel' }, { value: 'confirm', label: 'Confirm' }] }],
     prompt: { kind: 'confirm', text }, ...(deferred ? { deferred } : {}),
   }, signal).answer;

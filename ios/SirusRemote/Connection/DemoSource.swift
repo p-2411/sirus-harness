@@ -176,11 +176,11 @@ import Foundation
 
     private func requests(_ session: String, _ participant: String) -> [[String: Any]] {
         if let asking, asking.session == session, asking.participant == participant {
-            // As Sirus asks a picker: one choice, titled by its first heading.
+            // As Sirus asks a picker: one choice, titled by its command.
             let picker = asking.picker
             return [[
                 "id": Self.commandQuestion, "kind": "question", "requester": "@\(participant)", "message": picker.command,
-                "fields": [["kind": "choice", "key": "choice", "title": picker.heading ?? picker.command, "required": true, "multiple": false,
+                "fields": [["kind": "choice", "key": "choice", "title": picker.command, "required": true, "multiple": false,
                             "options": picker.items.map { item -> [String: Any] in
                                 var option: [String: Any] = ["value": item.command, "label": item.current ? "\(item.label) (current)" : item.label]
                                 if let description = item.description { option["description"] = description }
@@ -228,12 +228,10 @@ import Foundation
         return []
     }
 
-    // What a command picker offers: what its items run, under the heading
-    // Sirus titles the question with.
+    // What a command picker offers: what its items run.
     private struct Picker {
         struct Item { let command: String; let label: String; let description: String?; let current: Bool }
         let command: String
-        let heading: String?
         let items: [Item]
     }
 
@@ -243,15 +241,15 @@ import Foundation
         let model = models[participant] ?? ""
         let thinking = thinkingLevels[participant] ?? "high"
         switch text {
-        case "/model": return Picker(command: text, heading: "Claude", items: [
+        case "/model": return Picker(command: text, items: [
             .init(command: "/model claude-sonnet-5", label: "Claude Sonnet 5", description: "Fast, for everyday work", current: model == "claude-sonnet-5"),
             .init(command: "/model claude-opus-5-5", label: "Claude Opus 5.5", description: "Most capable, slower", current: model == "claude-opus-5-5"),
             .init(command: "/model gpt-6-sol", label: "gpt-6-sol", description: "Everyday coding", current: model == "gpt-6-sol")
         ])
-        case "/thinking": return Picker(command: text, heading: nil, items: ["off", "low", "medium", "high", "max"].map { level in
+        case "/thinking": return Picker(command: text, items: ["off", "low", "medium", "high", "max"].map { level in
             .init(command: "/thinking \(level)", label: level, description: nil, current: thinking == level)
         })
-        case "/permissions": return Picker(command: text, heading: nil, items: [
+        case "/permissions": return Picker(command: text, items: [
             .init(command: "/permissions ask", label: "Ask for approval", description: nil, current: permissionMode == "ask for approval"),
             .init(command: "/permissions auto", label: "Auto approve", description: nil, current: permissionMode == "auto approve")
         ])
