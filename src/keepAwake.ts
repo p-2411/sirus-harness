@@ -6,7 +6,9 @@ import { subscribeSubagents } from './agent_runtime/tools/subagents';
 let unavailable = false;
 
 // Keeps the Mac from idle sleep while any session it is told to watch is
-// working, a worker included, or has /rc on, so a phone can still reach it.
+// working, a worker included, or has /rc on, so a phone can still reach it,
+// and while the window serves the phone the sessions with /rc on that no
+// window holds (`servesPhone`), which the phone reaches through it.
 // One `caffeinate -i` covers them all; it is killed when nothing needs it, and
 // by its own `-w` if Sirus dies first. A closed lid still sleeps the Mac.
 //
@@ -14,20 +16,21 @@ let unavailable = false;
 // ones, and the `caffeinate` in the meantime depends only on whether one of
 // those needs it, so `watch` swaps the list without starting it over.
 export interface KeepAwake {
-  watch(sessions: readonly Session[]): void;
+  watch(sessions: readonly Session[], servesPhone?: boolean): void;
   stop(): void;
 }
 
 export function keepAwake(): KeepAwake {
   let child: ChildProcess | null = null;
   let watched: readonly Session[] = [];
+  let phone = false;
   let unsubscribes: (() => void)[] = [];
   const release = () => {
     child?.kill();
     child = null;
   };
   const update = () => {
-    const needed = watched.some(session => session.isRemote() || session.isActive());
+    const needed = phone || watched.some(session => session.isRemote() || session.isActive());
     if (!needed) { release(); return; }
     if (child || unavailable) return;
     const started = spawn('caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore' });
@@ -42,9 +45,10 @@ export function keepAwake(): KeepAwake {
   };
   const stopSubagents = subscribeSubagents(update);
   return {
-    watch(sessions) {
+    watch(sessions, servesPhone = false) {
       stopWatching();
       watched = sessions;
+      phone = servesPhone;
       unsubscribes = sessions.map(session => session.subscribe(update));
       update();
     },
@@ -52,6 +56,7 @@ export function keepAwake(): KeepAwake {
       stopWatching();
       stopSubagents();
       watched = [];
+      phone = false;
       release();
     },
   };

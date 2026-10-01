@@ -10,7 +10,9 @@ import { describeProcesses, describeProcessesInBackground, processExists, type P
 // window may read it. A window keeps what it has claimed until it exits, and a
 // window that dies leaves claims that every other window sees as nobody's.
 //
-// A claim is a file in `owners/`, named `<session id>.<generation>`. To claim
+// A claim is a file in `owners/`, named `<session id>.<generation>`, the id
+// written as `encodeURIComponent` writes it, or `@phone-server.<generation>`
+// for the phone's server (`PHONE_SERVER`, below). To claim
 // a session a window creates the file for the generation after the newest one
 // it sees, with an exclusive create, and of any number of windows doing so at
 // once exactly one gets the file; the others look again and find its claim.
@@ -41,9 +43,11 @@ import { describeProcesses, describeProcessesInBackground, processExists, type P
 // The claim of the one window that serves the phone the sessions with /rc on
 // that no window holds (see `src/remote`), made and taken over as a session's
 // is: of any number of running windows exactly one has it, and once that one
-// has gone the next to claim it does. It is no session's whatever their ids
-// are: a symbol, which no id is, and its file is named with an `@`, which a
-// session's file never is, since `encodeURIComponent` writes it as `%40`.
+// has gone the next to claim it does. A window has it only while there are
+// such sessions to serve (`claimPhoneServer`). It is no session's whatever
+// their ids are: a symbol, which no id is, and its file is named with an `@`,
+// which a session's file never is, since `encodeURIComponent` writes it as
+// `%40`.
 export const PHONE_SERVER: unique symbol = Symbol('phone server');
 const PHONE_SERVER_FILE = '@phone-server';
 
@@ -295,7 +299,7 @@ export function holdsSession(id: Claimant, directory: string = dataDirectory()):
   return held.get(directory)?.has(id) ?? false;
 }
 
-export function heldSessions(directory: string = dataDirectory()): Claimant[] {
+export function heldClaims(directory: string = dataDirectory()): Claimant[] {
   return [...held.get(directory)?.keys() ?? []];
 }
 
@@ -428,6 +432,19 @@ export function claimSession(id: Claimant, directory: string = dataDirectory()):
   }
 }
 
+// Takes the phone's server for this window unless another window that is
+// still running has it, and says whether this window has it now. Only a claim
+// the disk took counts: one it would not take is held in memory only (see
+// `claimSession`), as every window would hold it, and each would open its own
+// copy of a session for the phone. That one is let go of again.
+export function claimPhoneServer(directory: string = dataDirectory()): boolean {
+  if (claimSession(PHONE_SERVER, directory) !== null) return false;
+  const newest = newestClaims(directory, PHONE_SERVER)?.get(PHONE_SERVER);
+  if (newest && isMine(newest, directory, thisWindow())) return true;
+  unhold(PHONE_SERVER, directory);
+  return false;
+}
+
 // Lets go of the session, if it is still this window's: its claim is replaced
 // by a release of the same generation (see the top of this file). Where
 // another window has taken the session already, this one had lost it and
@@ -445,7 +462,7 @@ export function releaseSession(id: Claimant, directory: string = dataDirectory()
 }
 
 export function releaseAllSessions(directory: string = dataDirectory()): void {
-  for (const id of heldSessions(directory)) releaseSession(id, directory);
+  for (const id of heldClaims(directory)) releaseSession(id, directory);
 }
 
 // The window that owns the session when it is another one that is still
@@ -460,12 +477,19 @@ export function foreignOwner(id: Claimant, directory: string = dataDirectory()):
   return newest?.owner && !isMine(newest, directory, me) && stillRunning([newest.owner], 'gone').length > 0 ? newest.owner : null;
 }
 
-// The id of every session another window that is still running owns, in one
-// look at the directory and at most one at the processes, for the sidebar and
-// the refresh to read, or null when the claims could not be read. An owner
-// found running before is taken to be running while its pid is in use (see
-// `described`).
-export function foreignOwners(directory: string = dataDirectory()): Set<Claimant> | null {
+// What the windows other than this one that are still running have claimed:
+// the id of every session they own, and whether one of them serves the phone
+// (`PHONE_SERVER`).
+export interface ForeignClaims {
+  sessions: Set<string>;
+  phoneServer: boolean;
+}
+
+// What other running windows have claimed, in one look at the directory and
+// at most one at the processes, for the sidebar and the refresh to read, or
+// null when the claims could not be read. An owner found running before is
+// taken to be running while its pid is in use (see `described`).
+export function foreignOwners(directory: string = dataDirectory()): ForeignClaims | null {
   const look = lookAtOthersClaims(directory);
   return look && look.judge(describeProcesses(look.pids));
 }
@@ -474,7 +498,7 @@ export function foreignOwners(directory: string = dataDirectory()): Set<Claimant
 // claims are read before it runs, so what comes back may be out of date by the
 // time it does: it can say what to show and which sessions to ask about again,
 // but whatever changes what a window holds is decided on a claim made then.
-export async function foreignOwnersInBackground(directory: string = dataDirectory()): Promise<Set<Claimant> | null> {
+export async function foreignOwnersInBackground(directory: string = dataDirectory()): Promise<ForeignClaims | null> {
   const look = lookAtOthersClaims(directory);
   return look && look.judge(await describeProcessesInBackground(look.pids));
 }
@@ -491,9 +515,13 @@ function lookAtOthersClaims(directory: string) {
   const look = lookAtOwners(claimed.map(([, owner]) => owner), 'running and gone');
   return {
     pids: look.pids,
-    judge(info: ReadonlyMap<number, ProcessInfo>): Set<Claimant> {
+    judge(info: ReadonlyMap<number, ProcessInfo>): ForeignClaims {
       const running = new Set(look.judge(info));
-      return new Set(claimed.filter(([, owner]) => running.has(owner)).map(([id]) => id));
+      const ids = claimed.filter(([, owner]) => running.has(owner)).map(([id]) => id);
+      return {
+        sessions: new Set(ids.filter((id): id is string => id !== PHONE_SERVER)),
+        phoneServer: ids.includes(PHONE_SERVER),
+      };
     },
   };
 }

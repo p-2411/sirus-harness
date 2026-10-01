@@ -222,6 +222,35 @@ describe('the phone', () => {
     expect(opened).toEqual(['left-serving']);
   });
 
+  // While remote control cannot listen, each time the window hands over what
+  // it serves it tries again, and a failure that has not changed is not said
+  // again over whatever was said since. Here every port it may use is taken.
+  test('says once that remote control is not listening while the failure stays the same', async () => {
+    const taken: ReturnType<typeof Bun.serve>[] = [];
+    for (let port = 47470; port <= 47479; port++) {
+      try {
+        taken.push(Bun.serve({ hostname: '127.0.0.1', port, fetch: () => new Response('') }));
+      } catch {
+        // Something has it already.
+      }
+    }
+    const snapshot = new Session({ id: 'left-offline', name: 'Left offline', model, remote: true }).toSnapshot();
+    const unheld = { listed: [new SavedSession(snapshot, null)], open: async () => null };
+    const reports: string[] = [];
+    try {
+      syncRemoteSessions([], text => reports.push(text), unheld);
+      await until(() => reports.length === 1, 'the failure to be said');
+      expect(reports[0]).toContain('No free port');
+      // Trying again fails without waiting on anything.
+      syncRemoteSessions([], text => reports.push(text), unheld);
+      await new Promise(resolve => setImmediate(resolve));
+      expect(remoteAddress()).toBeNull();
+      expect(reports).toHaveLength(1);
+    } finally {
+      for (const server of taken) server.stop(true);
+    }
+  });
+
   test('a picker a command opens is a request of the session, answered from any device', async () => {
     bindScriptedRuntime(model, (_input, emit) => { emit({ type: 'text', text: 'Done' }); });
     const session = await servedSession({ name: 'Picker', model, permissionMode: 'auto' });

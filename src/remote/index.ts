@@ -97,6 +97,10 @@ let focus: { sessionId: string; participant: string; at: number } | null = null;
 let listTimer: ReturnType<typeof setTimeout> | null = null;
 let lastList = '';
 let toldAboutPushes = false;
+// What the last try to listen that failed said, until one succeeds: a failure
+// that has not changed is not said again each time the sessions are handed
+// over, over whatever was said since.
+let lastFailure = '';
 
 // ── Tailscale ────────────────────────────────────────────────────────────
 
@@ -455,6 +459,7 @@ function start(): Promise<Listener> {
   if (listener) return Promise.resolve(listener);
   starting ??= tailnetSelf().then(self => {
     listener = listen(self);
+    lastFailure = '';
     return listener;
   }).finally(() => { starting = null; });
   return starting;
@@ -523,7 +528,11 @@ export function syncRemoteSessions(all: readonly Session[], report: (text: strin
     else unsubscribe(socket);
   }
   if (serving() && !listener) {
-    start().catch((error: unknown) => report(`Remote control is not listening. ${error instanceof Error ? error.message : String(error)}`));
+    start().catch((error: unknown) => {
+      const failure = `Remote control is not listening. ${error instanceof Error ? error.message : String(error)}`;
+      if (failure !== lastFailure) report(failure);
+      lastFailure = failure;
+    });
   } else if (!serving() && listener) {
     stopRemoteControl();
   }

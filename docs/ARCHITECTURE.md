@@ -720,10 +720,14 @@ first window the phone reaches it through opens it, and another window lists it 
 once its refresh finds it owned. Only one window is handed them: the one holding the phone's
 claim (`PHONE_SERVER` in `sessionOwners`), a claim like a session's but of no session: a
 symbol rather than an id, in a file named `@phone-server.<generation>`, which no session's
-percent-encoded id can be. A window makes it while there are such sessions and no other running window has it.
+percent-encoded id can be. A window makes it while there are such sessions and no other running window has it,
+and lets go of it once there are none; a claim the disk would not take, held in memory only,
+does not count, since every window could hold one (`claimPhoneServer`). The refresh reads
+another window's phone claim apart from the sessions windows own (`foreignOwners`).
 So however many windows run, each such session is listed once and one window listens for
-it; when that window goes, the next refresh elsewhere takes the claim over. A window still
-serves the `/rc` sessions it holds itself.
+it; when that window goes, the next refresh elsewhere takes the claim over. While a window
+serves them, `keepAwake` keeps the Mac awake for them as for a session it holds with `/rc`
+on. A window still serves the `/rc` sessions it holds itself.
 
 A session another window owns is not claimed when it is selected. It is shown as a view: a
 `Session` built from its file, read live (its open tool calls are shown as still going,

@@ -1511,6 +1511,111 @@ describe('session ownership in a window', () => {
     }
   });
 
+  // What the phone is handed is handed again only when it changes: another
+  // window's save of a session it works on is no reason to set remote control
+  // up again, and a Tailscale that is down is not asked again at every look.
+  scenario('hands the phone the sessions nobody has open again only when they change, not at another window\'s save', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    const left = snapshotOf('left', 'Left serving', { remote: true });
+    const theirs = snapshotOf('theirs', 'Theirs');
+    saveSessionSnapshots([mine, left, theirs], null);
+    const owner = await otherWindow(theirs.id, directory);
+    const refresh = holdRefresh();
+    const serve = spyOn(remote, 'syncRemoteSessions').mockImplementation(() => () => {});
+    const window = mountApp(directory, mine.id);
+    const listedIds = () => (serve.mock.calls.at(-1)![2] as remote.UnheldSessions).listed.map(session => session.getId());
+    try {
+      await window.flush();
+      await refresh.look();
+      await window.flush();
+      expect(listedIds()).toEqual(['left']);
+      const handed = serve.mock.calls.length;
+      expect(await renameFrom(owner, theirs.id, 'Renamed')).toBe(true);
+      await refresh.look();
+      await window.flush();
+      expect(window.screen()).toContain('Renamed');
+      expect(serve.mock.calls.length).toBe(handed);
+    } finally {
+      owner.kill();
+      window.close();
+      serve.mockRestore();
+      refresh.restore();
+    }
+  });
+
+  // The phone's claim is this window's only while it serves the phone a
+  // session nobody has open: once the phone has opened the last of them here,
+  // another window is free to serve the next one left serving /rc.
+  scenario('lets go of the phone\'s claim once it serves the phone no session that nobody has open', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    const left = snapshotOf('left', 'Left serving', { remote: true });
+    saveSessionSnapshots([mine, left], null);
+    const serve = spyOn(remote, 'syncRemoteSessions').mockImplementation(() => () => {});
+    const window = mountApp(directory, mine.id);
+    try {
+      await window.flush();
+      expect(holdsSession(PHONE_SERVER)).toBe(true);
+      const { open } = serve.mock.calls.at(-1)![2] as remote.UnheldSessions;
+      expect((await open(left.id))?.getId()).toBe(left.id);
+      await until(() => !holdsSession(PHONE_SERVER), 'the phone\'s claim to be let go');
+      expect(claimFromAnotherWindow(PHONE_SERVER, directory)).toBeNull();
+    } finally {
+      window.close();
+      serve.mockRestore();
+    }
+  });
+
+  // Where the disk will not keep claims, every window would hold the phone's
+  // claim in its own memory, and each would open its own copy of a session
+  // for the phone: none serves the sessions nobody has open.
+  scenario('serves the phone no session that nobody has open where the data directory will not keep its claim', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    const left = snapshotOf('left', 'Left serving', { remote: true });
+    saveSessionSnapshots([mine, left], null);
+    const owners = join(directory, 'owners');
+    mkdirSync(owners, { recursive: true });
+    chmodSync(owners, 0o500);
+    const serve = spyOn(remote, 'syncRemoteSessions').mockImplementation(() => () => {});
+    const window = mountApp(directory, mine.id);
+    try {
+      await window.flush();
+      await window.flush();
+      expect(window.screen()).toContain('Sirus cannot keep track');
+      expect((serve.mock.calls.at(-1)![2] as remote.UnheldSessions).listed).toEqual([]);
+      expect(holdsSession(PHONE_SERVER)).toBe(false);
+    } finally {
+      chmodSync(owners, 0o700);
+      window.close();
+      serve.mockRestore();
+    }
+  });
+
+  // The phone reaches a session nobody has open through this window, so the
+  // Mac stays awake for it as it does for one this window holds.
+  scenario('keeps the Mac awake while it serves the phone a session nobody has open', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    const left = snapshotOf('left', 'Left serving', { remote: true });
+    saveSessionSnapshots([mine, left], null);
+    const awake = countCaffeinate();
+    const serve = spyOn(remote, 'syncRemoteSessions').mockImplementation(() => () => {});
+    const window = mountApp(directory, mine.id);
+    try {
+      await window.flush();
+      expect(awake.counts).toEqual({ started: 1, stopped: 0 });
+      // Opened for the phone, it is held here, and the Mac stays awake for it
+      // without a restart in between.
+      const { open } = serve.mock.calls.at(-1)![2] as remote.UnheldSessions;
+      await open(left.id);
+      await until(() => holdsSession(left.id), 'the opened session to be held');
+      await window.flush();
+      expect(awake.counts).toEqual({ started: 1, stopped: 0 });
+    } finally {
+      window.close();
+      serve.mockRestore();
+      awake.restore();
+    }
+  });
+
   scenario('refuses to delete a session another window owns, in the words of the refusal', async () => {
     const mine = snapshotOf('mine', 'Mine');
     const free = snapshotOf('free', 'Free');

@@ -15,7 +15,6 @@ import { parseMouseWheel } from './interaction/mouse';
 import { rowToLine } from './terminal/screen';
 import SubscriptionLimits from './SubscriptionLimits';
 import type { SessionFileProblem } from '../persistence/sessions';
-import type { Claimant } from '../persistence/sessionOwners';
 import type { UpdateState } from '../updater';
 import { applyInputEdit, createInputHistory, inputEditForKey, isTerminalReport, type InputState } from './chat/editor';
 
@@ -254,7 +253,7 @@ export function SessionItem<T extends SessionListing>({ session, isSelected, onS
   );
 }
 
-const NO_SESSIONS: ReadonlySet<Claimant> = new Set();
+const NO_SESSIONS: ReadonlySet<string> = new Set();
 
 export default function SideBar<T extends SessionListing>({ sessions, currSession, selectSession, focusDraftSession, deleteSession, renameSession: commitRename, collapsed = false, directory = process.cwd(), onFocusChange, isActive = true, updateState = null, ownedElsewhere = NO_SESSIONS, onRefuse }: {
   sessions: readonly T[]; currSession: SessionListing | null; selectSession: (session: T) => void; focusDraftSession: () => void;
@@ -262,7 +261,7 @@ export default function SideBar<T extends SessionListing>({ sessions, currSessio
   directory?: string; onFocusChange?: (focused: boolean) => void; isActive?: boolean; updateState?: UpdateState | null;
   // The sessions another Sirus window owns, which this one can show and select
   // but not rename or delete; `onRefuse` says so.
-  ownedElsewhere?: ReadonlySet<Claimant>; onRefuse?: (session: T, action: string) => void;
+  ownedElsewhere?: ReadonlySet<string>; onRefuse?: (session: T, action: string) => void;
 }) {
   const ref = useRef<DOMElement>(null);
   useSelectionRegion(ref);

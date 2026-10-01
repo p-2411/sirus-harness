@@ -24,9 +24,9 @@ import {
 import { SessionSaves } from "../persistence/sessionSaves";
 import { UNREADABLE } from "../persistence/atomicJson";
 import {
-  PHONE_SERVER, claimSession, claimsNotKeptNotice, foreignOwners, foreignOwnersInBackground, forgetSession, openElsewhere, ownerUnknown,
-  releaseAllSessions, releaseSession,
-  watchClaimsKept, type Claimant, type SessionOwner,
+  PHONE_SERVER, claimPhoneServer, claimSession, claimsNotKeptNotice, foreignOwners, foreignOwnersInBackground, forgetSession, holdsSession,
+  openElsewhere, ownerUnknown, releaseAllSessions, releaseSession,
+  watchClaimsKept, type ForeignClaims, type SessionOwner,
   type UnknownOwner,
 } from "../persistence/sessionOwners";
 import { loadSessionDefaults, openSettings } from "../persistence/settings";
@@ -204,12 +204,20 @@ function removedElsewhere(session: SessionListing): string {
 
 // Whether two looks at the sessions another window owns found the same ones,
 // so that a look that changed nothing changes nothing on screen.
-function sameIds(left: ReadonlySet<Claimant>, right: ReadonlySet<Claimant>): boolean {
+function sameIds(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
   return left.size === right.size && [...left].every(id => right.has(id));
 }
 
 function sameItems<T>(left: readonly T[], right: readonly T[]): boolean {
   return left.length === right.length && left.every((item, index) => item === right[index]);
+}
+
+// The list as the last render had it where its items are the same, so that
+// what is set up for it is not set up again for a list that did not change.
+function useSteadyItems<T>(items: readonly T[]): readonly T[] {
+  const kept = useRef(items);
+  if (!sameItems(kept.current, items)) kept.current = items;
+  return kept.current;
 }
 
 // The snapshot a view is built from again, with each message the view before
@@ -273,10 +281,11 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
 
   const take = (id: string, notices: string[]) => takeSession(id, undefined, launchDirectory, notices);
 
-  // The sessions another window that is still running owns, for the sidebar's
-  // mark, and the phone's server when another window is it; the refresh reads
-  // them from the disk.
-  const [ownedElsewhere, setOwnedElsewhere] = useState<ReadonlySet<Claimant>>(() => foreignOwners() ?? new Set());
+  // What other windows that are still running have: the sessions they own,
+  // for the sidebar's mark, and whether one serves the phone; the refresh
+  // reads them from the disk.
+  const [elsewhere, setElsewhere] = useState<ForeignClaims>(() => foreignOwners() ?? { sessions: new Set(), phoneServer: false });
+  const ownedElsewhere: ReadonlySet<string> = elsewhere.sessions;
   const [workspace, setWorkspace] = useState(() => {
     const listing = loadSavedSessions(undefined, launchDirectory);
     const notices = [...listing.notices ?? []];
@@ -290,7 +299,8 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     // What the window opens on is its own unless another window has it: the
     // session it resumes. One another window has is shown read-only instead.
     // A session left serving /rc is not opened: the phone reaches it through
-    // whichever window is running, which opens it when the phone does.
+    // the one window that serves the phone (`PHONE_SERVER`), which opens it
+    // when the phone does.
     if (resumed) {
       const taken = take(resumed.getId(), notices);
       if ('loaded' in taken) initial = holding(initial, holdLoaded(taken.loaded), true);
@@ -327,12 +337,12 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     currentWorkspace.current.sessions.find(session => session.getId() === id && !retired.current.has(session)) ?? null;
   // What an open found of one session: whose it is is known without another
   // look at every claim.
-  const markOwnedElsewhere = (id: string, owned: boolean) => setOwnedElsewhere(previous => {
-    if (previous.has(id) === owned) return previous;
-    const next = new Set(previous);
-    if (owned) next.add(id);
-    else next.delete(id);
-    return next;
+  const markOwnedElsewhere = (id: string, owned: boolean) => setElsewhere(previous => {
+    if (previous.sessions.has(id) === owned) return previous;
+    const sessions = new Set(previous.sessions);
+    if (owned) sessions.add(id);
+    else sessions.delete(id);
+    return { ...previous, sessions };
   });
   // What stays up until something replaces it, and what is said once and goes:
   // the second never takes the first's place.
@@ -377,17 +387,16 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   // focus reporting and the notifications that depend on it, likewise
   useTerminalFocus();
   // What this window runs: the sessions it owns and the draft. Only these
-  // notify, keep the Mac awake or run for the phone. A session another window
-  // is running has /rc on in its file, and this window must not serve it too.
+  // notify, and of these the ones with /rc on are served to the phone. A
+  // session another window is running has /rc on in its file, and this window
+  // must not serve it too.
   const processSessions = useMemo(() => [...sessions, draftSession], [sessions, draftSession]);
   // The sessions serving /rc that no running window holds: the phone reaches
   // them through one window, the one with the phone's claim (`PHONE_SERVER`),
-  // which opens one when the phone does. While another running window has
-  // that claim, as the last look found, this one leaves them to it; once that
-  // window has gone, the next look lets this one claim it.
-  const unheldForPhone = useMemo(() => saved.filter(item => item.isRemote() && !item.getProblem() && !ownedElsewhere.has(item.getId())),
-    [saved, ownedElsewhere]);
-  const servesPhone = () => unheldForPhone.length > 0 && !ownedElsewhere.has(PHONE_SERVER) && claimSession(PHONE_SERVER) === null;
+  // which opens one when the phone does. The same list while its sessions are
+  // the same, however often another window's save changes the rest.
+  const unheldForPhone = useSteadyItems(useMemo(
+    () => saved.filter(item => item.isRemote() && !item.getProblem() && !ownedElsewhere.has(item.getId())), [saved, ownedElsewhere]));
   useNotifications(processSessions);
   // One watcher, handed the current list, so that opening a session does not
   // restart the `caffeinate` a working one needs.
@@ -396,16 +405,25 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     awake.current = keepAwake();
     return () => awake.current?.stop();
   }, []);
-  useEffect(() => awake.current?.watch(processSessions), [processSessions]);
-  // Remote control serves whichever of them have /rc on, and the ones
-  // nobody holds, and opens the phone at the session and agent on screen here.
-  useEffect(() => syncRemoteSessions(processSessions, setStorageNotice, {
-    listed: servesPhone() ? unheldForPhone : [],
-    open: id => {
-      const listing = currentWorkspace.current.saved.find(item => item.getId() === id);
-      return listing ? open(listing, false) : Promise.resolve(heldSession(id));
-    },
-  }), [processSessions, unheldForPhone]);
+  // Remote control serves whichever of them have /rc on, and opens the phone
+  // at the session and agent on screen here. The sessions nobody holds are
+  // served too while this window has the phone's claim, which it takes while
+  // there are some and no other running window has it, as the last look
+  // found, and lets go of once there are none. Whatever the phone reaches
+  // through this window keeps the Mac awake.
+  const phoneServedElsewhere = elsewhere.phoneServer;
+  useEffect(() => {
+    const servesPhone = unheldForPhone.length > 0 && !phoneServedElsewhere && claimPhoneServer();
+    if (!servesPhone && holdsSession(PHONE_SERVER)) releaseSession(PHONE_SERVER);
+    awake.current?.watch(processSessions, servesPhone);
+    return syncRemoteSessions(processSessions, setStorageNotice, {
+      listed: servesPhone ? unheldForPhone : [],
+      open: id => {
+        const listing = currentWorkspace.current.saved.find(item => item.getId() === id);
+        return listing ? open(listing, false) : Promise.resolve(heldSession(id));
+      },
+    });
+  }, [processSessions, unheldForPhone, phoneServedElsewhere]);
   useEffect(() => {
     const focus = () => setRemoteFocus(activeSession.getId(), activeSession.getSelectedParticipant());
     focus();
@@ -723,15 +741,16 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       if (refreshing) return;
       refreshing = true;
       try {
-        const owners = await foreignOwnersInBackground();
+        const claims = await foreignOwnersInBackground();
         const revisions = loadSessionRevisions();
         if (disposed) return;
         // A look that failed says nothing of what other windows did: nothing
         // is dropped, taken or marked on it.
-        if (!owners || !revisions) {
+        if (!claims || !revisions) {
           setStorageNotice('Could not refresh sessions: the data directory could not be read.');
           return;
         }
+        const owners = claims.sessions;
         // The draft takes up what another window saved for new sessions.
         currentWorkspace.current.draftSession.followSessionDefaults();
         const notices: string[] = [];
@@ -796,9 +815,10 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
         });
         // The marks are the look's, but for the sessions this window holds now,
         // which it knows as of now and the look knew as of before `ps` ran.
-        const holdsNow = new Set<Claimant>(currentWorkspace.current.sessions.map(session => session.getId()));
+        const holdsNow = new Set(currentWorkspace.current.sessions.map(session => session.getId()));
         const marked = new Set([...owners].filter(id => !holdsNow.has(id)));
-        setOwnedElsewhere(before => sameIds(before, marked) ? before : marked);
+        setElsewhere(before => sameIds(before.sessions, marked) && before.phoneServer === claims.phoneServer ? before
+          : { sessions: sameIds(before.sessions, marked) ? before.sessions : marked, phoneServer: claims.phoneServer });
         // What is on screen and not held here: a view, or a file that could
         // not be opened. Either one whose file has gone gives way to the draft.
         const screen = currentWorkspace.current.screen;

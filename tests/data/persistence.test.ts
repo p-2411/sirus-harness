@@ -29,7 +29,7 @@ import {
   foreignOwner,
   foreignOwners,
   forgetSession,
-  heldSessions,
+  heldClaims,
   holdsSession,
   releaseAllSessions,
   releaseSession,
@@ -869,10 +869,10 @@ describe('session ownership', () => {
     try {
       expect(claimSession(PHONE_SERVER, directory)).toBeNull();
       expect(holdsSession('phone-server', directory)).toBe(false);
-      expect(heldSessions(directory)).toEqual([PHONE_SERVER]);
+      expect(heldClaims(directory)).toEqual([PHONE_SERVER]);
       const owners = foreignOwners(directory)!;
-      expect(owners.has('phone-server') && owners.has('@phone-server')).toBe(true);
-      expect(owners.has(PHONE_SERVER)).toBe(false);
+      expect(owners.sessions.has('phone-server') && owners.sessions.has('@phone-server')).toBe(true);
+      expect(owners.phoneServer).toBe(false);
     } finally {
       releaseAllSessions(directory);
       await crash(window);
@@ -886,7 +886,7 @@ describe('session ownership', () => {
     expect(claimSession('a.b', directory)).toBeNull();
     expect(claims()).toEqual(['a.b.1']);
     expect(holdsSession('a.b', directory)).toBe(true);
-    expect(heldSessions(directory)).toEqual(['a.b']);
+    expect(heldClaims(directory)).toEqual(['a.b']);
     releaseSession('a.b', directory);
     expect(holdsSession('a.b', directory)).toBe(false);
     // Letting go replaces the claim, so 1 stays taken and one file is left.
@@ -907,7 +907,7 @@ describe('session ownership', () => {
     try {
       expect(claimSession('shared', directory)).toMatchObject({ pid: other.pid });
       expect(foreignOwner('shared', directory)).toMatchObject({ pid: other.pid });
-      expect(foreignOwners(directory)!.has('shared')).toBe(true);
+      expect(foreignOwners(directory)!.sessions.has('shared')).toBe(true);
       expect(holdsSession('shared', directory)).toBe(false);
       // Nothing this window holds in memory reaches the file, or removes it.
       expect(saveSessionSnapshot({ ...shared, name: 'Stale copy' }, directory)).toHaveProperty('refused');
@@ -917,7 +917,7 @@ describe('session ownership', () => {
       await crash(other);
       expect(claims()).toEqual(['shared.1']);
       expect(foreignOwner('shared', directory)).toBeNull();
-      expect(foreignOwners(directory)!.size).toBe(0);
+      expect(foreignOwners(directory)!.sessions.size).toBe(0);
       expect(claimSession('shared', directory)).toBeNull();
       expect(claims()).toEqual(['shared.2']);
       expect(saveSessionSnapshot({ ...shared, name: 'Mine' }, directory)).toHaveProperty('revision');
@@ -937,7 +937,7 @@ describe('session ownership', () => {
     const gone = Bun.spawn(['true']);
     await gone.exited;
     writeFileSync(path.join(owners, 'gone.1'), JSON.stringify({ pid: gone.pid, startedAt: 'Mon Jan  1 00:00:00 2001' }));
-    expect(foreignOwners(directory)!.size).toBe(0);
+    expect(foreignOwners(directory)!.sessions.size).toBe(0);
     expect(claimSession('reused', directory)).toBeNull();
     expect(claimSession('gone', directory)).toBeNull();
     expect(claims()).toEqual(['gone.2', 'reused.2']);
@@ -971,7 +971,7 @@ describe('session ownership', () => {
     const other = await otherWindow('zoned', directory, { ...process.env, TZ: 'Asia/Tokyo' });
     try {
       expect(foreignOwner('zoned', directory)).toMatchObject({ pid: other.pid });
-      expect(foreignOwners(directory)!.has('zoned')).toBe(true);
+      expect(foreignOwners(directory)!.sessions.has('zoned')).toBe(true);
       expect(claimSession('zoned', directory)).toMatchObject({ pid: other.pid });
       expect(holdsSession('zoned', directory)).toBe(false);
     } finally {
@@ -1015,7 +1015,7 @@ describe('session ownership', () => {
     // Unable to read a claim is no sign that nobody has the session.
     writeFileSync(path.join(owners, 'garbled.1'), '{ not json');
     expect(foreignOwner('garbled', directory)).not.toBeNull();
-    expect(foreignOwners(directory)!.has('garbled')).toBe(true);
+    expect(foreignOwners(directory)!.sessions.has('garbled')).toBe(true);
     expect(claimSession('garbled', directory)).not.toBeNull();
     expect(holdsSession('garbled', directory)).toBe(false);
     expect(saveSessionSnapshot(session('garbled'), directory)).toHaveProperty('refused');
@@ -1058,12 +1058,37 @@ describe('session ownership', () => {
     stop();
   });
 
+  // A claim held in memory is one every window could hold at once, so the
+  // phone's server is this window's only with a claim on the disk; another
+  // window's is reported apart from the sessions windows own.
+  test('has the phone\'s server only with a claim the disk keeps, and says apart from the sessions when another window has it', async () => {
+    const owners = path.join(directory, 'owners');
+    mkdirSync(owners, { recursive: true });
+    chmodSync(owners, 0o500);
+    try {
+      expect(sessionOwners.claimPhoneServer(directory)).toBe(false);
+      expect(holdsSession(PHONE_SERVER, directory)).toBe(false);
+    } finally {
+      chmodSync(owners, 0o700);
+    }
+    expect(sessionOwners.claimPhoneServer(directory)).toBe(true);
+    expect(holdsSession(PHONE_SERVER, directory)).toBe(true);
+    releaseSession(PHONE_SERVER, directory);
+    const window = await otherWindow(PHONE_SERVER, directory);
+    try {
+      expect(sessionOwners.claimPhoneServer(directory)).toBe(false);
+      expect(foreignOwners(directory)).toEqual({ sessions: new Set(), phoneServer: true });
+    } finally {
+      await crash(window);
+    }
+  });
+
   test('the refresh describes a live owner once while its claim stays as it is, a claim or a save afresh, and a dead one never again', async () => {
     const other = await otherWindow('watched', directory);
     const describe = spyOn(processStart, 'describeProcesses');
     const looksAt = (pid: number) => describe.mock.calls.filter(([pids]) => pids.includes(pid)).length;
     try {
-      for (let look = 0; look < 5; look++) expect(foreignOwners(directory)!.has('watched')).toBe(true);
+      for (let look = 0; look < 5; look++) expect(foreignOwners(directory)!.sessions.has('watched')).toBe(true);
       expect(looksAt(other.pid)).toBe(1);
       // A pid that answers a signal may be a zombie or another process by
       // now, and taking the session or refusing a save goes by what it is.
@@ -1072,7 +1097,7 @@ describe('session ownership', () => {
       expect(looksAt(other.pid)).toBe(3);
       // Gone is seen without describing it, and stays gone.
       await crash(other);
-      expect(foreignOwners(directory)!.size).toBe(0);
+      expect(foreignOwners(directory)!.sessions.size).toBe(0);
       expect(claimSession('watched', directory)).toBeNull();
       expect(looksAt(other.pid)).toBe(3);
     } finally {
@@ -1084,13 +1109,13 @@ describe('session ownership', () => {
   test('an owner seen running that has since died and not been collected does not keep the session from a window that claims it', async () => {
     const owner = await unreapedWindow('undead', directory);
     try {
-      expect(foreignOwners(directory)!.has('undead')).toBe(true);
+      expect(foreignOwners(directory)!.sessions.has('undead')).toBe(true);
       await owner.die();
       expect(() => process.kill(owner.pid, 0)).not.toThrow();
       expect(foreignOwner('undead', directory)).toBeNull();
       expect(claimSession('undead', directory)).toBeNull();
       // What the claim found is what the refresh goes by from then on.
-      expect(foreignOwners(directory)!.size).toBe(0);
+      expect(foreignOwners(directory)!.sessions.size).toBe(0);
     } finally {
       owner.end();
     }
@@ -1106,7 +1131,7 @@ describe('session ownership', () => {
     try {
       expect(foreignOwner('blank', directory)).toBeNull();
       expect(foreignOwner('blank', directory)).toMatchObject({ pid: other.pid });
-      expect(foreignOwners(directory)!.has('blank')).toBe(true);
+      expect(foreignOwners(directory)!.sessions.has('blank')).toBe(true);
       expect(claimSession('blank', directory)).toMatchObject({ pid: other.pid });
     } finally {
       exists.mockRestore();
@@ -1262,7 +1287,7 @@ describe('session ownership', () => {
     try {
       expect(() => process.kill(zombie.pid, 0)).not.toThrow();
       expect(foreignOwner('zombie', directory)).toBeNull();
-      expect(foreignOwners(directory)!.size).toBe(0);
+      expect(foreignOwners(directory)!.sessions.size).toBe(0);
       expect(claimSession('zombie', directory)).toBeNull();
     } finally {
       zombie.end();
