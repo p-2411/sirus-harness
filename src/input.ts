@@ -85,8 +85,14 @@ export function submit(session: Session, participant: string, typed: Typed, opti
     const shownIn = hasPrompt ? queuePrompt(session, participant, draft.prompt, images, draft.promptBlocks) : undefined;
     return { ...taken, ...(shownIn ? { shownIn } : {}) };
   };
-  if (options.now && (session.getQueuedMessageCount() > 0 || !session.canRun('session', participant))) {
-    for (const command of draft.commands) queueCommand(session, participant, command, window);
+  if (options.now && !session.canRun('session', participant)) {
+    // Sent now, a command waits only for what it stops, in front of whoever
+    // sent it, unless something queued before it goes first.
+    const behind = draft.commands.map(command => {
+      const { scope, agent } = waitsFor(session, participant, command);
+      return session.isQueuedFor(scope, agent);
+    });
+    draft.commands.forEach((command, index) => queueCommand(session, participant, command, window, behind[index]));
     const queued = queueRest();
     void session.deliverQueuedMessages();
     return queued;
@@ -155,10 +161,10 @@ function pickerOf(session: Session, participant: string, name: string, args: rea
 // tell, is handed on to open. A command whose picker cannot be built runs,
 // to fail as it starts and say why.
 function startsNow(session: Session, participant: string, command: Command): 'runs' | 'waits' | Picker {
-  const args = commandArgs(command.name, command.args, participant);
-  if (session.canRun(commandScope(command.name), commandTarget(session, participant, args))) return 'runs';
+  const { scope, agent } = waitsFor(session, participant, command);
+  if (session.canRun(scope, agent)) return 'runs';
   try {
-    return pickerOf(session, participant, command.name, args) ?? 'waits';
+    return pickerOf(session, participant, command.name, commandArgs(command.name, command.args, participant)) ?? 'waits';
   } catch {
     return 'runs';
   }
@@ -195,12 +201,17 @@ function startCommands(session: Session, participant: string, commands: readonly
   return 'ran';
 }
 
-// What it asks when its turn comes is deferred: the user may have gone
-// elsewhere since they typed it.
-function queueCommand(session: Session, participant: string, command: Command, window: WindowCapabilities): void {
+// What a command waits for (`CommandSpec.waitsFor`), and the agent it is for.
+function waitsFor(session: Session, participant: string, command: Command): { scope: TaskScope; agent: string } {
   const args = commandArgs(command.name, command.args, participant);
-  session.queueTask(command.text, commandTarget(session, participant, args), commandScope(command.name),
-    () => { startCommand(session, participant, command, window, true); });
+  return { scope: commandScope(command.name), agent: commandTarget(session, participant, args) };
+}
+
+// What it asks when its turn comes is deferred when it waited for that
+// turn: the user may have gone elsewhere since they typed it.
+function queueCommand(session: Session, participant: string, command: Command, window: WindowCapabilities, deferred = true): void {
+  const { scope, agent } = waitsFor(session, participant, command);
+  session.queueTask(command.text, agent, scope, () => { startCommand(session, participant, command, window, deferred); });
 }
 
 // How starting a command went, as far as it went at once: it ran, it failed,

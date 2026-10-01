@@ -742,8 +742,15 @@ export class Session {
   canRun(scope: TaskScope, participantName: string): boolean {
     if (scope === 'nothing') return true;
     const agents = scope === 'agent' ? [this.roster.require(participantName)] : this.roster.all();
+    return agents.every(agent => this.canStart(agent)) && !this.isQueuedFor(scope, participantName);
+  }
+
+  // Whether something queued goes before work for the agent queued now: for
+  // `session` work, before anything queued at all (see `agentsOf`).
+  isQueuedFor(scope: TaskScope, participantName: string): boolean {
+    const agents = scope === 'session' ? this.roster.all() : [this.roster.require(participantName)];
     const queued = new Set(this.queue.all().flatMap(item => this.agentsOf(item)));
-    return agents.every(agent => this.canStart(agent) && !queued.has(agent));
+    return agents.some(agent => queued.has(agent));
   }
 
   // Runs a piece of work for the user in one agent's conversation, other

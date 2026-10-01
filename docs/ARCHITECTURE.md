@@ -789,8 +789,8 @@ confirmation, the phone as a question. Which requests mark an agent and its sess
 needing the user (the `!` on its tab, the sidebar's and the phone's marks, the status line,
 notifications) is one rule, `needsUser` and `requestsNeedingUser` in the same file: every
 approval and every question an agent asks, and a command's question only when work that
-waited in the queue asks it (`deferred`, set by `queueCommand`), since the user may be
-anywhere by then. A command's question asked at once answers what the user just typed and is
+waited in the queue asks it (`deferred`, set by `queueCommand`; one Ctrl+Enter sent with nothing
+queued before it has not waited), since the user may be anywhere by then. A command's question asked at once answers what the user just typed and is
 in front of them already. What a command comes to, the session says in the
 conversation it was typed in (`Session.say`), for every device to show. Only what a single
 window can do (open, resume or delete a session, quit) is the window's, passed to `submit`

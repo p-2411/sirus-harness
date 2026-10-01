@@ -263,6 +263,36 @@ test('a queued command asking once its turn comes marks the session as needing y
   }
 });
 
+// Ctrl+Enter stops the turn a command waits for and runs it there and then:
+// what it asks is in front of the user who pressed it, as when asked at once.
+test('a command sent with Ctrl+Enter mid-turn asks without marking the session', async () => {
+  const model = 'test-chat-now-confirm';
+  bindScriptedRuntime(model, async (_input, emit, _options, signal) => {
+    await new Promise(resolve => signal.addEventListener('abort', resolve));
+    emit({ type: 'text', text: 'Stopped.' });
+  });
+  const session = new Session({ model, permissionMode: 'auto' });
+  const notified: string[] = [];
+  const unsubscribe = subscribeQuestionNotifications(() => [session], (_title, body) => { notified.push(body); });
+  const confirmation = () => pendingQuestions(session.getId()).find(request => request.prompt?.kind === 'confirm');
+  const turn = session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Work' }] }).catch(() => {});
+  try {
+    for (let attempt = 0; attempt < 200 && !session.isParticipantWorking('sirus'); attempt++) await new Promise(resolve => setTimeout(resolve, 5));
+    submit(session, 'sirus', { text: '/delete' }, { window: { deleteSession: () => {} }, now: true });
+    for (let attempt = 0; attempt < 200 && !confirmation(); attempt++) await new Promise(resolve => setTimeout(resolve, 5));
+    expect(confirmation()).toBeDefined();
+    expect(sessionEntry(session).needsYou).toBe(false);
+    expect(notified).toEqual([]);
+  } finally {
+    const asked = confirmation();
+    if (asked) resolveQuestion(asked.id, { action: 'accept', content: { choice: 'cancel' } });
+    await turn;
+    unsubscribe();
+    await session.dispose();
+    unbindRuntime(model);
+  }
+});
+
 // Stop on an agent (Esc, the phone's Stop) ends a command of its that waits
 // on the user's answer as well, so a confirmation left open does not go on
 // holding the session.
