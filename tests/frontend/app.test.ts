@@ -1617,6 +1617,31 @@ describe('session ownership in a window', () => {
     }
   });
 
+  // A change to which sessions the window holds saves those that changed, and
+  // does not serialise again every session it holds to find that out.
+  scenario('opening a session saves nothing of the sessions it holds that did not change', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    const free = snapshotOf('free', 'Free');
+    saveSessionSnapshots([mine, free], null);
+    const refresh = holdRefresh();
+    const window = mountApp(directory, mine.id);
+    try {
+      await window.flush();
+      const held = built.get(mine.id)!.at(-1)!;
+      const snapshots = spyOn(held, 'toSnapshot');
+      await window.press('\u0006');
+      await window.press('Free');
+      await window.press('\r');
+      await until(() => holdsSession(free.id), 'Free to be opened');
+      await window.flush();
+      expect(snapshots).not.toHaveBeenCalled();
+      snapshots.mockRestore();
+    } finally {
+      window.close();
+      refresh.restore();
+    }
+  });
+
   // Quitting saves the session it was typed in without the command left in
   // its input.
   scenario('/exit quits and saves the session it was typed in without the command in its input', async () => {

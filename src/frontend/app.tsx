@@ -572,41 +572,49 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     const persistableSessions = [...new Set([...sessions, draftSession])];
     const pending = new Set<Session>();
     let timer: ReturnType<typeof setTimeout> | null = null;
+    const persistPending = () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      const due = [...pending];
+      pending.clear();
+      for (const waiting of due) persist(waiting);
+    };
     const persistSoon = (session: Session) => {
       pending.add(session);
       if (timer) return;
-      timer = setTimeout(() => {
-        timer = null;
-        const due = [...pending];
-        pending.clear();
-        for (const waiting of due) persist(waiting);
-      }, PERSIST_DELAY_MS);
+      timer = setTimeout(persistPending, PERSIST_DELAY_MS);
       timer.unref?.();
     };
-    // A synchronous save on exit, or when this effect is replaced, captures
-    // each session's final in-memory snapshot, with whatever was still
-    // waiting on the timer.
-    const persistOnExit = () => {
-      if (timer) clearTimeout(timer);
-      timer = null;
-      pending.clear();
-      for (const session of persistableSessions) persist(session, true);
-    };
-    // The claims go after the last save. A process that is killed before it
-    // gets here leaves them behind, and another window sees a dead owner as
-    // no owner.
-    const releaseOnExit = () => releaseAllSessions();
     const unsubscribe = persistableSessions.map(session => session.subscribe(() => persistSoon(session)));
-    process.on('exit', persistOnExit);
-    process.on('exit', releaseOnExit);
     for (const session of persistableSessions) persist(session);
+    // Another list taking this one's place saves what was still waiting, and
+    // only that: the sessions in both go on being saved as they change. The
+    // window's last saves are below.
     return () => {
       for (const stop of unsubscribe) stop();
-      process.off('exit', persistOnExit);
-      process.off('exit', releaseOnExit);
-      persistOnExit();
+      persistPending();
     };
   }, [sessions, draftSession]);
+
+  // A synchronous save of every session the window holds, and the draft, when
+  // the process exits or the window closes, captures each one's final
+  // in-memory snapshot, whatever its version says (see `SessionSaves.save`).
+  // The claims go after the last save. A process that is killed before it
+  // gets here leaves them behind, and another window sees a dead owner as no
+  // owner.
+  const persistOnExit = () => {
+    const { sessions, draftSession } = currentWorkspace.current;
+    for (const session of new Set([...sessions, draftSession])) persist(session, true);
+  };
+  useEffect(() => {
+    const releaseOnExit = () => releaseAllSessions();
+    process.on('exit', persistOnExit);
+    process.on('exit', releaseOnExit);
+    return () => {
+      process.off('exit', persistOnExit);
+      process.off('exit', releaseOnExit);
+    };
+  }, []);
 
   // The order of the sessions this window holds goes into `index.json` when
   // which it holds changes, and at no other time.
@@ -616,9 +624,10 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   }, [heldIds]);
 
   // When the window closes. React runs this after the save effect above has
-  // made its last saves, which must come first: a retired session is not
-  // saved.
+  // saved what was waiting, and it makes the last saves before anything is
+  // retired, since a retired session is not saved.
   useEffect(() => () => {
+    persistOnExit();
     const { sessions, draftSession } = currentWorkspace.current;
     const selectedSession = selectedOf(currentWorkspace.current);
     for (const session of new Set([...sessions, draftSession, ...selectedSession ? [selectedSession] : []])) retire(session);
