@@ -143,11 +143,10 @@ export function resolveResumeSelection(
   return matches[0];
 }
 
-// Once the session has nothing running, commands included, and nothing
-// waiting to run.
+// Once the session has nothing running (`isActive`: commands and workers
+// included), and nothing waiting to run.
 function settled(session: Session): Promise<void> {
-  const done = () => session.getStatus() !== 'working' && session.getQueuedMessageCount() === 0
-    && session.getParticipants().every(participant => !session.isParticipantWorking(participant.name));
+  const done = () => !session.isActive() && session.getQueuedMessageCount() === 0;
   if (done()) return Promise.resolve();
   return new Promise(resolve => {
     const stop = session.subscribe(() => {

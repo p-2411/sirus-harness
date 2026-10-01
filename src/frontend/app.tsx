@@ -1002,7 +1002,9 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
     await openSettled(id);
     const { draftSession } = currentWorkspace.current;
     const session = heldSession(id) ?? (draftSession.getId() === id ? draftSession : null);
-    if (session?.isActive()) {
+    // A turn or a worker running stops it; a command does not, /delete being
+    // one, and deleting the session ends any other.
+    if (session && (session.getStatus() === 'working' || session.hasWorkingWorkers())) {
       setStorageNotice('Stop this session and its workers before deleting it.');
       return;
     }

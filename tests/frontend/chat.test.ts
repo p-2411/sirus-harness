@@ -263,6 +263,41 @@ test('a queued command asking once its turn comes marks the session as needing y
   }
 });
 
+// A command running for the user is the session at work, as a turn is: the
+// agent's tab, the sidebar's spinner and the phone's list all show it, and
+// the Mac is kept awake for it, until it waits on the user's answer.
+test('a command running with no turn shows the session working everywhere', async () => {
+  const session = new Session({ permissionMode: 'auto' });
+  let finish!: () => void;
+  const done = new Promise<void>(resolve => { finish = resolve; });
+  let answer!: () => void;
+  const answered = new Promise<void>(resolve => { answer = resolve; });
+  let asking!: () => void;
+  const asked = new Promise<void>(resolve => { asking = resolve; });
+  try {
+    session.runTask('sirus', '/slow', 'nothing', async task => {
+      await asked;
+      await task.waitOnUser(answered);
+      await done;
+    });
+    expect(session.isParticipantWorking('sirus')).toBe(true);
+    expect(session.isActive()).toBe(true);
+    expect(sessionEntry(session).working).toBe(true);
+    asking();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(session.isParticipantWorking('sirus')).toBe(false);
+    expect(session.isActive()).toBe(false);
+    answer();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(session.isActive()).toBe(true);
+  } finally {
+    asking();
+    answer();
+    finish();
+    await session.dispose();
+  }
+});
+
 // A question as an agent asks one: no command prompt of Sirus's.
 function askAgentQuestion(session: Session, participant: string, signal: AbortSignal) {
   return askQuestion({
