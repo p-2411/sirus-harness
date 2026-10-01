@@ -58,7 +58,8 @@ export interface CommandSession {
   fork(): SessionSnapshot;
   previewRewind(checkpointId: string, options: RewindOptions): Promise<RewindPreview>;
   // Sends /compact, with any instructions, to a participant's runtime (the
-  // selected one's unless named) as a turn. Rejects while the session is busy.
+  // selected one's unless named) as a turn. Rejects while that participant
+  // is busy or compacting, or a rewind is under way.
   compact(signal?: AbortSignal, participantName?: string, instructions?: string): Promise<void>;
   getCheckpoints(): Checkpoint[];
   getContextUsage(participantName?: string): ContextUsage | null;

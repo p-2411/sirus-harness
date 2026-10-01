@@ -293,8 +293,9 @@ export class Session {
   private readonly namePrompt: SessionNamer;
   private namingController: AbortController | null = null;
 
-  // Workers that ended while the session was busy, oldest first. Their
-  // reports go out as soon as it is free, ahead of the user's queued prompts.
+  // Workers that ended, whose reports wait for their owner, oldest first.
+  // Each owner is given its own as soon as it is free, whatever its peers
+  // are doing, ahead of what the user queued for it.
   private readonly pendingReports: SubagentRun[] = [];
 
   private activeSends = 0;
@@ -956,9 +957,11 @@ export class Session {
     }
   }
 
-  // Stops every participant's turns, and the exchange they are in. Workers
-  // are background tasks and keep working: `cancelWorker`, CancelAgent and
-  // `dispose` stop those. What the user's Esc means is `cancelParticipant`.
+  // Stops every participant's turns, and the exchange they are in, and
+  // every command the session runs for the user, one waiting on the user's
+  // answer too. Workers are background tasks and keep working:
+  // `cancelWorker`, CancelAgent and `dispose` stop those. What the user's Esc
+  // means is `cancelParticipant`.
   cancel(): boolean {
     this.sendGeneration++;
     this.turns.cancel();

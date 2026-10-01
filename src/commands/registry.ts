@@ -254,10 +254,10 @@ export function isNativeCommand(text: string, commands: readonly NativeCommand[]
   return vendorCommandFor(text, commands) !== null;
 }
 
-// Text the chat runs as one of Sirus's commands: a `/name` line, as the
-// queue tells one from a message (a path such as /usr/bin is a message),
-// unless it calls a vendor command. The chat's send and the input bar's
-// menus both go by this one test.
+// Text Sirus runs as one of its own commands: a `/name` line, as the queue
+// tells one from a message (a path such as /usr/bin is a message), unless it
+// calls a vendor command. The terminal's input bar and the phone's menus
+// (`remote/menus.ts`) both go by this one test, to offer no @mentions in it.
 export function isSirusCommand(text: string, nativeCommands: readonly NativeCommand[]): boolean {
   return isCommandLine(text) && !isNativeCommand(text, nativeCommands);
 }
