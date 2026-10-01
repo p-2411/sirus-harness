@@ -108,7 +108,6 @@ import Foundation
             weatherWorking = false
             emit(view(session, participant, reset: false, changed: []))
             emit(start())
-            emit(feedback(session, participant, "Stopped."))
         default: break
         }
         return json(result)
