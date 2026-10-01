@@ -259,13 +259,13 @@ let asking: { participant: string; command: string; entries: MenuEntry[] } | nul
 const COMMAND_QUESTION = 'q-command';
 
 // A picker as Sirus asks one (src/input.ts `choose`): a question with one
-// choice among its items, titled by its first heading.
+// choice among its items, titled by its command.
 function commandQuestion(picker: NonNullable<typeof asking>): Frame {
   return {
     id: COMMAND_QUESTION, kind: 'question', requester: `@${picker.participant}`, message: picker.command,
     fields: [{
       kind: 'choice', key: 'choice', required: true, multiple: false,
-      title: picker.entries.find(entry => entry.kind === 'heading')?.label ?? picker.command,
+      title: picker.command,
       options: picker.entries.flatMap(entry => entry.kind === 'item' ? [{
         value: entry.command, label: entry.current ? `${entry.label} (current)` : entry.label,
         ...(entry.description ? { description: entry.description } : {}),
