@@ -86,7 +86,10 @@ export interface UnheldSessions {
   listed: readonly SavedSession[];
   open(id: string): Promise<Session | null>;
 }
-let unheld: UnheldSessions = { listed: [], open: async () => null };
+// What a window that does not serve the phone the sessions nobody holds has
+// of them: nothing.
+const NONE_UNHELD: UnheldSessions = { listed: [], open: async () => null };
+let unheldServed = NONE_UNHELD;
 const sockets = new Set<Socket>();
 // Tailscale's verdict on each peer, for a minute; one with a socket open is
 // let in without asking again.
@@ -178,7 +181,7 @@ function remoteSessions(): Session[] {
 }
 
 function listedSessions(): SavedSession[] {
-  return unheld.listed.filter(listing => !sessions.has(listing.getId()));
+  return unheldServed.listed.filter(listing => !sessions.has(listing.getId()));
 }
 
 // Whether any session is the phone's to reach through this window.
@@ -308,7 +311,7 @@ async function remoteSession(id: unknown): Promise<Session> {
   const session = typeof id === 'string' ? sessions.get(id) : undefined;
   if (session?.isRemote()) return session;
   if (isListed(id)) {
-    const opened = await unheld.open(id as string);
+    const opened = await unheldServed.open(id as string);
     if (opened?.isRemote()) return opened;
     throw new Error('That session could not be opened here: another Sirus window may have it open.');
   }
@@ -523,10 +526,10 @@ export async function toggleRemote(session: Pick<Session, 'getId' | 'isRemote' |
 // replaced with a fresh copy keeps its phones subscribed; one it dropped loses
 // them; the listener runs while any session is the phone's to reach,
 // including after a restart, when a failure is reported rather than thrown.
-export function syncRemoteSessions(all: readonly Session[], report: (text: string) => void, listed: UnheldSessions = { listed: [], open: async () => null }): () => void {
+export function syncRemoteSessions(all: readonly Session[], report: (text: string) => void, unheld: UnheldSessions = NONE_UNHELD): () => void {
   sessions.clear();
   for (const session of all) sessions.set(session.getId(), session);
-  unheld = listed;
+  unheldServed = unheld;
   for (const socket of sockets) {
     const subscription = socket.data.subscription;
     if (!subscription) continue;

@@ -186,7 +186,9 @@ function requestsOf(session: Session): Record<string, unknown>[] {
   return [...approvals, ...questions];
 }
 
-// Whether an approval or question is waiting on this participant or its workers.
+// Whether something that needs the user (`requestsNeedingUser`: an approval,
+// or a question other than a picker or confirmation typed just now) is
+// waiting on this participant or its workers.
 function needsYou(session: Session, participant: string): boolean {
   return requestsNeedingUser(session.getId())
     .some(request => requestOwner(session, request.requester) === participant);
