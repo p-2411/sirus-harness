@@ -1371,6 +1371,50 @@ describe('Session model', () => {
     }
   });
 
+  // What waits behind a refused prompt waits for every agent it is for: a
+  // tool boundary of another of them does not steer it in.
+  test('a message for two agents waits behind one agent\'s refused prompt at the other\'s tool boundary', async () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'sirus-parked-steer-'));
+    let finish!: () => void;
+    let finishReviewer!: () => void;
+    let emit!: (update: RuntimeUpdate) => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    const reviewerGate = new Promise<void>(resolve => { finishReviewer = resolve; });
+    const binding = bindScriptedRuntime(testModel, async input => {
+      if (input.text === 'Work') await gate;
+    });
+    const reviewer = bindScriptedRuntime(secondTestModel, async (_input, update) => { emit = update; await reviewerGate; });
+    const session = new Session({ model: testModel, directory });
+    session.addParticipant('reviewer', secondTestModel);
+    const turn = session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Work' }] });
+    let reviewerTurn: Promise<unknown> = Promise.resolve();
+    try {
+      await until(() => binding.runtimes[0]?.prompts.length === 1, 'initial prompt');
+      session.queueMessage('Read @"missing.txt"');
+      finish();
+      await turn;
+      await until(() => session.getStatus() === 'error', 'missing attachment failure');
+      reviewerTurn = session.sendMessage({ role: 'user', to: ['reviewer'], content: [{ type: 'text', text: 'Review' }] }).catch(() => {});
+      await until(() => !!emit, 'reviewer turn');
+      session.queueMessage('Both of you', undefined, undefined, ['sirus', 'reviewer']);
+      for (const id of ['done', 'again']) {
+        emit({ type: 'tool_call', call: {
+          type: 'tool_call', id, title: 'Done', kind: 'execute', status: 'completed', locations: [], content: [],
+        } });
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+      expect(reviewer.runtimes[0].steers).toEqual([]);
+      expect(session.getQueuedMessages().map(item => item.text)).toEqual(['Read @"missing.txt"', 'Both of you']);
+    } finally {
+      finish();
+      finishReviewer();
+      await turn;
+      await reviewerTurn;
+      await session.dispose();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   // Ctrl+Enter sends the queue now, a prompt refused before it was accepted
   // included, and what is typed with it goes behind what was queued first: a
   // command in it waits for that turn, so what it asks is deferred.

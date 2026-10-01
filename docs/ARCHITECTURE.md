@@ -169,7 +169,8 @@ then what was queued for it, oldest first, a turn at a time; a message waits for
 goes to, and what was queued after it for any of them waits behind it, as does new input for
 any of them (`canRun`). A queued prompt refused before it was accepted stays where it is, with
 what was queued behind it for any of its agents, until Ctrl+Enter sends it again or `↑` takes it
-back; new input goes past them both. At a tool boundary
+back; new input goes past them both, and no tool boundary steers them in (`waiting` leaves them
+out; it is the one list `drain`, `canRun` and steering read). At a tool boundary
 (`toolsSettled`) an agent is steered with the text queued for it alone, up to anything that
 needs a turn of its own. Ctrl+Enter (`deliverQueuedMessages` with no agent) steers the text into
 the turns it is for and stops only the agents that what cannot be steered waits for.

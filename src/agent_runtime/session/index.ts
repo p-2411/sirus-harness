@@ -758,10 +758,10 @@ export class Session {
     return agents.some(agent => queued.has(agent));
   }
 
-  // What is queued and goes when its turn comes (see `drain`): all of it but
-  // a prompt refused before it was accepted, which is parked until it is sent
-  // again or taken back, and what was queued behind it for any of its agents,
-  // which waits with it.
+  // What is queued and goes when its turn comes, the one list `drain`,
+  // `canRun` and steering read: all of it but a prompt refused before it was
+  // accepted, which is parked until it is sent again or taken back, and what
+  // was queued behind it for any of its agents, which waits with it.
   private waiting(): QueuedMessage[] {
     const parked = new Set<SessionAgent>();
     return this.queue.all().filter(item => {
@@ -1238,7 +1238,6 @@ export class Session {
   // Whether a queued item could go now, its place in the queue aside: a task
   // that waits for nothing can, anything else once its agents are free.
   private canGo(item: QueuedMessage, agents: readonly SessionAgent[]): boolean {
-    if (item.id === this.blockedQueuedPromptId) return false;
     return item.task?.scope === 'nothing' || agents.every(agent => this.canStart(agent));
   }
 
@@ -1281,7 +1280,7 @@ export class Session {
           if (this.canStart(owner)) void this.deliverReports(owner);
         }
         const held = new Set<SessionAgent>();
-        for (const item of [...this.queue.all()]) {
+        for (const item of this.waiting()) {
           if (!this.queue.has(item)) continue;
           const agents = this.agentsOf(item);
           const ready = agents.every(agent => !held.has(agent)) && this.canGo(item, agents);
@@ -1325,13 +1324,13 @@ export class Session {
   private async steerAtBoundary(agent: SessionAgent): Promise<void> {
     if (agent.activeReply?.content.some(block => block.type === 'tool_call'
       && (block.status === 'pending' || block.status === 'in_progress'))) return;
-    for (const item of [...this.queue.all()]) {
+    for (const item of this.waiting()) {
       if (!this.queue.has(item)) continue;
       const agents = this.agentsOf(item);
       if (!agents.includes(agent)) continue;
       const busy = agents.filter(recipient => !this.canStart(recipient));
       // A tool boundary for one agent must not interrupt another.
-      if (item.id === this.blockedQueuedPromptId || this.needsOwnTurn(item)
+      if (this.needsOwnTurn(item)
         || !busy.includes(agent) || busy.some(recipient => recipient !== agent)) return;
       await this.deliver(item);
       // A refused delivery was put back at the front: it waits for the turn to end.
