@@ -1617,6 +1617,37 @@ describe('session ownership in a window', () => {
     }
   });
 
+  // A listing can be out of date: the phone opening a session that another
+  // window has opened since reads and builds nothing of it here.
+  scenario('a phone open of a session another window has opened since reads and builds nothing here', async () => {
+    const mine = snapshotOf('mine', 'Mine');
+    const left = snapshotOf('left', 'Left serving', { remote: true });
+    saveSessionSnapshots([mine, left], null);
+    const refresh = holdRefresh();
+    const serve = spyOn(remote, 'syncRemoteSessions').mockImplementation(() => () => {});
+    const window = mountApp(directory, mine.id);
+    let owner: Awaited<ReturnType<typeof otherWindow>> | undefined;
+    try {
+      await window.flush();
+      const { open } = serve.mock.calls.at(-1)![2] as remote.UnheldSessions;
+      owner = await otherWindow(left.id, directory);
+      const read = spyOn(sessionFile, 'readSessionFile');
+      try {
+        expect(await open(left.id)).toBeNull();
+        expect(read).not.toHaveBeenCalled();
+      } finally {
+        read.mockRestore();
+      }
+      expect(built.get(left.id)).toBeUndefined();
+      expect(window.screen()).toContain('Mine history');
+    } finally {
+      owner?.kill();
+      window.close();
+      serve.mockRestore();
+      refresh.restore();
+    }
+  });
+
   // A change to which sessions the window holds saves those that changed, and
   // does not serialise again every session it holds to find that out.
   scenario('opening a session saves nothing of the sessions it holds that did not change', async () => {

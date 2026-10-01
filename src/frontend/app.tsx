@@ -677,6 +677,12 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
       flashNotice(ownersUnreadable(listing, 'opened'));
       return null;
     }
+    // The phone asked for one it was told nobody had: it is another window's
+    // to serve, and nothing of it is read or built here.
+    if (owner && !show) {
+      markOwnedElsewhere(id, true);
+      return null;
+    }
     const read: SessionFileRead = 'owner' in taken ? readView(id, notices)
       : 'loaded' in taken ? { loaded: taken.loaded }
       : taken.failed === 'unreadable' ? { damaged: taken.damaged } : null;
