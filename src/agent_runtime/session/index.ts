@@ -974,17 +974,16 @@ export class Session {
   // question is put away. Its peers carry on, their replies still reach
   // whoever they mention, and the session stays working until they are done.
   // A peer that mentions the participant later wakes it as it would any idle
-  // one. Its workers keep working, as with `cancel`. A participant with
-  // nothing running, and nothing about to start, has nothing to stop and is
-  // left as it is, whatever its peers are doing: false.
+  // one. Its workers keep working, as with `cancel`. What this returns is
+  // whether it was working (`isParticipantWorking`): one with nothing
+  // running, a command waiting on the user aside, had nothing to stop, as
+  // ctrl+c reads it, whatever its peers are doing.
   cancelParticipant(participantName: string): boolean {
     const agent = this.roster.require(participantName);
-    const tasks = [...this.tasks].filter(task => task.agent === agent);
-    const working = agent.busy || this.starting.has(agent);
-    if (!working && tasks.length === 0) return false;
-    if (working) agent.cancel();
-    for (const task of tasks) task.controller.abort(new TurnCancelledError());
-    return true;
+    const working = this.isParticipantWorking(agent.name);
+    if (agent.busy || this.starting.has(agent)) agent.cancel();
+    for (const task of [...this.tasks]) if (task.agent === agent) task.controller.abort(new TurnCancelledError());
+    return working;
   }
 
   // Asks a participant's runtime (the selected one's unless named) to fold

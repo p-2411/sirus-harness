@@ -324,12 +324,34 @@ test('stopping an agent puts away the confirmation its command is waiting on', a
     submit(session, 'sirus', { text: '/delete' }, { window: { deleteSession: () => {} } });
     expect(pendingQuestions(session.getId())).toHaveLength(1);
     expect(session.canRun('session', 'sirus')).toBe(false);
-    expect(session.cancelParticipant('sirus')).toBe(true);
+    // Nothing was running: the command was waiting on the user.
+    expect(session.cancelParticipant('sirus')).toBe(false);
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(pendingQuestions(session.getId())).toEqual([]);
     expect(session.canRun('session', 'sirus')).toBe(true);
   } finally {
     for (const request of pendingQuestions(session.getId())) resolveQuestion(request.id, { action: 'decline' });
+    await session.dispose();
+  }
+});
+
+// Nothing runs while a command waits on the user's answer, so ctrl+c there
+// does what it does with nothing running: it puts the question away and says
+// a second one quits.
+test('ctrl+c on a command\'s open question puts it away and arms quitting', async () => {
+  const session = new Session({ permissionMode: 'auto' });
+  const chat = mountChat(session);
+  try {
+    await chat.flush();
+    submit(session, 'sirus', { text: '/delete' }, { window: { deleteSession: () => {} } });
+    await chat.flush();
+    expect(pendingQuestions(session.getId())).toHaveLength(1);
+    await chat.press('\u0003');
+    expect(pendingQuestions(session.getId())).toEqual([]);
+    expect(chat.frame()).toContain('ctrl+c again to exit');
+  } finally {
+    for (const request of pendingQuestions(session.getId())) resolveQuestion(request.id, { action: 'decline' });
+    await chat.unmount();
     await session.dispose();
   }
 });
