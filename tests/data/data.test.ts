@@ -1342,8 +1342,9 @@ describe('Session model', () => {
   });
 
   // A queued prompt refused before it was accepted is parked until it is sent
-  // again or taken back; it holds nothing up for what is typed next.
-  test('what is typed for an agent goes past a queued prompt that was refused', async () => {
+  // again or taken back, and what was queued behind it waits with it; neither
+  // holds up what is typed next.
+  test('what is typed for an agent goes past a queued prompt that was refused, and what waits behind it', async () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), 'sirus-parked-file-'));
     let finish!: () => void;
     const gate = new Promise<void>(resolve => { finish = resolve; });
@@ -1355,12 +1356,13 @@ describe('Session model', () => {
     try {
       await until(() => binding.runtimes[0]?.prompts.length === 1, 'initial prompt');
       submit(session, 'sirus', { text: 'Read @"missing.txt"' });
+      submit(session, 'sirus', { text: 'Queued behind' });
       finish();
       await turn;
       await until(() => session.getStatus() === 'error', 'missing attachment failure');
       await submit(session, 'sirus', { text: 'Typed next' }).turn;
       expect(binding.runtimes[0].prompts.map(prompt => prompt.text)).toEqual(['Work', 'Typed next']);
-      expect(session.getQueuedMessages().map(item => item.text)).toEqual(['Read @"missing.txt"']);
+      expect(session.getQueuedMessages().map(item => item.text)).toEqual(['Read @"missing.txt"', 'Queued behind']);
     } finally {
       finish();
       await turn;

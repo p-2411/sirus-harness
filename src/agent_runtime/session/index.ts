@@ -747,14 +747,25 @@ export class Session {
   }
 
   // Whether something queued goes before work for the agent queued now: for
-  // `session` work, before anything queued at all (see `agentsOf`). A prompt
-  // refused before it was accepted is parked until it is sent again or taken
-  // back, and goes before nothing.
+  // `session` work, before anything queued at all (see `agentsOf`).
   isQueuedFor(scope: TaskScope, participantName: string): boolean {
     const agents = scope === 'session' ? this.roster.all() : [this.roster.require(participantName)];
-    const waiting = this.queue.all().filter(item => item.id !== this.blockedQueuedPromptId);
-    const queued = new Set(waiting.flatMap(item => this.agentsOf(item)));
+    const queued = new Set(this.waiting().flatMap(item => this.agentsOf(item)));
     return agents.some(agent => queued.has(agent));
+  }
+
+  // What is queued and goes when its turn comes (see `drain`): all of it but
+  // a prompt refused before it was accepted, which is parked until it is sent
+  // again or taken back, and what was queued behind it for any of its agents,
+  // which waits with it.
+  private waiting(): QueuedMessage[] {
+    const parked = new Set<SessionAgent>();
+    return this.queue.all().filter(item => {
+      const agents = this.agentsOf(item);
+      if (item.id !== this.blockedQueuedPromptId && !agents.some(agent => parked.has(agent))) return true;
+      for (const agent of agents) parked.add(agent);
+      return false;
+    });
   }
 
   // Runs a piece of work for the user in one agent's conversation, other
