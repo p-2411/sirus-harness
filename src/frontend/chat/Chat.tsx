@@ -600,6 +600,12 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
     if (panelFeedback) return;
     interrupt();
   };
+  // The first ctrl+c with nothing to stop puts away what a command asks
+  // here, as Esc does, and says a second one quits.
+  const exitHint = () => {
+    if (question?.prompt) resolveQuestion(question.id, { action: 'decline' });
+    setFeedback({ kind: 'info', text: 'ctrl+c again to exit' });
+  };
 
   // Ctrl+Enter: the session decides what sending now stops (see `submit`).
   const sendNow = (text = '', images: readonly ImageBlock[] = [], content?: MessageBlock[]) => {
@@ -710,11 +716,7 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
         participantColors={participantColors}
         onSelectAgent={participants.length > 1 ? moveAgent : undefined}
         onExit={() => exit()}
-        onExitHint={() => {
-          // It puts away what a command asks here, as Esc does.
-          if (question?.prompt) resolveQuestion(question.id, { action: 'decline' });
-          setFeedback({ kind: 'info', text: 'ctrl+c again to exit' });
-        }}
+        onExitHint={exitHint}
       />}
       {active && !readOnly && <InputBar
         key={`input:${selected}`}
@@ -737,11 +739,7 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
         onRewind={() => send('/rewind')}
         onInterrupt={interrupt}
         onExit={() => exit()}
-        onExitHint={() => {
-          // It puts away what a command asks here, as Esc does.
-          if (question?.prompt) resolveQuestion(question.id, { action: 'decline' });
-          setFeedback({ kind: 'info', text: 'ctrl+c again to exit' });
-        }}
+        onExitHint={exitHint}
         attachments={attachments}
         onPasteClipboard={pasteClipboard}
         onAttachImage={attachImage}

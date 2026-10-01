@@ -58,7 +58,7 @@ export interface QuestionRequest {
 
 // What a command of Sirus's asks the user: to pick from its menu, to type the
 // one value an item needs (a secret is echoed as dots), or to confirm.
-export type CommandPrompt =
+type CommandPrompt =
   | { kind: 'menu'; command: string; entries: readonly CommandMenuEntry[] }
   | { kind: 'entry'; text: string; secret: boolean }
   | { kind: 'confirm'; text: string };

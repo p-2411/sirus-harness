@@ -7,6 +7,7 @@ import type { Checkpoint } from '../checkpoints';
 import type { RewindOptions, RewindResult, RewindPreview } from '../agent_runtime/session/checkpointLog';
 import type { SessionSnapshot } from '../agent_runtime/session';
 import type { SubagentRun } from '../agent_runtime/tools/subagents';
+import type { TaskScope } from '../agent_runtime/session/messageQueue';
 import type { ThinkingLevel, Message, TurnUsage } from '../agent_runtime/types';
 import type { ContextUsage } from '../agent_runtime/usage';
 import type { Feedback } from './feedback';
@@ -156,7 +157,7 @@ export interface CommandSpec {
   // in. `session`: every agent, for a command that acts on the whole session.
   // `nothing`: it runs whatever the agents are doing, since it only reads
   // them or sets what a turn under way does not mind.
-  waitsFor?: 'session' | 'nothing';
+  waitsFor?: Exclude<TaskScope, 'agent'>;
 }
 
 // The grammar of a command whose one argument is a word it can parse.

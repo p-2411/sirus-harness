@@ -461,7 +461,7 @@ export class Session {
   // Sirus quit ended with the process.
   private restoreWorkers(records: readonly WorkerRecord[]): void {
     for (const record of records) {
-      const owner = this.roster.find(record.owner) ?? this.roster.default;
+      const owner = this.ownerOf(record);
       const transcript = record.transcript.map(entry => ({ ...entry }));
       const interrupted = record.status === 'working';
       const run: SubagentRun = {
@@ -800,8 +800,12 @@ export class Session {
   // The work running for an agent that is not waiting on the user, as it was
   // typed; null while there is none.
   getTask(participantName: string): string | null {
-    const agent = this.roster.require(participantName);
-    return [...this.tasks].find(task => task.agent === agent && task.asking === 0)?.text ?? null;
+    return this.runningTasks(this.roster.require(participantName))[0]?.text ?? null;
+  }
+
+  // The work running for an agent that is not waiting on the user.
+  private runningTasks(agent: SessionAgent): Task[] {
+    return [...this.tasks].filter(task => task.agent === agent && task.asking === 0);
   }
 
   // What Sirus says in an agent's conversation: what a command came to, or
@@ -852,7 +856,7 @@ export class Session {
   // notification to the owner, steered into a live turn whenever possible.
   private workerFinished(run: SubagentRun): void {
     this.checkpoints.observe(run.transcript, false, run);
-    const owner = this.roster.find(run.owner) ?? this.roster.default;
+    const owner = this.ownerOf(run);
     const call = run.callId ? this.toolCallOf(owner, run.callId) : null;
     if (call) call.output = workerReport(run);
     this.changes.notify();
@@ -879,7 +883,7 @@ export class Session {
 
   // The agent that spawned a run, or the default participant for one whose
   // owner has gone.
-  private ownerOf(run: SubagentRun): SessionAgent {
+  private ownerOf(run: Pick<SubagentRun, 'owner'>): SessionAgent {
     return this.roster.find(run.owner) ?? this.roster.default;
   }
 
@@ -948,7 +952,7 @@ export class Session {
   private appendRestoredReports(): void {
     for (const run of this.roster.workers()) {
       if (run.worker !== null || run.reported || run.status === 'working') continue;
-      this.reportEntry(run, this.roster.find(run.owner) ?? this.roster.default);
+      this.reportEntry(run, this.ownerOf(run));
     }
   }
 
@@ -1483,7 +1487,7 @@ export class Session {
   // that is not waiting on the user.
   isParticipantWorking(participantName: string): boolean {
     const agent = this.roster.require(participantName);
-    return agent.busy || this.starting.has(agent) || [...this.tasks].some(task => task.agent === agent && task.asking === 0);
+    return agent.busy || this.starting.has(agent) || this.runningTasks(agent).length > 0;
   }
 
   getSelectedParticipant(): string {
@@ -1643,7 +1647,7 @@ export class Session {
   // Steers a running worker or resumes its conversation after it has ended.
   async messageWorker(id: string, text: string): Promise<void> {
     const run = this.requireWorker(id);
-    await messageSubagent(run, this.roster.find(run.owner) ?? this.roster.default, text);
+    await messageSubagent(run, this.ownerOf(run), text);
   }
 
   // Clears a finished worker's line from the strip; its record stays.
