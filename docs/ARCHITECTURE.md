@@ -18,7 +18,7 @@ implementation.
 | Memory | `src/memory/store.ts` | Long-term memories in SQLite with vector search. |
 | Commands | `src/commands/registry.ts` | Slash commands the user types. |
 | Input | `src/input.ts` | The one way a line typed on any device reaches a session: its commands run as the session's own work, what they ask is asked as the session's questions, and the rest is routed, steered or queued. |
-| Remote control | `src/remote/index.ts` | Tailscale listener, protocol views, and APNs for the sessions with `/rc` on that this window owns, and for the ones no running window holds, which it opens when the phone does. |
+| Remote control | `src/remote/index.ts` | Tailscale listener, protocol views, and APNs for the sessions with `/rc` on that this window owns, and, in the one window serving the phone, for the ones no running window holds, which it opens when the phone does. |
 | Frontend | `src/frontend/app.tsx` | The Ink UI, worker strip included. Consumes the facades above; owns no runtime logic and no input logic: it draws the session and answers what it asks. |
 
 ## Tracing one message
@@ -134,8 +134,8 @@ work accepted for it (an `Invocation`, a steer) notes the count then, so a turn 
 on its pre-turn checkpoint, or on the agent's previous turn, does not start once the count
 has moved. The `TurnRunner` treats the stop as that participant's end: its partial reply
 stays in the record and routes nothing, its peers' replies still go to whoever they mention,
-a later mention wakes it as it would any idle agent, and the exchange counts as cancelled
-(so its notification stays quiet) only when everyone in its last round was stopped. `cancel`
+and a later mention wakes it as it would any idle agent. Each agent is announced when its own
+turn ends, whatever its peers are doing, unless you stopped that agent. `cancel`
 stops every participant and ends the exchange; it is for the CLI's signals and for deleting
 the session. Workers keep running either way.
 

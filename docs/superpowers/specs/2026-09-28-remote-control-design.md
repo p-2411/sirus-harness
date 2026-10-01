@@ -65,9 +65,9 @@ Session facade, the approval and question queues, and nothing else. Add a row to
 
 ### Listener
 
-- `Bun.serve` with its native WebSocket, no new dependency. Started when the
-  process's first session turns `/rc` on, stopped when the last turns off or
-  is deleted.
+- `Bun.serve` with its native WebSocket, no new dependency. It runs while
+  this window holds a session with `/rc` on, or serves the `/rc` sessions no
+  window has open (below), and stops when neither is left.
 - Port: the first free of 47470–47479 on the Tailscale IPv4 address. Several
   Sirus processes each take their own port; the app scans the range.
 - `GET /v1/hello` (plain HTTP, same identity check) returns
@@ -91,7 +91,7 @@ Server → client:
   "sessions": [ {
     "id": "…", "name": "Fix login redirect", "directory": "~/code/app",
     "status": "idle" | "working" | "error",  // the session's status; error: its last turn failed
-    "working": true, "needsYou": false,      // needsYou: an approval or question is waiting
+    "working": true, "needsYou": false,      // needsYou: an approval, an agent's question, or a question a queued command asks once its turn comes
     "lastActivity": 1759000000000,
     "assistantVersion": 42 } ] }             // grows with every agent output; unread = it grew while another session was open, as in the TUI sidebar
 
@@ -161,15 +161,16 @@ Client → server:
 { "type": "send", "id": "2", "sessionId": "…", "participant": "sirus", "text": "…" }
     // Taken exactly as a line typed in that participant's conversation in the
     // TUI is, through the one entry point both use (`submit` in src/input.ts):
-    // @mentions, queueing while busy, steering, and Sirus's commands, which the
-    // session runs as its own work. The result comes back as soon as the
-    // session has taken the line: what it starts goes on whether or not the
-    // phone stays, and Stop (`cancel`) ends it as it ends a turn. A command
-    // that needs the terminal fails with its own message. What the commands
-    // say arrives as `feedback` frames; a picker or confirmation arrives as a
-    // question among the view's requests. When the line keeps something for
-    // the input (a command in it failed at once, or opened its picker before
-    // the words after it), the result carries "draft" with it.
+    // @mentions, queueing while the agent it is for is busy, steering, and
+    // Sirus's commands, which the session runs as its own work. The result
+    // comes back as soon as the session has taken the line: what it starts
+    // goes on whether or not the phone stays, and Stop (`cancel`) ends it as
+    // it ends a turn. A command that needs the terminal fails with its own
+    // message. What the commands say arrives as `feedback` frames; a picker or
+    // confirmation arrives as a question among the view's requests. When the
+    // line keeps something for the input (a command in it failed at once, or
+    // opened its picker before the words after it), the result carries "draft"
+    // with it.
 { "type": "complete", "id": "7", "sessionId": "…", "participant": "sirus", "text": "fix /mo", "cursor": 7 }
     // The `/` or `@` menu for the input at the cursor (UTF-16 offsets), by the
     // TUI's own rules: result "items": [ { "kind": "command" | "participant" |
@@ -186,11 +187,11 @@ Client → server:
 ```
 
 Only sessions with `/rc` on are listed or reachable; anything naming another
-session fails with "That session is not remote controlled." A process lists the
-ones it holds and the ones no running Sirus window holds; the phone reaching
-one of the latter has that process open it there and then, and it runs there
-from then on. `focus` is the session and participant last selected in this
-process's TUI, if it is `/rc`'d.
+session fails with "That session is not remote controlled." A window lists the
+ones it holds, and the one window serving the phone also lists the ones no
+running Sirus window holds; the phone reaching one of the latter has that
+window open it there and then, and it runs there from then on. `focus` is the
+session and participant last selected in this process's TUI, if it is `/rc`'d.
 
 ### Push notifications
 
@@ -202,7 +203,8 @@ process's TUI, if it is `/rc`'d.
   ES256 JWT via `node:crypto`, cached 50 minutes.
 - Events, for `/rc` sessions only, beside the existing desktop notifications in
   `src/frontend/useNotifications.ts` (same wording): approval waiting, question
-  waiting, turn finished (not cancelled).
+  waiting (including a picker or confirmation a queued command asks once its
+  turn comes), an agent finishing (not one you stopped).
 - Payload: `aps.alert { title, body }`, `aps.thread-id` = session id,
   `aps.category`, and `sirus { sessionId, participant, requestId?, host, port }`.
 - Approval categories give a button for each of the kinds `allow_once`
@@ -243,9 +245,10 @@ Structure, each a few files:
   line with the current thought and elapsed time, input bar, stop button while
   working) with the sessions in a sidebar over its leading edge. An approval
   takes the input bar's place, as the TUI does; a question grows out of the
-  status line. The `/` and `@` menu and command pickers float over the
-  conversation. Setup screen when no host is set (paste/type host, or scan via
-  the QR link), which explains a failed connection.
+  status line. The `/` and `@` menu floats over the conversation; a command's
+  picker or confirmation comes as a question, shown like an agent's. Setup
+  screen when no host is set (paste/type host, or scan via the QR link), which
+  explains a failed connection.
 - `Push/`: registration, categories and actions (answer approvals from the lock
   screen without opening the app), deep links from `sirus://connect` and from
   notification taps.
