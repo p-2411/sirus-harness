@@ -22,6 +22,7 @@ import { subagentDone } from '../../src/agent_runtime/tools/subagents/run';
 import * as worktree from '../../src/agent_runtime/tools/subagents/worktree';
 import { textOf } from '../../src/agent_runtime/types';
 import { submit } from '../../src/input';
+import { TurnCancelledError } from '../../src/abort';
 import { providerFor } from '../../src/agent_runtime/providers';
 import { asSignedIn, bindScriptedRuntime, type ScriptedTurn, textTurn, unbindRuntime, vendorModes } from '../support/runtime';
 
@@ -1223,6 +1224,23 @@ describe('Session model', () => {
       finish();
       await session.dispose();
     }
+  });
+
+  // Work for the user says how it failed, however it fails, in the
+  // conversation it answers in; being stopped is not a failure.
+  test('work for the user that fails says why in its conversation', async () => {
+    const session = new Session({ id: 'failing-work', name: 'Failing work' });
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    session.runTask('sirus', '/sync', 'nothing', () => { throw new Error('Could not start.'); });
+    expect(session.getSaid('sirus')?.feedback).toEqual({ kind: 'error', text: 'Could not start.' });
+    session.runTask('sirus', '/async', 'nothing', () => Promise.reject('plain words'));
+    await tick();
+    expect(session.getSaid('sirus')?.feedback).toEqual({ kind: 'error', text: 'plain words' });
+    const said = session.getSaid('sirus')!.id;
+    session.runTask('sirus', '/stopped', 'nothing', () => Promise.reject(new TurnCancelledError()));
+    await tick();
+    expect(session.getSaid('sirus')!.id).toBe(said);
+    expect(session.isActive()).toBe(false);
   });
 
   // What is chosen in a picker opened mid-turn waits its turn as anything

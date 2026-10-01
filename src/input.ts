@@ -21,7 +21,7 @@ import {
 } from './commands/registry';
 import { isThinkingArgument } from './commands/agents/behavior';
 import type { Feedback } from './commands/feedback';
-import { errorMessage, isAbortError, TurnCancelledError } from './abort';
+import { errorMessage, TurnCancelledError } from './abort';
 
 // Input to a session: a line typed into one agent's conversation, from the
 // terminal, the phone or `sirus -p`, all through `submit`. The session reads
@@ -228,13 +228,12 @@ function startCommand(session: Session, participant: string, command: Command, w
   const { name, text } = command;
   const args = commandArgs(name, command.args, participant);
   const say = (feedback: Feedback) => session.say(participant, feedback);
-  const fail = (error: unknown) => say({ kind: 'error', text: error instanceof Error ? error.message : 'Something went wrong.' });
   // Args may carry a secret (see `pick`): never let it reach a menu label.
   let picker: Picker | null;
   try {
     picker = built ?? pickerOf(session, participant, name, args);
   } catch (error) {
-    fail(error);
+    say({ kind: 'error', text: errorMessage(error) });
     return 'failed';
   }
   if (picker) {
@@ -245,30 +244,26 @@ function startCommand(session: Session, participant: string, command: Command, w
       .finally(() => loading.abort(new TurnCancelledError())));
     return 'menu';
   }
-  let started: CommandStart = 'ran';
+  // A command that throws as it starts has failed at once; the session says
+  // how (`runTask`), as it does for one that fails later.
+  let started: CommandStart = 'failed';
   session.runTask(commandTarget(session, participant, args), text, commandScope(name), task => {
-    let result: CommandResult;
-    try {
-      result = executeCommand(name, args, {
-        ...window,
-        session,
-        participant,
-        signal: task.signal,
-        notify: progress => say({ kind: 'info', text: progress }),
-        confirm: question => task.waitOnUser(confirm(session, participant, question, task.signal, deferred)),
-      });
-    } catch (error) {
-      started = 'failed';
-      fail(error);
-      return;
-    }
+    const result: CommandResult = executeCommand(name, args, {
+      ...window,
+      session,
+      participant,
+      signal: task.signal,
+      notify: progress => say({ kind: 'info', text: progress }),
+      confirm: question => task.waitOnUser(confirm(session, participant, question, task.signal, deferred)),
+    });
     if (!(result instanceof Promise)) {
+      started = 'ran';
       if (result) say(result);
       return;
     }
     started = 'running';
-    return result.then(outcome => { if (outcome) say(outcome); }, error => { if (!isAbortError(error)) fail(error); });
-  });
+    return result.then(outcome => { if (outcome) say(outcome); });
+  }, participant);
   return started;
 }
 
@@ -393,12 +388,8 @@ function queuePrompt(session: Session, participant: string, text: string, images
 // runtime: what it printed is said in the conversation it was typed in.
 function runAside(session: Session, participant: string, target: string, invocation: string): void {
   session.runTask(target, invocation, 'nothing', async task => {
-    try {
-      const output = await session.runCommandAside(target, invocation, task.signal);
-      session.say(participant, { kind: 'info', showIcon: false, panel: true, markdown: true,
-        text: output.text || `@${target} printed nothing for ${invocation}.` });
-    } catch (error) {
-      if (!isAbortError(error)) session.say(participant, { kind: 'error', text: errorMessage(error) });
-    }
-  });
+    const output = await session.runCommandAside(target, invocation, task.signal);
+    session.say(participant, { kind: 'info', showIcon: false, panel: true, markdown: true,
+      text: output.text || `@${target} printed nothing for ${invocation}.` });
+  }, participant);
 }

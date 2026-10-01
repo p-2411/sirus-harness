@@ -38,7 +38,7 @@ import {
 } from '../types';
 import { addTurnUsage, type ContextUsage } from '../usage';
 import { parseFileMentions, resolveFileMentions } from '../../fileMentions';
-import { isAbortError, TurnCancelledError } from '../../abort';
+import { errorMessage, isAbortError, TurnCancelledError } from '../../abort';
 import type { Checkpoint } from '../../checkpoints';
 import { ChangeFeed } from './changeFeed';
 import { CheckpointLog, type RewindOptions, type RewindPreview, type RewindResult } from './checkpointLog';
@@ -761,8 +761,11 @@ export class Session {
   // as working while the work is not waiting on the user; and Stop or Esc on
   // that agent ends it as they end a turn. Nothing checks here that what it
   // holds is free: whoever starts it has (`canRun`), or queued it
-  // (`queueTask`). The work reports its own failures.
-  runTask(participantName: string, text: string, scope: TaskScope, work: (task: TaskControl) => void | Promise<void>): void {
+  // (`queueTask`). How it failed, unless it was stopped, is said in the
+  // conversation it answers in (`saidIn`), the one it was typed in, which
+  // may be another than the agent it is for.
+  runTask(participantName: string, text: string, scope: TaskScope, work: (task: TaskControl) => void | Promise<void>,
+    saidIn: string = participantName): void {
     const task: Task = { agent: this.roster.require(participantName), scope, text, controller: new AbortController(), asking: 0 };
     this.tasks.add(task);
     this.changes.notify();
@@ -781,13 +784,16 @@ export class Session {
         this.changes.notify();
       }
     };
-    let running: void | Promise<void>;
+    const fail = (error: unknown) => {
+      if (!isAbortError(error)) this.say(saidIn, { kind: 'error', text: errorMessage(error) });
+    };
+    let running: void | Promise<void> = undefined;
     try {
       running = work({ signal: task.controller.signal, waitOnUser });
-    } catch {
-      running = undefined;
+    } catch (error) {
+      fail(error);
     }
-    if (running) void running.catch(() => {}).finally(end);
+    if (running) void running.catch(fail).finally(end);
     else end();
   }
 
