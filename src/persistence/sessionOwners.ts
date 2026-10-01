@@ -40,10 +40,24 @@ import { describeProcesses, describeProcessesInBackground, processExists, type P
 
 // The claim of the one window that serves the phone the sessions with /rc on
 // that no window holds (see `src/remote`), made and taken over as a session's
-// is, under an id no session has (theirs are UUIDs): of any number of running
-// windows exactly one has it, and once that one has gone the next to claim it
-// does.
-export const PHONE_SERVER = 'phone-server';
+// is: of any number of running windows exactly one has it, and once that one
+// has gone the next to claim it does. It is no session's whatever their ids
+// are: a symbol, which no id is, and its file is named with an `@`, which a
+// session's file never is, since `encodeURIComponent` writes it as `%40`.
+export const PHONE_SERVER: unique symbol = Symbol('phone server');
+const PHONE_SERVER_FILE = '@phone-server';
+
+// What a claim is of: a session, by its id, or the phone's server.
+export type Claimant = string | typeof PHONE_SERVER;
+
+// The name of a claimant's files, and the claimant a name is of.
+function claimName(id: Claimant): string {
+  return id === PHONE_SERVER ? PHONE_SERVER_FILE : encodeURIComponent(id);
+}
+
+function claimantOf(name: string): Claimant {
+  return name === PHONE_SERVER_FILE ? PHONE_SERVER : decodeURIComponent(name);
+}
 
 // One window, as another window can recognise it: the pid, and when that
 // process started (see `processStart.ts`), since a pid names a process only
@@ -168,13 +182,13 @@ function ownersDirectory(directory: string): string {
   return path.join(directory, 'owners');
 }
 
-function claimPath(id: string, generation: number, directory: string): string {
-  return path.join(ownersDirectory(directory), `${encodeURIComponent(id)}.${generation}`);
+function claimPath(id: Claimant, generation: number, directory: string): string {
+  return path.join(ownersDirectory(directory), `${claimName(id)}.${generation}`);
 }
 
 interface ClaimFile {
   path: string;
-  id: string;
+  id: Claimant;
   generation: number;
 }
 
@@ -195,7 +209,7 @@ function claimFiles(directory: string): ClaimFile[] | null {
     try {
       return match ? [{
         path: path.join(ownersDirectory(directory), name),
-        id: decodeURIComponent(match[1]),
+        id: claimantOf(match[1]),
         generation: Number(match[2]),
       }] : [];
     } catch {
@@ -206,10 +220,10 @@ function claimFiles(directory: string): ClaimFile[] | null {
 
 // The newest claim of each session that has one, or of one session; its owner
 // is null once released. Null when the claims could not be read.
-function newestClaims(directory: string, only?: string): Map<string, Claim> | null {
+function newestClaims(directory: string, only?: Claimant): Map<Claimant, Claim> | null {
   const files = claimFiles(directory);
   if (!files) return null;
-  const newest = new Map<string, ClaimFile>();
+  const newest = new Map<Claimant, ClaimFile>();
   for (const file of files) {
     if (only !== undefined && file.id !== only) continue;
     if (file.generation > (newest.get(file.id)?.generation ?? 0)) newest.set(file.id, file);
@@ -229,7 +243,7 @@ const releases = new Set<string>();
 
 // Once a look at every claim has found a release is no longer the newest of
 // its session, it is about to be removed and is never read again.
-function forgetReleasesGone(directory: string, newest: ReadonlyMap<string, ClaimFile>): void {
+function forgetReleasesGone(directory: string, newest: ReadonlyMap<Claimant, ClaimFile>): void {
   const current = new Set([...newest.values()].map(file => file.path));
   const here = ownersDirectory(directory) + path.sep;
   for (const file of releases) if (file.startsWith(here) && !current.has(file)) releases.delete(file);
@@ -252,7 +266,7 @@ function removeClaim(file: string): void {
   }
 }
 
-function removeClaims(directory: string, id: string, below = Infinity): void {
+function removeClaims(directory: string, id: Claimant, below = Infinity): void {
   for (const file of claimFiles(directory) ?? []) if (file.id === id && file.generation < below) removeClaim(file.path);
 }
 
@@ -261,27 +275,28 @@ function removeClaims(directory: string, id: string, below = Infinity): void {
 // (`releaseAllSessions`), and how it knows a claim of its own that it cannot
 // read back. Which sessions the window works on is its screen's to keep; this
 // is only the record of claims.
-const held = new Map<string, number>();
+const held = new Map<string, Map<Claimant, number>>();
 
-function heldKey(id: string, directory: string): string {
-  return `${directory}\0${id}`;
+function heldIn(directory: string): Map<Claimant, number> {
+  let claims = held.get(directory);
+  if (!claims) held.set(directory, claims = new Map());
+  return claims;
 }
 
-function hold(id: string, directory: string, generation: number): void {
-  held.set(heldKey(id, directory), generation);
+function hold(id: Claimant, directory: string, generation: number): void {
+  heldIn(directory).set(id, generation);
 }
 
-function unhold(id: string, directory: string): void {
-  held.delete(heldKey(id, directory));
+function unhold(id: Claimant, directory: string): void {
+  held.get(directory)?.delete(id);
 }
 
-export function holdsSession(id: string, directory: string = dataDirectory()): boolean {
-  return held.has(heldKey(id, directory));
+export function holdsSession(id: Claimant, directory: string = dataDirectory()): boolean {
+  return held.get(directory)?.has(id) ?? false;
 }
 
-export function heldSessions(directory: string = dataDirectory()): string[] {
-  const prefix = `${directory}\0`;
-  return [...held.keys()].filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length));
+export function heldSessions(directory: string = dataDirectory()): Claimant[] {
+  return [...held.get(directory)?.keys() ?? []];
 }
 
 // Whether the newest claim is this window's, `me`: its own by what it says,
@@ -289,7 +304,7 @@ export function heldSessions(directory: string = dataDirectory()): string[] {
 function isMine(claim: Claim, directory: string, me: WindowProcess): boolean {
   if (!claim.owner) return false;
   return claim.owner.pid === null
-    ? held.get(heldKey(claim.id, directory)) === claim.generation
+    ? held.get(directory)?.get(claim.id) === claim.generation
     : sameWindow(claim.owner, me);
 }
 
@@ -353,7 +368,7 @@ export type UnknownOwner = 'unreadable';
 // the disk will not take is held in memory only, so a full or read-only disk
 // leaves the window working as it did before claims existed, and whoever
 // listens (`watchClaimsKept`) is told.
-export function claimSession(id: string, directory: string = dataDirectory()): SessionOwner | UnknownOwner | null {
+export function claimSession(id: Claimant, directory: string = dataDirectory()): SessionOwner | UnknownOwner | null {
   // Read before the look, since it can spawn `ps` (see the top of this file).
   const me = thisWindow();
   let lost = -1;
@@ -417,7 +432,7 @@ export function claimSession(id: string, directory: string = dataDirectory()): S
 // by a release of the same generation (see the top of this file). Where
 // another window has taken the session already, this one had lost it and
 // there is nothing to let go of.
-export function releaseSession(id: string, directory: string = dataDirectory()): void {
+export function releaseSession(id: Claimant, directory: string = dataDirectory()): void {
   const me = thisWindow();
   // Where the claims cannot be read nothing says which file is this window's
   // claim, and it is left as it is, as it is when the release cannot be written.
@@ -437,7 +452,7 @@ export function releaseAllSessions(directory: string = dataDirectory()): void {
 // running, 'unreadable' when the claims could not be read, else null: the
 // session is this window's or free to be claimed. It is the disk that says so,
 // whatever this window believes it holds.
-export function foreignOwner(id: string, directory: string = dataDirectory()): SessionOwner | UnknownOwner | null {
+export function foreignOwner(id: Claimant, directory: string = dataDirectory()): SessionOwner | UnknownOwner | null {
   const me = thisWindow();
   const claims = newestClaims(directory, id);
   if (!claims) return 'unreadable';
@@ -450,7 +465,7 @@ export function foreignOwner(id: string, directory: string = dataDirectory()): S
 // the refresh to read, or null when the claims could not be read. An owner
 // found running before is taken to be running while its pid is in use (see
 // `described`).
-export function foreignOwners(directory: string = dataDirectory()): Set<string> | null {
+export function foreignOwners(directory: string = dataDirectory()): Set<Claimant> | null {
   const look = lookAtOthersClaims(directory);
   return look && look.judge(describeProcesses(look.pids));
 }
@@ -459,7 +474,7 @@ export function foreignOwners(directory: string = dataDirectory()): Set<string> 
 // claims are read before it runs, so what comes back may be out of date by the
 // time it does: it can say what to show and which sessions to ask about again,
 // but whatever changes what a window holds is decided on a claim made then.
-export async function foreignOwnersInBackground(directory: string = dataDirectory()): Promise<Set<string> | null> {
+export async function foreignOwnersInBackground(directory: string = dataDirectory()): Promise<Set<Claimant> | null> {
   const look = lookAtOthersClaims(directory);
   return look && look.judge(await describeProcessesInBackground(look.pids));
 }
@@ -476,7 +491,7 @@ function lookAtOthersClaims(directory: string) {
   const look = lookAtOwners(claimed.map(([, owner]) => owner), 'running and gone');
   return {
     pids: look.pids,
-    judge(info: ReadonlyMap<number, ProcessInfo>): Set<string> {
+    judge(info: ReadonlyMap<number, ProcessInfo>): Set<Claimant> {
       const running = new Set(look.judge(info));
       return new Set(claimed.filter(([, owner]) => running.has(owner)).map(([id]) => id));
     },
@@ -484,7 +499,7 @@ function lookAtOthersClaims(directory: string) {
 }
 
 // A deleted session has nothing left to own.
-export function forgetSession(id: string, directory: string = dataDirectory()): void {
+export function forgetSession(id: Claimant, directory: string = dataDirectory()): void {
   unhold(id, directory);
   removeClaims(directory, id);
 }

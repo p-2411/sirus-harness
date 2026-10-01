@@ -4,6 +4,7 @@ import { cannotOpen, formatRelativeTime, matchesSession, sessionsByRecency, useL
 import { useClickable } from './interaction/clickable';
 import { isTerminalReport } from './chat/editor';
 import { theme } from './styles/theme';
+import type { Claimant } from '../persistence/sessionOwners';
 import { terminalText } from './terminal/text';
 
 function ResumeRow<T extends SessionListing>({ session, selected, onSelect, ownedElsewhere }: {
@@ -26,7 +27,7 @@ export default function ResumePicker<T extends SessionListing>({ sessions, direc
   onSelect: (session: T) => void;
   onClose: () => void;
   // The sessions another Sirus window owns, which open read-only here.
-  ownedElsewhere?: ReadonlySet<string>;
+  ownedElsewhere?: ReadonlySet<Claimant>;
 }) {
   const [query, setQuery] = useState(initialQuery);
   const [allProjects, setAllProjects] = useState(false);

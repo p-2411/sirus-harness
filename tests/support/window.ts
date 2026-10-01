@@ -1,18 +1,25 @@
 import path from 'node:path';
+import { PHONE_SERVER, type Claimant } from '../../src/persistence/sessionOwners';
 
 const OWNERS = path.resolve(import.meta.dir, '../../src/persistence/sessionOwners.ts');
 const SESSIONS = path.resolve(import.meta.dir, '../../src/persistence/sessions.ts');
 
 type Window = ReturnType<typeof Bun.spawn>;
 
+// A claimant as the code of another process names it: the phone's server is a
+// symbol, which only its own import can give.
+function claimantCode(id: Claimant): string {
+  return id === PHONE_SERVER ? 'PHONE_SERVER' : JSON.stringify(id);
+}
+
 // What another window runs: it claims the session, says so, and then answers
 // commands on its input until it exits or is killed.
-function windowProgram(id: string, directory: string): string {
+function windowProgram(id: Claimant, directory: string): string {
   return `
-    import { claimSession, releaseAllSessions, releaseSession } from ${JSON.stringify(OWNERS)};
+    import { PHONE_SERVER, claimSession, releaseAllSessions, releaseSession } from ${JSON.stringify(OWNERS)};
     import { deleteSessionSnapshot, loadSessionSnapshot, saveSessionSnapshot } from ${JSON.stringify(SESSIONS)};
     const directory = ${JSON.stringify(directory)};
-    console.log(claimSession(${JSON.stringify(id)}, directory) === null ? 'claimed' : 'refused');
+    console.log(claimSession(${claimantCode(id)}, directory) === null ? 'claimed' : 'refused');
     for await (const line of console) {
       const [command, id, ...rest] = line.split(' ');
       if (command === 'delete') console.log(deleteSessionSnapshot(id, directory) ? 'deleted' : 'kept');
@@ -46,7 +53,7 @@ async function nextLine(window: Window): Promise<string> {
 // (see `deleteFrom`, `renameFrom`, `letGoFrom` and `quit`), and `env` sets
 // what it runs with, for a window in another time zone.
 export async function otherWindow(
-  id: string,
+  id: Claimant,
   directory: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<Window> {
@@ -140,10 +147,10 @@ export async function zombieWindow(id: string, directory: string): Promise<{ pid
 // What another window would be told if it tried to claim the session now: the
 // owner that has it, or null when the claim was its own. The window ends at
 // once, so a claim it wins is left behind by a process that is gone.
-export function claimFromAnotherWindow(id: string, directory: string): { pid: number } | null {
+export function claimFromAnotherWindow(id: Claimant, directory: string): { pid: number } | null {
   const { stdout } = Bun.spawnSync([process.execPath, '-e', `
-    import { claimSession } from ${JSON.stringify(OWNERS)};
-    console.log(JSON.stringify(claimSession(${JSON.stringify(id)}, ${JSON.stringify(directory)})));
+    import { PHONE_SERVER, claimSession } from ${JSON.stringify(OWNERS)};
+    console.log(JSON.stringify(claimSession(${claimantCode(id)}, ${JSON.stringify(directory)})));
   `], { env: process.env });
   return JSON.parse(stdout.toString());
 }

@@ -24,6 +24,7 @@ import { openSettings } from '../../src/persistence/settings';
 import { createJson, UNREADABLE } from '../../src/persistence/atomicJson';
 import * as atomicJson from '../../src/persistence/atomicJson';
 import {
+  PHONE_SERVER,
   claimSession,
   foreignOwner,
   foreignOwners,
@@ -858,6 +859,25 @@ describe('session ownership', () => {
     expect(createJson(file, { by: 'second' })).toBe('exists');
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ by: 'first' });
     expect(readdirSync(directory)).toEqual(['once.json']);
+  });
+
+  // The phone's server is claimed beside the sessions, and no session's id,
+  // whatever it is, is that claim.
+  test('keeps the phone server claim apart from every session claim', async () => {
+    const window = await otherWindow('phone-server', directory);
+    const other = await otherWindow('@phone-server', directory);
+    try {
+      expect(claimSession(PHONE_SERVER, directory)).toBeNull();
+      expect(holdsSession('phone-server', directory)).toBe(false);
+      expect(heldSessions(directory)).toEqual([PHONE_SERVER]);
+      const owners = foreignOwners(directory)!;
+      expect(owners.has('phone-server') && owners.has('@phone-server')).toBe(true);
+      expect(owners.has(PHONE_SERVER)).toBe(false);
+    } finally {
+      releaseAllSessions(directory);
+      await crash(window);
+      await crash(other);
+    }
   });
 
   test('claims a session for one window, lets it go, and never claims a generation twice', () => {

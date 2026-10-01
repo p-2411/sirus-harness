@@ -208,7 +208,7 @@ describe('sirus CLI', () => {
     // Another window deletes it after this run listed it and before its claim.
     const claim = owners.claimSession;
     const claims = spyOn(owners, 'claimSession').mockImplementation((id, dataDirectory) => {
-      deleteSessionSnapshot(id, dataDirectory);
+      if (typeof id === 'string') deleteSessionSnapshot(id, dataDirectory);
       return claim(id, dataDirectory);
     });
     try {

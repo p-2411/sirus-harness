@@ -26,7 +26,7 @@ import { UNREADABLE } from "../persistence/atomicJson";
 import {
   PHONE_SERVER, claimSession, claimsNotKeptNotice, foreignOwners, foreignOwnersInBackground, forgetSession, openElsewhere, ownerUnknown,
   releaseAllSessions, releaseSession,
-  watchClaimsKept, type SessionOwner,
+  watchClaimsKept, type Claimant, type SessionOwner,
   type UnknownOwner,
 } from "../persistence/sessionOwners";
 import { loadSessionDefaults, openSettings } from "../persistence/settings";
@@ -204,7 +204,7 @@ function removedElsewhere(session: SessionListing): string {
 
 // Whether two looks at the sessions another window owns found the same ones,
 // so that a look that changed nothing changes nothing on screen.
-function sameIds(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+function sameIds(left: ReadonlySet<Claimant>, right: ReadonlySet<Claimant>): boolean {
   return left.size === right.size && [...left].every(id => right.has(id));
 }
 
@@ -274,8 +274,9 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
   const take = (id: string, notices: string[]) => takeSession(id, undefined, launchDirectory, notices);
 
   // The sessions another window that is still running owns, for the sidebar's
-  // mark; the refresh reads them from the disk.
-  const [ownedElsewhere, setOwnedElsewhere] = useState<ReadonlySet<string>>(() => foreignOwners() ?? new Set());
+  // mark, and the phone's server when another window is it; the refresh reads
+  // them from the disk.
+  const [ownedElsewhere, setOwnedElsewhere] = useState<ReadonlySet<Claimant>>(() => foreignOwners() ?? new Set());
   const [workspace, setWorkspace] = useState(() => {
     const listing = loadSavedSessions(undefined, launchDirectory);
     const notices = [...listing.notices ?? []];
@@ -795,7 +796,7 @@ export default function App({ launchDirectory = process.cwd(), startup }: { laun
         });
         // The marks are the look's, but for the sessions this window holds now,
         // which it knows as of now and the look knew as of before `ps` ran.
-        const holdsNow = new Set(currentWorkspace.current.sessions.map(session => session.getId()));
+        const holdsNow = new Set<Claimant>(currentWorkspace.current.sessions.map(session => session.getId()));
         const marked = new Set([...owners].filter(id => !holdsNow.has(id)));
         setOwnedElsewhere(before => sameIds(before, marked) ? before : marked);
         // What is on screen and not held here: a view, or a file that could
