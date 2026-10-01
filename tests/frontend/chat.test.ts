@@ -1330,6 +1330,35 @@ test('/exit clears the command draft before the app exits', async () => {
   } finally { await chat.close(); await session.dispose(); }
 });
 
+// Quitting leaves every agent, so /quit waits for all of them: a peer at work
+// holds it as much as the agent it was typed to.
+test.each(['/quit', '/exit'])('%s typed while a peer works waits for the peer', async command => {
+  const model = 'test-chat-quit-waits';
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const binding = bindScriptedRuntime(model, async (_input, emit) => { await gate; emit({ type: 'text', text: 'Done.' }); });
+  const session = new Session({ model });
+  session.addParticipant('peer', model);
+  const turn = session.sendMessage({ role: 'user', to: ['peer'], content: [{ type: 'text', text: 'Work' }] }).catch(() => {});
+  let quits = 0;
+  try {
+    while (binding.runtimes[0]?.prompts.length !== 1) await new Promise(resolve => setTimeout(resolve, 5));
+    submit(session, 'sirus', { text: command }, { window: { exit: () => { quits++; } } });
+    expect(quits).toBe(0);
+    expect(session.getQueuedMessages().map(message => message.text)).toEqual([command]);
+    release();
+    await turn;
+    const deadline = Date.now() + 2000;
+    while (quits === 0 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
+    expect(quits).toBe(1);
+  } finally {
+    release();
+    await turn;
+    await session.dispose();
+    unbindRuntime(model);
+  }
+});
+
 // The phone shows what you sent as you typed it, as the terminal does: its
 // app reads a paragraph's inline Markdown, so nothing in your words may read
 // as any.

@@ -68,6 +68,8 @@ export const exitCommand: CommandSpec = {
   name: 'exit',
   description: 'quit sirus',
   standalone: true,
+  // It leaves every agent, so it waits for every one.
+  waitsFor: 'session',
   // Only a caller that owns the app can quit it.
   run: (args, context) => {
     if (args.length > 0) throw new Error('Usage: /exit');

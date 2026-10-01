@@ -692,6 +692,62 @@ describe('app workspace startup', () => {
     }
   }, 12_000);
 
+  // /fork and /new typed while the session works wait for its turn to end, by
+  // when the user may be in another session. They do not take the user from
+  // there: the fork is kept in the sidebar, and /new says why it opened none.
+  test('a fork or new session queued in a session left for another does not change the screen', async () => {
+    const first = new Session({ id: 'queued-first', name: 'Busy', directory: settingsDirectory, model: SESSION_MODEL,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Busy history' }] }] }).toSnapshot();
+    const second = new Session({ id: 'queued-second', name: 'Other', directory: settingsDirectory, model: SESSION_MODEL,
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Other history' }] }] }).toSnapshot();
+    saveSessionSnapshots([first, second], null);
+    const originalRestore = Session.fromSnapshot;
+    let restored!: Session;
+    const restore = spyOn(Session, 'fromSnapshot').mockImplementation(snapshot => {
+      const session = originalRestore(snapshot);
+      if (snapshot.id === first.id) restored = session;
+      return session;
+    });
+    const update = spyOn(updater, 'checkSirusUpdate').mockResolvedValue({
+      kind: 'current', running: '1.0.0', installed: '1.0.0', latest: '1.0.0',
+    });
+    providerFor('gpt').sources.addApiKey('test-openai-key');
+    let started = false;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    bindScriptedRuntime(SESSION_MODEL, async (_input, emit) => {
+      started = true;
+      await gate;
+      emit({ type: 'text', text: 'Answer' });
+    });
+    const window = mountApp(settingsDirectory, first.id);
+    let turn: Promise<unknown> | undefined;
+    try {
+      await window.flush();
+      turn = restored.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Work on it' }] });
+      await until(() => started, 'the turn to start');
+      for (const command of ['/fork', '/new']) {
+        await window.press(command);
+        await window.press('\r');
+      }
+      expect(restored.getQueuedMessages().map(message => message.text)).toEqual(['/fork', '/new']);
+      await window.press('\u001b[1;3B');
+      expect(window.screen()).toContain('Other history');
+      release();
+      await turn;
+      await until(() => restored.getQueuedMessageCount() === 0, 'the queued commands to run');
+      await window.flush();
+      expect(window.screen()).toContain('Other history');
+      expect(window.screen()).toContain('Busy (fork)');
+      expect(restored.getSaid('sirus')?.feedback).toMatchObject({ kind: 'error', text: expect.stringContaining('no longer on screen') });
+    } finally {
+      release();
+      await turn?.catch(() => undefined);
+      window.close();
+      restore.mockRestore(); update.mockRestore(); unbindRuntime(SESSION_MODEL);
+    }
+  }, 12_000);
+
   test('keeps a session it saved and then left, with its warm runtime and context gauge', async () => {
     const first = new Session({ id: 'left-first', name: 'Left', directory: settingsDirectory, model: SESSION_MODEL,
       messages: [{ role: 'user', content: [{ type: 'text', text: 'Left history' }] }] }).toSnapshot();
