@@ -1341,6 +1341,34 @@ describe('Session model', () => {
     }
   });
 
+  // A queued prompt refused before it was accepted is parked until it is sent
+  // again or taken back; it holds nothing up for what is typed next.
+  test('what is typed for an agent goes past a queued prompt that was refused', async () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), 'sirus-parked-file-'));
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    const binding = bindScriptedRuntime(testModel, async input => {
+      if (input.text === 'Work') await gate;
+    });
+    const session = new Session({ model: testModel, directory });
+    const turn = session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Work' }] });
+    try {
+      await until(() => binding.runtimes[0]?.prompts.length === 1, 'initial prompt');
+      submit(session, 'sirus', { text: 'Read @"missing.txt"' });
+      finish();
+      await turn;
+      await until(() => session.getStatus() === 'error', 'missing attachment failure');
+      await submit(session, 'sirus', { text: 'Typed next' }).turn;
+      expect(binding.runtimes[0].prompts.map(prompt => prompt.text)).toEqual(['Work', 'Typed next']);
+      expect(session.getQueuedMessages().map(item => item.text)).toEqual(['Read @"missing.txt"']);
+    } finally {
+      finish();
+      await turn;
+      await session.dispose();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   test('cancelling sends that session queue next and leaves other sessions running', async () => {
     let finish!: () => void;
     const gate = new Promise<void>(resolve => { finish = resolve; });

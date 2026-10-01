@@ -167,7 +167,9 @@ held an agent lets go of it: the agent's own turn ending (`RuntimeHost.turnEnded
 compaction or rewind ending. For each agent that is free it sends that agent's reports first,
 then what was queued for it, oldest first, a turn at a time; a message waits for every agent it
 goes to, and what was queued after it for any of them waits behind it, as does new input for
-any of them (`canRun`). At a tool boundary
+any of them (`canRun`). A queued prompt refused before it was accepted stays where it is, with
+what was queued behind it, until Ctrl+Enter sends it again or `↑` takes it back; new input goes
+past it. At a tool boundary
 (`toolsSettled`) an agent is steered with the text queued for it alone, up to anything that
 needs a turn of its own. Ctrl+Enter (`deliverQueuedMessages` with no agent) steers the text into
 the turns it is for and stops only the agents that what cannot be steered waits for.
