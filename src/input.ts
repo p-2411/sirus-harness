@@ -44,7 +44,7 @@ export interface Typed {
 // What only a Sirus window can do for a command: open, resume or delete a
 // session, or quit. The phone and `sirus -p` have none of it, and a command
 // that needs it says so.
-export type WindowCapabilities = Omit<CommandCapabilities, 'confirm'>;
+export type WindowCapabilities = CommandCapabilities;
 
 export interface Submission {
   // What of the line goes back into the input when not all of it was taken:

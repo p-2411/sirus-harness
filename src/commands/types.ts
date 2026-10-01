@@ -98,12 +98,15 @@ export interface CommandSession {
 }
 
 // What every command gets: the conversation it runs in, a way to report
-// progress while it is still going, and the turn's cancellation.
+// progress while it is still going, the turn's cancellation, and a way to
+// have the user confirm, asked as a question of the session that any device
+// showing it can answer (`src/input.ts`).
 export interface CommandContext {
   session: CommandSession;
   participant?: string;
   signal: AbortSignal;
   notify(text: string): void;
+  confirm(text: string): Promise<boolean>;
 }
 
 // Quits the app, saving sessions as ctrl+c does.
@@ -113,14 +116,12 @@ export interface QuitsApp {
 
 // Capabilities beyond the conversation are opt-in: a caller that cannot
 // quit or open another session simply leaves them out, and the command
-// that needs each says so. A confirmation is asked through the session, as
-// a question any device showing it can answer (`src/input.ts`).
+// that needs each says so.
 export type CommandCapabilities = Partial<QuitsApp & {
   newSession(): void;
   openSession(snapshot: SessionSnapshot): void;
   resumeSession(query?: string): void;
   deleteSession(): void;
-  confirm(text: string): Promise<boolean>;
 }>;
 
 export interface CommandSpec {

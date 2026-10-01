@@ -404,7 +404,7 @@ describe('Sirus MCP server', () => {
     const { setMemoryAccessEnabled } = await import('../../src/agent_runtime/memory-access');
     const session = new Session({ directory: testDirectory });
     const memory = (mode: string) =>
-      executeCommand('memory', [mode], { session, signal: new AbortController().signal, notify() {} });
+      executeCommand('memory', [mode], { confirm: async () => false, session, signal: new AbortController().signal, notify() {} });
     // The switch as the app reads it, not the test's own flag.
     registerToolSession(SESSION, { directory: testDirectory, memoryEnabled: isMemoryAccessEnabled, hostFor: () => null });
     setMemoryAccessEnabled(false);

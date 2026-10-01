@@ -110,7 +110,7 @@ export const resumeCommand: CommandSpec = {
 export const deleteCommand: CommandSpec = {
   name: 'delete', description: 'delete this session after confirmation', standalone: true, waitsFor: 'session',
   run: async (_args, context) => {
-    if (!context.deleteSession || !context.confirm) throw new Error('/delete is not available here.');
+    if (!context.deleteSession) throw new Error('/delete is not available here.');
     if (await context.confirm(`Delete “${context.session.getName()}”? This cannot be undone.`)) context.deleteSession();
   },
 };

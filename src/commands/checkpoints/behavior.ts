@@ -2,7 +2,7 @@ import { defaultDirectoryActivity, type RewindResult } from '../../agent_runtime
 import type { Checkpoint } from '../../checkpoints';
 import { checkpointFailure, checkpointsEnabled } from '../../checkpoints';
 import type { Feedback } from '../feedback';
-import type { CommandCapabilities, CommandMenuEntry, CommandSession } from '../types';
+import type { CommandCapabilities, CommandContext, CommandMenuEntry, CommandSession } from '../types';
 
 // What a rewind puts back: the directory, the chat, or both.
 export type RewindScope = 'all' | 'files' | 'chat';
@@ -120,14 +120,18 @@ function describeRewind(result: RewindResult): Feedback {
   };
 }
 
-async function rewindTo(checkpoint: Checkpoint, scope: RewindScope, session: CommandSession, capabilities: CommandCapabilities): Promise<Feedback> {
+// What a rewind asks of its caller: the user's confirmation, and a window to
+// open the fork in when the chat is rewound.
+type RewindCapabilities = Pick<CommandContext, 'confirm'> & CommandCapabilities;
+
+async function rewindTo(checkpoint: Checkpoint, scope: RewindScope, session: CommandSession, capabilities: RewindCapabilities): Promise<Feedback> {
   const files = scope !== 'chat';
   const chat = scope !== 'files';
   if (files && defaultDirectoryActivity.subagentCount(session.getDirectory()) > 0) {
     throw new Error('Workers are still working in this directory. Wait for them or cancel them with /agents, then rewind.');
   }
-  if (!capabilities.confirm || (chat && !capabilities.openSession)) {
-    throw new Error('Rewind needs an interactive confirmation and session manager.');
+  if (chat && !capabilities.openSession) {
+    throw new Error('Rewinding the chat opens a new session, which only a Sirus window can do.');
   }
   const preview = await session.previewRewind(checkpoint.id, { files, chat });
   const lines = [`Rewind to before "${checkpoint.summary}"?`];
@@ -152,7 +156,7 @@ async function rewindTo(checkpoint: Checkpoint, scope: RewindScope, session: Com
 }
 
 // A number names a checkpoint, and without one it is the last turn's.
-export function rewindCommand(args: readonly string[], session: CommandSession, capabilities: CommandCapabilities = {}): Promise<Feedback> {
+export function rewindCommand(args: readonly string[], session: CommandSession, capabilities: RewindCapabilities): Promise<Feedback> {
   const numbered = args.length > 0 && !parseRewindScope(args[0]);
   const rest = numbered ? args.slice(1) : args;
   const scope = parseRewindScope(rest[0] ?? 'all');

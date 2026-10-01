@@ -16,6 +16,7 @@ import { toolCallBlockFrom } from '../src/agent_runtime/runtime/runtime';
 import { stopSirusMcpServer } from '../src/agent_runtime/tools/server';
 import * as discoveryModule from '../src/agent_runtime/providers/discovery';
 import { rememberListedModels } from '../src/agent_runtime/providers/catalog';
+import { enableCheckpoints } from '../src/checkpoints';
 
 describe('sirus CLI', () => {
   test('is installed as a package-level executable', () => {
@@ -154,6 +155,36 @@ describe('sirus CLI', () => {
       // Named, as a window names a new session, from what went to the agent.
       expect(loadSessionSnapshots(undefined, directory).snapshots.map(snapshot => snapshot.name)).toEqual(['say hello']);
     } finally {
+      unbindRuntime(model);
+      stopSirusMcpServer();
+      if (previous === undefined) delete process.env.SIRUS_DATA_DIR;
+      else process.env.SIRUS_DATA_DIR = previous;
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  // Nobody is there to confirm a command's question: as with a picker, the
+  // run ends saying so, rather than going on as if the answer were no.
+  test('print ends the run on a command that asks for confirmation', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sirus-cli-confirm-'));
+    const project = join(directory, 'project');
+    mkdirSync(project);
+    writeFileSync(join(project, 'file.txt'), 'before');
+    const previous = process.env.SIRUS_DATA_DIR;
+    process.env.SIRUS_DATA_DIR = join(directory, 'data');
+    const model = 'test-cli-confirm';
+    bindScriptedRuntime(model, (_input, emit) => { emit({ type: 'text', text: 'Done.' }); });
+    enableCheckpoints();
+    try {
+      await runPrint(parseCliArguments(['-p', '--model', model, 'first turn'], project), 'first turn', () => {});
+      const [saved] = loadSessionSnapshots(undefined, realpathSync(project)).snapshots;
+      expect(saved.checkpoints).toHaveLength(1);
+      let output = '';
+      await expect(runPrint(parseCliArguments(['-p', '--resume', saved.id], project), '/rewind 1 files', text => { output += text; }))
+        .rejects.toThrow('--print cannot ask you to confirm');
+      expect(output).toBe('');
+    } finally {
+      enableCheckpoints(false);
       unbindRuntime(model);
       stopSirusMcpServer();
       if (previous === undefined) delete process.env.SIRUS_DATA_DIR;

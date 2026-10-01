@@ -235,12 +235,15 @@ export async function runPrint(
   const stopPermissions = permissions.subscribePermissions(() => {
     for (const request of permissions.pendingApprovals(session.getId())) permissions.resolveApproval(request.id, 'deny');
   });
-  // No one is there to answer: a question is declined, and a command's
-  // picker ends the run with what to type instead.
+  // No one is there to answer: a question is declined, a command's picker
+  // ends the run with what to type instead, and its confirmation ends the
+  // run saying it could not be asked.
   let picker: string | null = null;
+  let confirmation: string | null = null;
   const stopQuestions = questions.subscribeQuestions(() => {
     for (const request of questions.pendingQuestions(session.getId())) {
       if (request.prompt?.kind === 'menu') picker ??= request.prompt.command;
+      if (request.prompt?.kind === 'confirm') confirmation ??= request.prompt.text.split('\n')[0];
       questions.resolveQuestion(request.id, { action: 'decline' });
     }
   });
@@ -264,6 +267,7 @@ export async function runPrint(
     await submission.turn;
     await settled(session);
     if (picker) throw new Error(`${picker} asks for a choice, which --print cannot show. Name it after the command.`);
+    if (confirmation) throw new Error(`--print cannot ask you to confirm "${confirmation}". Run it in a Sirus window.`);
     if (failure) throw new Error(failure);
     if (said.length) write(`${said.join('\n')}\n`);
     const reply = session.getMessages().filter(message => message.seq > lastSeq && message.role === 'assistant' && !message.hidden)

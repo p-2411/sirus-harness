@@ -39,6 +39,7 @@ function runCommand(
   session: CommandSession = new Session(),
 ) {
   return executeCommand(command, args, {
+    confirm: async () => false,
     session,
     notify: () => {},
     exit: () => {},
@@ -323,6 +324,7 @@ describe('executeCommand', () => {
       .not.toContain('restarts its session');
     const notices: string[] = [];
     executeCommand('model', ['claude-sonnet-5'], {
+      confirm: async () => false,
       session,
       notify: text => {
         expect(session.getModel()).toBe('gpt-5.6-luna');
@@ -568,18 +570,20 @@ describe('executeCommand', () => {
     session.append({ role: 'user', content: [{ type: 'text', text: 'keep me' }] });
     let fresh = 0;
     for (const command of ['clear', 'new']) executeCommand(command, [], {
+      confirm: async () => false,
       session, signal: new AbortController().signal, notify() {}, newSession() { fresh++; },
     });
     expect(fresh).toBe(2);
     expect(session.getMessages()).toHaveLength(1);
     // A command that takes no arguments turns them away instead of running.
     expect(() => executeCommand('clear', ['junk'], {
+      confirm: async () => false,
       session, signal: new AbortController().signal, notify() {}, newSession() { fresh++; },
     })).toThrow('Usage: /clear');
     expect(fresh).toBe(2);
     // Where a session cannot be opened, the phone for one, each says which command it was.
     for (const command of ['clear', 'new']) {
-      expect(() => executeCommand(command, [], { session, signal: new AbortController().signal, notify() {} }))
+      expect(() => executeCommand(command, [], { confirm: async () => false, session, signal: new AbortController().signal, notify() {} }))
         .toThrow(`/${command} is not available here.`);
     }
   });
@@ -598,7 +602,7 @@ describe('executeCommand', () => {
     session.append({ role: 'user', content: [{ type: 'text', text: 'Hello' }] });
     session.append({ role: 'assistant', content: [{ type: 'text', text: 'The reply.' }] });
     let fork: ReturnType<Session['fork']> | undefined;
-    executeCommand('fork', [], { session, signal: new AbortController().signal, notify() {}, openSession(snapshot) { fork = snapshot; } });
+    executeCommand('fork', [], { confirm: async () => false, session, signal: new AbortController().signal, notify() {}, openSession(snapshot) { fork = snapshot; } });
     expect(fork!.id).not.toBe(session.getId());
     expect(fork!.messages).toEqual(session.getMessages());
     fork!.messages[0].content = [];
@@ -1266,6 +1270,7 @@ describe('/agents', () => {
       worker({ id: 'sub-sirus-scout', name: 'scout', owner: 'sirus' }),
     ]);
     const typed = (participant: string, args: string[]) => executeCommand('agents', args, {
+      confirm: async () => false,
       session, participant, notify: () => {}, signal: new AbortController().signal,
     });
     // Each tab's `review` is its own, whichever is older, and the reply says whose.
@@ -1307,7 +1312,7 @@ test('permission cycling goes ask, auto, bypass and round again', () => {
 
 test('/quit calls the app exit capability and rejects arguments', () => {
   let exited = false;
-  executeCommand('quit', [], { session: new Session(), notify: () => {},
+  executeCommand('quit', [], { confirm: async () => false, session: new Session(), notify: () => {},
     signal: new AbortController().signal, exit: () => { exited = true; } });
   expect(exited).toBe(true);
   expect(() => runCommand('quit', ['extra'])).toThrow('Usage: /quit');

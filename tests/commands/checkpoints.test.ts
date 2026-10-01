@@ -2,7 +2,6 @@ import { describe, expect, mock, test } from 'bun:test';
 import type { Session } from '../../src/agent_runtime/session';
 import type { Checkpoint } from '../../src/checkpoints';
 import { rewindCommand, rewindMenuItems } from '../../src/commands/checkpoints/behavior';
-import type { CommandCapabilities } from '../../src/commands/types';
 
 function checkpointSession() {
   const checkpoints: Checkpoint[] = [
@@ -26,7 +25,7 @@ function checkpointSession() {
     }),
   } as unknown as Session;
   const confirm = mock(async () => true);
-  const capabilities: CommandCapabilities = { confirm, openSession: mock(() => {}) };
+  const capabilities: Parameters<typeof rewindCommand>[2] = { confirm, openSession: mock(() => {}) };
   return { session, checkpoints, rewind, capabilities, confirm };
 }
 
@@ -70,7 +69,7 @@ describe('checkpoint commands', () => {
   test('invalid arguments never trigger a restore', () => {
     const { session, rewind } = checkpointSession();
     for (const args of [['0'], ['3'], ['1.5'], ['invalid'], ['1', 'invalid'], ['files', 'extra'], ['1', 'files', 'extra']]) {
-      expect(() => rewindCommand(args, session)).toThrow('Usage: /rewind');
+      expect(() => rewindCommand(args, session, { confirm: async () => true })).toThrow('Usage: /rewind');
     }
     expect(rewind).not.toHaveBeenCalled();
   });

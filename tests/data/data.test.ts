@@ -3705,7 +3705,7 @@ describe('native participant sessions', () => {
     const session = new Session({ model: testModel, directory });
     let restored: Session | undefined;
     const memory = (target: Session, mode: string) =>
-      executeCommand('memory', [mode], { session: target, signal: new AbortController().signal, notify() {} });
+      executeCommand('memory', [mode], { confirm: async () => false, session: target, signal: new AbortController().signal, notify() {} });
     try {
       await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'First' }] });
       const native = session.toSnapshot().participants[0].nativeSession!;
