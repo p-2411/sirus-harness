@@ -1,8 +1,8 @@
 # Sirus Remote
 
 The iPhone app for `/rc`: it lists the remote-controlled sessions on your Mac
-and drives them. Sirus shapes everything and the app only draws it; the
-protocol is in `docs/superpowers/specs/2026-09-28-remote-control-design.md`.
+and drives them. Sirus shapes everything and the app only draws it over the
+remote-control WebSocket protocol (`src/remote/`).
 
 ## Setup
 

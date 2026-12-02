@@ -1,6 +1,5 @@
 // A stand-in Sirus for screenshots of the phone app. It speaks remote
-// control protocol v1 (docs/superpowers/specs/2026-09-28-remote-control-design.md)
-// on 127.0.0.1:47470 and serves the scene named by SCENE, filled with the
+// control protocol v1 on 127.0.0.1:47470 and serves the scene named by SCENE, filled with the
 // awkward data real sessions produce: long unbroken names and paths, many
 // agents, long tool titles and code lines, requests waiting on the user.
 // `shoot.sh` starts one per scene; run it by hand with
@@ -22,7 +21,7 @@ const sessions = [
   { id: 's-long', name: LONG_NAME, directory: LONG_DIRECTORY, status: 'idle', working: false, needsYou: true, lastActivity: now - 90_000, assistantVersion: 7 },
   { id: 's-approval', name: 'Rebuild the simulator app from scratch', directory: '~/code/sirus-harness/ios', status: 'working', working: true, needsYou: true, lastActivity: now - 20_000, assistantVersion: 12 },
   { id: 's-question', name: 'Choose how pickers should look', directory: '~/code/sirus-harness', status: 'working', working: true, needsYou: true, lastActivity: now - 45_000, assistantVersion: 9 },
-  { id: 's-crowded', name: 'Eight agents review the remote-control protocol before release', directory: '~/code/sirus-harness/docs/superpowers/specs', status: 'idle', working: false, needsYou: false, lastActivity: now - 3_600_000, assistantVersion: 30 },
+  { id: 's-crowded', name: 'Eight agents review the remote-control protocol before release', directory: '~/code/sirus-harness/docs', status: 'idle', working: false, needsYou: false, lastActivity: now - 3_600_000, assistantVersion: 30 },
   { id: 's-empty', name: 'New session', directory: '~/code/sirus-harness', status: 'idle', working: false, needsYou: false, lastActivity: now - 7_200_000, assistantVersion: 0 },
   { id: 's-stress', name: UNBROKEN.slice(0, 120), directory: `/Users/sebastian/${UNBROKEN}`.slice(0, 200), status: 'working', working: true, needsYou: true, lastActivity: now - 1_000, assistantVersion: 99 },
   { id: 's-error', name: 'Fix the flaky escape test', directory: '~/code/sirus-harness/tests/frontend', status: 'error', working: false, needsYou: false, lastActivity: now - 86_400_000, assistantVersion: 3 },

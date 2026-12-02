@@ -1,7 +1,6 @@
 import Foundation
 
-// Codable mirrors of remote control protocol v1, as agreed in
-// docs/superpowers/specs/2026-09-28-remote-control-design.md. Sirus shapes
+// Codable mirrors of remote control protocol v1 (`src/remote/`). Sirus shapes
 // everything; the app only draws it. The one compatibility rule is that
 // whatever the app does not know it ignores: every field decodes on its own,
 // a malformed row or request drops alone, and kinds the app has not heard of

@@ -19,8 +19,7 @@ import type { SavedSession } from '../persistence/sessions';
 // only while no Sirus window runs. One listener per process, on the Mac's own Tailscale
 // address, never 0.0.0.0; a peer is let in only when Tailscale says its
 // device belongs to the same user as this Mac. Everything else is protocol
-// v1, as `docs/superpowers/specs/2026-09-28-remote-control-design.md` has it:
-// `GET /v1/hello` to find the process, and one WebSocket, `/v1/socket`, for
+// v1: `GET /v1/hello` to find the process, and one WebSocket, `/v1/socket`, for
 // the rest. `SIRUS_REMOTE_LOOPBACK=1` binds 127.0.0.1 instead, skips
 // Tailscale, and lets in loopback peers only: the smoke runs and the
 // simulator use it.
