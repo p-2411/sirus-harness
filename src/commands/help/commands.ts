@@ -1,6 +1,5 @@
 import { commandUsage, type CommandSpec } from '../types';
 
-// Every key the app answers to, in the words the status hints use.
 export const KEY_BINDINGS: ReadonlyArray<readonly [keys: string, action: string]> = [
   ['enter', 'send · while working, queue for the next tool boundary or turn end'],
   ['ctrl+enter · ctrl+x ctrl+s', 'send queued messages and the draft now'],
@@ -40,8 +39,6 @@ export const KEY_BINDINGS: ReadonlyArray<readonly [keys: string, action: string]
   ['ctrl+y · ctrl+_', 'yank killed text / undo an edit'],
 ];
 
-// What the mouse does, what the strip is, and how the vendors' own commands
-// are reached: one note per line, wrapped by the panel.
 export const HELP_NOTES: readonly string[] = [
   'Click a tool call, a "Ran N commands" group, a plan, a thought or a "context compacted" rule to open or close it.',
   'Click a session in the sidebar to open it; drag across any text to copy it.',
@@ -70,7 +67,6 @@ export function helpText(commands: readonly CommandSpec[]): string {
   ].join('\n');
 }
 
-// The registry hands itself in lazily, so the list includes this command too.
 export function helpCommand(commands: () => readonly CommandSpec[]): CommandSpec {
   return {
     name: 'help',

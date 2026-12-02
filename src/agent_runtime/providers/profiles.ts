@@ -7,12 +7,6 @@ import { PROFILE_NAME_PATTERN } from '../types';
 import { VENDOR_INFO, type Vendor } from './catalog';
 import type { Source } from './sources';
 
-// The environment an agent process is started with: this process's, minus
-// every credential of the vendor's it must not inherit, plus the one the
-// source names. A credential is nothing more than this environment.
-
-// Resolve without creating anything: recovery must notice a deleted profile
-// before sourceEnvironment recreates its empty directory.
 export function sourceProfileHome(vendor: Vendor, source: Source | null): string {
   const info = VENDOR_INFO[vendor];
   if (source?.kind === 'subscription' && source.profile !== 'default') {
@@ -26,7 +20,6 @@ export function sourceProfileHome(vendor: Vendor, source: Source | null): string
 }
 
 export function subscriptionEnvironment(vendor: Vendor, profile = 'default'): NodeJS.ProcessEnv {
-  // Subscription children must not silently select an inherited API credential.
   const env = scrubbedEnvironment(vendor);
   if (profile !== 'default') {
     if (!PROFILE_NAME_PATTERN.test(profile)) throw new Error('Invalid subscription profile');
@@ -35,11 +28,6 @@ export function subscriptionEnvironment(vendor: Vendor, profile = 'default'): No
   return env;
 }
 
-// An API key goes in under the name the vendor's harness reads; a
-// subscription points the child at its profile. A harness that must be
-// logged in with the key gets a profile of its own too, named after the key,
-// so the login the launch performs lands there and never in the user's own
-// home, where it would replace their ChatGPT sign-in.
 export function sourceEnvironment(vendor: Vendor, source: Source): NodeJS.ProcessEnv {
   if (source.kind === 'subscription') return subscriptionEnvironment(vendor, source.profile);
   const info = VENDOR_INFO[vendor];
@@ -61,8 +49,6 @@ function scrubbedEnvironment(vendor: Vendor): NodeJS.ProcessEnv {
   return env;
 }
 
-// Points the child at a profile directory of Sirus's own under the data
-// directory, private to the user, made on first use.
 function useProfileDirectory(env: NodeJS.ProcessEnv, vendor: Vendor, kind: 'subscriptions' | 'api', name: string): void {
   const directory = path.resolve(dataDirectory(), kind, vendor, name);
   mkdirSync(directory, { recursive: true, mode: 0o700 });

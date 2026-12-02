@@ -140,10 +140,6 @@ describe('updateSirus', () => {
   });
 });
 
-// The sidebar's notice and `/update` read one state: what runs, what is
-// installed on disk, and what npm has. An install npm makes replaces the
-// package this process was started from, so its package.json says what the
-// next start runs.
 describe('update state', () => {
   function installedRoot(version: string): string {
     const root = packageRoot();
@@ -166,7 +162,6 @@ describe('update state', () => {
       expect(await checkSirusUpdate(undefined, options)).toEqual({ kind: 'available', running: '0.0.3', installed: '0.0.3', latest: '0.1.0' });
       expect(await updateSirus(undefined, undefined, options)).toMatchObject({ updated: true });
       const restart: UpdateState = { kind: 'restart', running: '0.0.3', installed: '0.1.0', latest: '0.1.0' };
-      // The sidebar hears the install at once, without waiting for its next check.
       expect(published.at(-1)).toEqual(restart);
       expect(await checkSirusUpdate(undefined, options)).toEqual(restart);
       expect(await updateSirus(undefined, undefined, options)).toEqual({ updated: false, state: restart });

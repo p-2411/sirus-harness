@@ -78,8 +78,6 @@ function createChat(session: Session) {
       stdin.write(input);
       await flush();
     },
-    // What a terminal sends for a paste or a dropped file: the text,
-    // bracketed.
     async paste(text: string) {
       await flush();
       stdin.write(`\u001b[200~${text}\u001b[201~`);
@@ -171,7 +169,7 @@ describe('chat attachment lifecycle', () => {
     const session = new Session({ name: 'Clipboard image', directory, model: testModel });
     const chat = createChat(session);
     try {
-      await chat.press('\x1b[118;9u'); // Cmd+V forwarded by the terminal.
+      await chat.press('\x1b[118;9u'); // Cmd+V (CSI-u)
       expect(clipboard).toHaveBeenCalledTimes(1);
       expect(chat.output()).not.toContain('thinking');
       expect(session.getStatus()).toBe('idle');
@@ -205,15 +203,11 @@ describe('chat attachment lifecycle', () => {
       sentPath = storedImages()[0];
       expect(session.getMessages()).toHaveLength(0);
 
-      // Keep a separator after the image chip so word deletion can correct the
-      // rejected route without deleting the attachment placeholder.
       await chat.submit(` @subagent ${testModel} look this`);
       await chat.waitFor(() => session.getStatus() === 'error');
       expect(session.getMessages()).toHaveLength(0);
       expect(storedImages()).toEqual([sentPath]);
 
-      // Rejected sends restore their draft. Remove the invalid route while
-      // retaining the image, then submit the corrected message.
       await chat.press('\x17');
       await chat.press('\x17');
       await chat.press('\x17');
@@ -314,8 +308,6 @@ describe('chat attachment lifecycle', () => {
     writeFileSync(join(directory, 'two  spaces.png'), png);
     const chat = createChat(new Session({ name: 'Dragged images', directory, model: testModel, autoNamePending: true }));
     try {
-      // Terminal.app and iTerm2 escape a dropped path's spaces and add one
-      // after it; others quote it.
       await chat.paste('Screenshot\\ 2026-09-28\\ at\\ 10.00.00.png ');
       await chat.waitFor(() => storedImages().length === 1);
       await chat.paste('\'two  spaces.png\'');

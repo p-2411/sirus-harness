@@ -3,8 +3,6 @@ import { mkdtemp, readFile, rm, writeFile } from 'fs/promises';
 import os from 'os';
 import path from 'path';
 
-// Editor settings commonly include arguments and quoted paths. Parse those
-// without passing either the draft or the temporary filename through a shell.
 function editorArguments(command: string): string[] {
   const arguments_: string[] = [];
   let value = '';

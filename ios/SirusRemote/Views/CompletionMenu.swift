@@ -1,8 +1,5 @@
 import SwiftUI
 
-// The `/` and `@` menu, floating just above the composer. The server sends
-// nearest matches last; the bottom row stays beside the composer, including
-// when there are more results than fit on screen.
 struct CompletionMenu: View {
     let items: [CompletionItem]
     let choose: (CompletionItem) -> Void
@@ -42,7 +39,6 @@ struct CompletionMenu: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.hidden)
-            // Five rows at most, fewer when the keyboard leaves less room.
             .frame(maxHeight: CGFloat(min(items.count, 5)) * 45 + 8)
             .onAppear { if let last = items.last { proxy.scrollTo(last.id, anchor: .bottom) } }
             .onChange(of: items.last?.id) { _, last in

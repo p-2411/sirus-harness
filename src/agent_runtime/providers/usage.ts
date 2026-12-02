@@ -11,7 +11,6 @@ import { loadSubscriptionLimitCache, saveSubscriptionLimitCache, type CachedSubs
 export interface SubscriptionWindow {
   label: string;
   usedPercent: number | null;
-  // Milliseconds since the epoch, normalized from each provider's format.
   resetsAt: number | null;
 }
 
@@ -106,9 +105,6 @@ export function claudeSubscriptionUsage(response: unknown): SubscriptionUsage {
   return windows.length ? { windows } : { windows, unavailable: 'not reported by Claude' };
 }
 
-// Reading allowance never sends a model prompt or consumes a reset credit.
-// Bound both the helper's startup and the read so /usage cannot wait
-// indefinitely.
 export async function readSubscriptionUsage(vendor: Vendor, signal?: AbortSignal, profile = 'default'): Promise<SubscriptionUsage> {
   throwIfAborted(signal);
   const directory = dataDirectory();
@@ -145,32 +141,24 @@ export async function readSubscriptionUsage(vendor: Vendor, signal?: AbortSignal
   } catch (error) {
     throwIfAborted(signal);
     if (timeout.aborted) return { windows: [], unavailable: 'request timed out; try /usage again' };
-    // Anything else says why, since trying again rarely helps: a missing
-    // binary, a signed-out account, a harness that cannot read usage. The
-    // reader's process inherits the key this vendor's source reads from the
-    // environment, so that and any stored key are masked in it.
     const reason = maskKeys(errorMessage(error), providerFor(vendor).sources.list());
     return { windows: [], unavailable: `could not read provider limits: ${reason}` };
   }
 }
 
-// Use the overall allowance, excluding additional model-specific buckets.
 export function allowanceWindow(usage: SubscriptionUsage, period: LimitPeriod): SubscriptionWindow | undefined {
   const windows = usage.overall ?? usage.windows;
   return windows.find(window => window.label === period)
     ?? windows.find(window => window.label.toLowerCase() === `codex · ${period}`);
 }
+
 export function remainingAllowance(usage: SubscriptionUsage, period: LimitPeriod): number | null {
   const window = allowanceWindow(usage, period);
   return window?.usedPercent == null ? null : Number(Math.max(0, Math.min(100, 100 - window.usedPercent)).toFixed(1));
 }
 
-// How long each window lasts, which is also the longest a cached reading of
-// it can still be true.
 const PERIOD_HOURS: Record<LimitPeriod, number> = { '5-hour': 5, '7-day': 7 * 24 };
 
-// Cached values are only a placeholder while fetching. Do not reuse an old
-// window after its reset, or indefinitely when the reset wasn't reported.
 export function cachedSubscriptionLimit(vendor: Vendor, profile: string, period: LimitPeriod, now = Date.now()): CachedSubscriptionLimit | undefined {
   const entry = loadSubscriptionLimitCache().find(entry => entry.vendor === vendor && entry.profile === profile && entry.period === period);
   if (!entry) return undefined;
@@ -178,6 +166,7 @@ export function cachedSubscriptionLimit(vendor: Vendor, profile: string, period:
   if (now < entry.checkedAt || now - entry.checkedAt >= maxAge || (entry.resetsAt !== null && now >= entry.resetsAt)) return undefined;
   return entry;
 }
+
 export function formatRemaining(value: number | null): string {
   return value === null ? 'unavailable' : `${value}% left`;
 }

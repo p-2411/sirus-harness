@@ -1,9 +1,5 @@
 import SwiftUI
 
-// What to check when the Mac can't be reached, in the order it usually goes
-// wrong, with Tailscale's App Store page a tap away (it offers Open when
-// the app is already installed). Setup shows it under a failed connect; the
-// lobby when the Mac has gone quiet.
 struct ConnectionHelp: View {
     static let tailscale = URL(string: "https://apps.apple.com/app/tailscale/id1470499037")!
     @Environment(\.openURL) private var openURL

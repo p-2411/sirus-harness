@@ -8,29 +8,15 @@ import {
   frameLines, lineText, lineWidth, lineToRow, onFrame, sliceColumns, writeOverlay,
 } from '../terminal/screen';
 
-// Screen-level text selection, the way Claude Code's fullscreen renderer does
-// it: the selection is painted straight onto the terminal after each Ink frame
-// and copied on release. Ink never sees it.
-//
-// Cells are stored relative to the element the selection follows (the chat's
-// scrolling content box, say), so scrolling moves the highlight with the text
-// instead of leaving it stranded on the same screen rows.
-
 export interface Cell {
-  /** frame line index, or a line offset when relative to a followed element */
   line: number;
-  /** 0-based display column, likewise */
   col: number;
 }
 
 export interface Rect {
-  /** first column, inclusive */
   left: number;
-  /** first line, inclusive */
   top: number;
-  /** one past the last column */
   right: number;
-  /** one past the last line */
   bottom: number;
 }
 
@@ -38,20 +24,13 @@ export interface SelectionSnapshot {
   anchor: Cell | null;
   focus: Cell | null;
   dragging: boolean;
-  /** timestamp of the last copy, so the UI can acknowledge it */
   copiedAt: number | null;
 }
 
 type ElementRef = RefObject<DOMElement | null>;
 
 export interface RegionOptions {
-  /** element whose movement the selection should track; defaults to the region itself */
   follows?: ElementRef;
-  /**
-   * The followed element's complete content as rendered lines (ANSI allowed),
-   * including whatever is scrolled out of view. With this, copying covers the
-   * whole selection rather than only the part currently on screen.
-   */
   text?: () => string[];
 }
 
@@ -61,8 +40,6 @@ interface Region {
   text?: () => string[];
 }
 
-// Containers that scope a selection. Measured live, because scrolling moves a
-// child without changing its own parent-relative metrics.
 const regions = new Map<ElementRef, Region>();
 
 export function registerSelectionRegion(ref: ElementRef, options: RegionOptions = {}): () => void {
@@ -73,11 +50,7 @@ export function registerSelectionRegion(ref: ElementRef, options: RegionOptions 
 }
 
 let state: SelectionSnapshot = { anchor: null, focus: null, dragging: false, copiedAt: null };
-// Containers under the cell where the drag started. The selection is clipped
-// to all of them, so a drag in the chat never bleeds into the sidebar.
 let containers: Region[] = [];
-// The region whose followed element the stored cells are relative to; null
-// means screen coordinates.
 let followedRegion: Region | null = null;
 let paintedLines: number[] = [];
 const listeners = new Set<() => void>();
@@ -117,7 +90,6 @@ function area(rect: Rect): number {
   return (rect.right - rect.left) * (rect.bottom - rect.top);
 }
 
-/** Frame origin of the followed element right now; zero when following nothing. */
 function origin(): Cell {
   const rect = followedRegion ? measure(followedRegion.follows) : null;
   return rect ? { line: rect.top, col: rect.left } : { line: 0, col: 0 };
@@ -133,11 +105,6 @@ function toScreen(cell: Cell): Cell {
   return { line: cell.line + o.line, col: cell.col + o.col };
 }
 
-/**
- * Intersection of the containers the drag started in, measured now. The app is
- * a single full-screen frame with no static output, so Ink's layout coordinates
- * are frame coordinates.
- */
 function currentBounds(): Rect | null {
   let result: Rect | null = null;
   for (const { ref } of containers) {
@@ -203,7 +170,6 @@ export function clearSelection() {
 
 interface Span { line: number; from: number; to: number }
 
-/** Anchor and focus in reading order, as stored (relative to the followed element). */
 function ordered(): { start: Cell; end: Cell } {
   const a = state.anchor!;
   const f = state.focus!;
@@ -225,18 +191,12 @@ function spans(): Span[] {
   for (let line = firstLine; line <= lastLine; line++) {
     const width = lineWidth(line);
     const from = Math.max(bounds?.left ?? 0, line === start.line ? start.col : 0);
-    // terminal convention: the cell under the cursor is part of the selection
     const to = Math.min(width, bounds?.right ?? Infinity, line === end.line ? end.col + 1 : width);
     if (from < to) result.push({ line, from, to });
   }
   return result;
 }
 
-/**
- * The selected text. When the region supplies its full content, this covers
- * the whole selection, including lines scrolled out of the viewport; otherwise
- * it falls back to what is on screen.
- */
 export function getSelectedText(): string {
   if (followedRegion?.text && hasSelection()) {
     const lines = followedRegion.text().map(line => stripAnsi(line));
@@ -266,16 +226,10 @@ function sgrColor(hex: string, layer: 38 | 48): string {
 
 const SELECTION_SGR = sgrColor(theme.selectionBg, 48) + sgrColor(theme.selectionFg, 38);
 
-/**
- * Repaint the highlight over the current frame. Cursor position is saved and
- * restored around the writes: Ink's redraw relies on the cursor sitting where
- * it left it.
- */
+// Save/restore cursor (\x1b7/\x1b8) so Ink's next redraw finds the cursor where it left it.
 function paint() {
   const lines = frameLines();
   let out = '';
-  // Put back the lines that carried a highlight last time. After an Ink frame
-  // this is redundant, but after a drag step it is what un-highlights cells.
   for (const line of paintedLines) {
     const row = lineToRow(line);
     if (row < 1 || line >= lines.length) continue;
@@ -294,11 +248,9 @@ function paint() {
 }
 
 onFrame(() => {
-  // The frame just repainted everything, so nothing is highlighted any more.
   paintedLines = [];
   if (!hasSelection()) return;
   if (followedRegion && !followedRegion.follows.current) {
-    // the content the selection lived in is gone (session switched, say)
     containers = [];
     followedRegion = null;
     setState({ anchor: null, focus: null, dragging: false });

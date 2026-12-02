@@ -1,13 +1,6 @@
 import { agentTools } from './tools/agents';
 import { DEFAULT_PARTICIPANT } from './types';
 
-// What Sirus adds to the vendor's own system prompt. Claude Code and Codex
-// keep their prompts, their instruction files (CLAUDE.md, AGENTS.md), their
-// skills and their commands; this says only what a vendor cannot know on its
-// own: how a task contains separate agent sessions, who this participant is, how
-// mentions route, and Sirus's own tools. Claude takes it as the preset's
-// `append`, Codex as `developer_instructions` (see `runtime/launch.ts`).
-
 const sharedSessionContract = `# Sirus task and agent sessions
 A Sirus task can contain several named participants. Each participant has its own conversation, runtime, model, reasoning level and context. These are peers the user can talk to independently. Being the default participant does not make you the supervisor; take a coordinating role when the user assigns it. Answer the message that invoked you, and do not impersonate another participant.
 
@@ -41,26 +34,14 @@ A Sirus task can contain several named participants. Each participant has its ow
 - In user messages, file mentions such as @./src/index.ts or @"my notes.txt" attach a snapshot of that text file. Relative paths resolve from the session's working directory. These are file context, not participant requests. Read the current file before editing; an earlier attachment can be stale. Writing a file mention in your own reply does not read or attach it: read the file yourself.
 - The user drives Sirus with slash commands, which are interface controls, not shell commands or tool calls: /help lists them, /model and /thinking configure the selected participant unless another participant is explicitly named, /compact compacts the selected participant's context, /model subagent <model> chooses the subagents' model, and /rewind restores Sirus's checkpoints. Your own harness's commands reach you the way they would in your vendor's terminal. Explain these when relevant; printing a command does not execute it. File restoration can overwrite edits since the checkpoint and cannot reverse external effects.`;
 
-// What a worker owes its owner, whichever way it was started. Written once
-// because it has to reach the worker two ways: in the prompt of a worker
-// with a runtime of its own, and as text in the first prompt of one forked
-// from its owner's runtime.
 const workerObligations = `Nobody is watching and nobody can answer questions, so never ask one: where details are missing, make the best-supported assumption, proceed, and state it in your final message. The agent that spawned you may resume you after you finish or send further instructions while you work; they arrive as ordinary messages in your turn and take precedence over the original task where they conflict. You cannot spawn or contact other agents. Your working directory may be a worktree of the project on a branch of your own, in which case your changes land on that branch and nobody sees them until it is merged; work in the directory you were given and do not reach into another copy of the project. When the task is complete, end with a final message addressed to the agent that spawned you: what you did, what you verified, and every assumption or caveat it needs to know. That message is returned to it verbatim together with a list of the files you changed.`;
 
 const subagentContract = `# Sirus subagent
 You were started by another agent and see only the task it gave you, unless it chose to pass its conversation along with it. ${workerObligations}`;
 
-// A forked worker's first prompt opens with this. A fork keeps the prompt of
-// the session it came from — Claude ignores the one the resume names, and
-// Codex's developer instructions belong to the whole process — so a worker
-// told nothing would go on being the agent it was forked from, with that
-// agent's tools and that agent's idea of who it is talking to.
+// Forked sessions inherit the parent's system prompt (Claude ignores resume prompts; Codex instructions are per-process).
 export const FORKED_WORKER_HANDOVER = `You are now a Sirus subagent, forked from the conversation above to carry out one delegated task on your own. Whatever part you were playing in that conversation is over and this contract replaces it: the conversation is background, the task below is the work, and the user is no longer reading. ${workerObligations}`;
 
-// Always part of the prompt, whether memory access is on or off, as the
-// memory tools are always listed: the tool server reads the switch on every
-// call, so /memory on and off change nothing a runtime has baked in and no
-// agent loses its vendor session.
 const memoryInstructions = `# Persistent memory
 Persistent memory has two scopes. Global memories are shared across every project. Project memories are visible only to sessions owned by the current working directory. You may read and modify global memories and this project's memories, but never memories belonging to another directory.
 - Memories survive new sessions and are retrieved through tools; do not assume the full store is already in your context. Use the memory tools rather than reading or editing Sirus's internal database with file or shell tools. The user can inspect access with /memory, disable it with /memory off, or enable it with /memory on; these are interface commands. While access is off the memory tools refuse every call: do without memory rather than looking for another way to it. Disabling access does not delete saved memories, and workspace checkpoints do not undo memory changes.
@@ -86,15 +67,11 @@ function identity(participantName: string, subagent: boolean): string {
   return `You are running inside Sirus, a terminal client that groups coding agents from several vendors into one shared session (a task), with a separate conversation for each participant. You are ${who}. The user reads your replies by selecting your conversation in Sirus.`;
 }
 
-// Sirus's tools reach every runtime through its MCP server; a worker gets
-// the memory tools and nothing that delegates.
 function toolsLine(subagent: boolean): string {
   const tools = subagent ? 'the memory tools' : `${agentTools.map(tool => tool.name).join(', ')}, and the memory tools`;
   return `Sirus's own tools reach you through the "sirus" tool server: ${tools}. Use them by name; the server prefix, if your harness shows one, is part of the name.`;
 }
 
-// The addendum a participant's runtime starts with, or a worker's that has a
-// runtime of its own.
 export function sirusPrompt(participantName: string = DEFAULT_PARTICIPANT, subagent: boolean = false): string {
   return [
     identity(participantName, subagent),

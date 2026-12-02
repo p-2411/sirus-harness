@@ -56,9 +56,7 @@ describe('external draft editor', () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
-  // Each editor is a Bun process of its own, which a busy machine can take
-  // seconds to start: more than the default five, which the tests are
-  // otherwise well inside.
+  // Each editor spawns a Bun process, which can exceed the 5s default on a busy host.
   const EDITOR_BUDGET_MS = 20_000;
 
   function editorCommand(source: string, ...args: string[]): string {
@@ -206,7 +204,6 @@ describe('session input drafts', () => {
       expect(first.getInputContent()).toBe('');
       expect(second.getInputContent()).toBe('Second draf');
 
-      // An open command menu must not capture the session shortcut.
       await type('/');
       await type('\u001b[1;3B');
       expect(output).toContain('› Second draf');
@@ -238,7 +235,6 @@ describe('the command menu', () => {
       return <InputBar
         inputContent={draft}
         setInputContent={setDraft}
-        // What the chat sends: the draft's content when there is one.
         send={(text, images = [], content) => sent.push(content ?? [...images, { type: 'text', text }])}
         disabled={false}
         feedback={null}
@@ -343,7 +339,6 @@ describe('input status', () => {
       { columns: 100 },
     ));
     expect(output).toContain('ctx 170k · 15% left · /compact · gpt-5.6-sol · high');
-    // A long mode gives way before the gauge does.
     const crowded = stripAnsi(renderToString(
       <StatusRow
         permissionMode="auto"
@@ -405,7 +400,6 @@ describe('input cursor editing', () => {
   });
 
   test('steps and deletes whole characters, however many code points they take', () => {
-    // A thumbs-up with a skin tone, a flag, and a family joined by ZWJs.
     const text = 'a👍🏽🇳🇿👨‍👩‍👧b';
     let state: InputState = { text, cursor: 1 };
     state = applyInputEdit(state, { type: 'right' });
@@ -420,7 +414,6 @@ describe('input cursor editing', () => {
     expect(state).toEqual({ text: 'a👍🏽👨‍👩‍👧b', cursor: 5 });
     state = applyInputEdit(state, { type: 'backspace' });
     expect(state).toEqual({ text: 'a👨‍👩‍👧b', cursor: 1 });
-    // A column is counted in characters too.
     expect(applyInputEdit({ text: '👍🏽x\nabc', cursor: 5 }, { type: 'down' }).cursor).toBe(8);
   });
 
@@ -462,7 +455,6 @@ describe('input cursor editing', () => {
 });
 
 describe('approval prompt', () => {
-  // Both adapters offer all four options; the prompt follows their order.
   const OPTIONS: PermissionOption[] = [
     { optionId: 'allow', name: 'Yes', kind: 'allow_once' },
     { optionId: 'always', name: 'Yes, and don’t ask again', kind: 'allow_always' },
@@ -519,15 +511,12 @@ describe('approval prompt', () => {
     expect(output).toContain('@sirus wants to run bun test');
     expect(output).toContain('$ bun test --coverage');
     expect(output).not.toContain('Yes, and don’t ask again');
-    // Keys follow the option kinds, in the vendor's order, and each choice
-    // answers with its own option.
     const call: ToolCallBlock = {
       type: 'tool_call', id: 'call-2', kind: 'execute', title: 'bun test',
       status: 'pending', locations: [], content: [],
     };
     expect(approvalChoices(approval(call)).map(choice => `${choice.key}:${JSON.stringify(choice.decision)}`))
       .toEqual(['y:{"optionId":"allow"}', 'a:{"optionId":"always"}', 'n:{"optionId":"reject"}', 'd:{"optionId":"never"}', 'tab:"deny"']);
-    // Two options of one kind are both offered, numbered.
     expect(approvalChoices(approval(call, [
       { optionId: 'once', name: 'Yes, proceed', kind: 'allow_once' },
       { optionId: 'decline', name: 'No, continue without running it', kind: 'reject_once' },
@@ -556,7 +545,6 @@ describe('approval prompt', () => {
     expect(output).toContain('runInBackground: true');
     expect(output).not.toContain('{');
     expect(output).not.toContain('mcp__sirus');
-    // Codex wraps the same arguments with its server and tool names.
     const codex = render(approval({
       type: 'tool_call', id: 'call-4', kind: 'execute', title: 'mcp.sirus.CancelAgent',
       status: 'pending', locations: [], content: [],
@@ -583,7 +571,6 @@ describe('approval prompt', () => {
       type: 'tool_call', id: 'worker-call', kind: 'execute', title: 'bun test',
       status: 'pending', locations: [], content: [],
     });
-    // The card names the worker as the run index has it, and whose it is.
     registerSubagent(worker({ id: 'sub-worker-id', name: 'Reader', owner: 'peer' }));
     request.requester = { subagent: 'sub-worker-id' };
     const decisions: { decision: ApprovalDecision; feedback?: string }[] = [];
@@ -645,8 +632,6 @@ describe('approval prompt', () => {
     });
     const [request] = pendingApprovals(sessionId);
     expect(resolveApproval(request.id, 'deny')).toBe(true);
-    // The ACP client reads a cancelled answer to a request still in its turn
-    // as the user's refusal, and marks the call declined.
     expect(await response).toEqual({ outcome: { outcome: 'cancelled' } });
   });
 });
@@ -782,8 +767,6 @@ describe('question card', () => {
       expect(view.output()).toMatch(/› 1[.)] Fast +A small change with a quick check\./);
       expect(view.output()).toMatch(/2[.)]\s+Careful/);
       expect(view.output()).not.toContain('A detailed review before making changes.');
-      // The description sits beside the option it describes, not at the
-      // top of the list.
       await view.type('\u001b[B');
       expect(view.output()).toMatch(/› 2[.)] Careful +A detailed review before making changes\./);
       expect(view.output()).toMatch(/1[.)] Fast *│?$/m);
@@ -984,8 +967,6 @@ describe('question card', () => {
       for (let index = 0; index < 11; index++) await view.type('\u001b[B');
       expect(view.output()).toContain('Choice 12');
       expect(view.output()).not.toContain('Choice 20');
-      // Hidden rows still have layout boxes below the viewport, where the
-      // frame and Back sit. Those boxes must not remain mouse targets.
       const footer = view.cellOf('esc declines');
       expect(pressAt(footer)).toBe(false);
       expect(releaseAt(footer)).toBe(false);
@@ -1061,7 +1042,6 @@ describe('select menu', () => {
 });
 
 describe('entry prompts', () => {
-  // Types into a prompt the way a terminal would, then reads what it sent.
   async function typeInto(element: ReactElement, keys: string[]) {
     const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
     const stdout = Object.assign(new PassThrough(), { columns: 100, rows: 30 });
@@ -1141,8 +1121,6 @@ describe('entry input', () => {
   });
 });
 
-// A worker record as the strip reads it: everything the session would carry,
-// so each case writes only the fields it is about.
 function worker(run: Partial<SubagentRun> & { id: string }): SubagentRun {
   return {
     callId: null, sessionId: 'session', owner: 'sirus', worker: null,
@@ -1175,7 +1153,6 @@ describe('worker strip', () => {
     )).split('\n').filter(Boolean);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain('1/2 ● sub-two · claude-sonnet-5 medium · 45s · starting');
-    // Alone, a run needs no counter.
     expect(stripAnsi(renderToString(<WorkerStrip workers={[running[0]]} />, { columns: 120 })))
       .toContain('● sub-one · gpt-5.6-terra high · 45s · Run bun test · sirus/sub-one');
   });
@@ -1196,8 +1173,6 @@ describe('worker strip', () => {
       { columns: 120 },
     ));
     expect(line(Date.now())).toContain('● sub-done · claude-sonnet-5 medium · 45s · done');
-    // A second later the strip belongs to the runs still working; `/agents`
-    // still lists the one that ended.
     expect(line(Date.now() - 2_000)).toBe('');
   });
 
@@ -1212,8 +1187,6 @@ describe('worker strip', () => {
 });
 
 describe('walking the worker strip from the input bar', () => {
-  // A worker as the strip reads it, each one fresher than the last, so the
-  // order the arrows walk is known.
   function runs(): SubagentRun[] {
     const now = Date.now();
     return [
@@ -1257,7 +1230,6 @@ describe('walking the worker strip from the input bar', () => {
       await new Promise(resolve => setImmediate(resolve));
       await app.waitUntilRenderFlush();
     };
-    // The strip's own line, told apart from the input box that shares the ›.
     const line = () => output.split('\n').find(text => text.includes('sub-')) ?? '';
     const press = async (key: string) => { stdin.write(key); await flush(); };
     const down = () => press('\u001b[B');
@@ -1279,14 +1251,11 @@ describe('walking the worker strip from the input bar', () => {
       expect(line()).toContain('› 2/3 ● sub-two');
       await down();
       expect(line()).toContain('› 3/3 ● sub-one');
-      // ↓ past the last line stays where it is.
       await down();
       expect(line()).toContain('› 3/3 ● sub-one');
       await up();
       expect(line()).toContain('› 2/3 ● sub-two');
 
-      // Nothing moves under the user: a run that finishes while selected only
-      // changes its status word, and a fresher run does not take its place.
       workers[0].updatedAt = Date.now();
       workers[1].status = 'cancelled';
       workers[1].finishedAt = Date.now();
@@ -1295,20 +1264,16 @@ describe('walking the worker strip from the input bar', () => {
       expect(line()).toContain('› 2/3 ● sub-two');
       expect(line()).toContain('cancelled');
 
-      // Escape gives the draft the keyboard back, and the strip follows the
-      // freshest run again.
       await escape();
       expect(line()).not.toContain('›');
       expect(line()).toContain('● sub-one');
 
-      // Enter sends the run's actions down the path typing them would take.
       await down();
       expect(line()).toContain('› 1/');
       await press('\r');
       expect(sent).toEqual(['/agents sub-one']);
       expect(line()).not.toContain('›');
 
-      // Typing carries on in the draft, character included.
       await down();
       expect(line()).toContain('›');
       await press('h');
@@ -1355,7 +1320,7 @@ function renderQueueInput(session: Session, history: readonly string[] = [], dir
       onExitHint={() => events.push('exit-hint')}
     />;
   }
-  // At the foot of the screen, as in the app, so menus have room to open upward.
+  // At the foot of the screen so menus have room to open upward.
   const app = renderInk(<Box width={100} height={35} flexDirection="column" justifyContent="flex-end"><Harness /></Box>, {
     stdin: stdin as unknown as NodeJS.ReadStream, stdout: stdout as unknown as NodeJS.WriteStream,
     debug: true, patchConsole: false, exitOnCtrlC: false,
@@ -1437,7 +1402,6 @@ describe('input queue and interrupt precedence', () => {
       expect(session.getInputContent()).toBe('first\nsecond\nsaved draft');
       expect(bar.output).not.toContain('⋮');
       expect(bar.output).toContain('enter ↵');
-      // The cursor ends the taken-back text, ahead of the old draft.
       await bar.press(' edited');
       await bar.press('\r');
       expect(bar.events).toEqual(['escape', 'send:first\nsecond edited\nsaved draft']);
@@ -1571,9 +1535,6 @@ describe('input queue and interrupt precedence', () => {
     }
   });
 
-  // ↑ walks the directory's saved prompts before the session's, so a cleared
-  // draft is placed among the session's prompts, not counted from the start
-  // of the saved ones.
   test('keeps a cleared draft one ↑ away when the directory has saved prompts', async () => {
     const session = new Session({ name: 'Recall with saved prompts' });
     const directory = mkdtempSync(path.join(os.tmpdir(), 'sirus-recall-'));
@@ -1611,8 +1572,7 @@ describe('input queue and interrupt precedence', () => {
   test('Ctrl+C interrupts first, then clears for recall, and only a consecutive empty press exits', async () => {
     const session = new Session({ name: 'Control C' });
     const bar = renderQueueInput(session);
-    // Two presses count only within a second of each other; the clock stands
-    // still so a busy machine can't spread them further apart.
+    // Freeze clock so the 1s double-Ctrl+C window cannot expire on a slow run.
     setSystemTime(new Date(2026, 8, 30, 12));
     try {
       await bar.flush();

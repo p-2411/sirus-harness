@@ -35,11 +35,7 @@ function attach(): ImageBlock {
 
 describe('image storage', () => {
   test.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('normal paste reads clipboard text when no image format is present', async () => {
-    // The native clipboard tools answer as they do with text on the
-    // clipboard, so the test never reads the user's: the image read fails
-    // and the text read gives the text. They are stood in for where they are
-    // run rather than by pointing PATH at scripts, which every test after
-    // this one would find still set if a busy machine ran it out of time.
+    // Stub execFile instead of PATH so a timeout never leaks into later tests.
     const tools = spyOn(childProcess, 'execFile').mockImplementation(((command: string, args: readonly string[], _options: unknown,
       callback: (error: Error | null, stdout: Buffer) => void) => {
       const image = command === 'osascript' || args.some(arg => arg.includes('image/png'));

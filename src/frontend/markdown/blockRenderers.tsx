@@ -13,10 +13,7 @@ export interface BlockContext {
 
 type BlockRenderer = (token: Token, key: string, context: BlockContext) => ReactNode;
 
-// Ink wraps with trimming off, so a row that breaks at a space begins with
-// that space. Every row after the first loses its leading whitespace, as a
-// terminal's own wrapping drops it. Meant for text whose line starts carry no
-// meaning of their own: a paragraph, or one line of what the user typed.
+// Ink wraps without trimming, leaving a leading space on wrapped lines after SGR codes.
 export function WrappedText({ children, ...props }: Omit<TextProps, 'wrap'>) {
   return (
     <Transform transform={trimWrappedRow}>
@@ -26,7 +23,6 @@ export function WrappedText({ children, ...props }: Omit<TextProps, 'wrap'>) {
 }
 
 function trimWrappedRow(row: string, index: number): string {
-  // Colours a nested Text set are already in the row, ahead of its text.
   return index === 0 ? row : row.replace(/^((?:\u001b\[[0-9;]*m)*)[ \t]+/, '$1');
 }
 
@@ -112,17 +108,12 @@ const blockRenderers: Record<string, BlockRenderer> = {
     <Text key={key} color={theme.border}>{'─'.repeat(24)}</Text>
   )),
   html: renderer<Tokens.HTML | Tokens.Tag>((token, key) => (
-    // A terminal cannot render HTML. Showing it literally is safer and keeps
-    // the original message available for copying.
     <Text key={key} color={theme.textSubtle}>{token.text}</Text>
   )),
   text: textBlock,
   space: renderer<Tokens.Space>((_token, key, context) => (
     context.compact ? null : <Text key={key}> </Text>
   )),
-  // Each segment of a message is lexed on its own, so a link defined in a
-  // later paragraph never reaches the reference that uses it. Shown as
-  // written, the definition keeps its address on screen.
   def: renderer<Tokens.Def>((token, key) => (
     <Text key={key} color={theme.textSubtle}>{token.raw.trimEnd()}</Text>
   )),

@@ -8,12 +8,6 @@ import { startAcpRuntime } from '../../src/agent_runtime/runtime/acp';
 import { CLAUDE_MODES, type Launch } from '../../src/agent_runtime/runtime/launch';
 import type { RuntimeOptions, RuntimeUpdate } from '../../src/agent_runtime/runtime/runtime';
 
-// The ACP client against a stand-in for a vendor's adapter, run as a real
-// child process: newline-delimited JSON-RPC on stdio, doing what its script
-// says. `hang` names a request it never answers. Each entry of `prompts` is
-// what one `session/prompt` does, step by step: stream an update, wait for
-// the client's `session/cancel`, or end the turn with a stop reason
-// (`end_turn` when the steps run out).
 const STAND_IN_ADAPTER = `
 const script = JSON.parse(process.env.STAND_IN_SCRIPT);
 require('fs').writeFileSync(process.env.STAND_IN_PID_FILE, String(process.pid));
@@ -119,8 +113,6 @@ const text = (value: string): SessionUpdate => ({ sessionUpdate: 'agent_message_
 const textsIn = (updates: readonly RuntimeUpdate[]): string[] =>
   updates.flatMap(update => update.type === 'text' ? [update.text] : []);
 
-// The next prompt waits for the cancelled one's answer, and the adapter goes
-// on streaming that turn until it gives it. None of that is the next reply's.
 test('what a cancelled prompt still streams stays out of the next one', async () => {
   const updates: RuntimeUpdate[] = [];
   const runtime = await startAcpRuntime(runtimeOptions(updates), standIn({
@@ -147,16 +139,12 @@ test('what a cancelled prompt still streams stays out of the next one', async ()
     const since = updates.slice(cancelledAt);
     expect(textsIn(since)).toEqual(['Fresh']);
     expect(since.some(update => update.type === 'tool_call')).toBe(false);
-    // What the session reports between turns still arrives.
     expect(since).toContainEqual({ type: 'context', usage: { tokens: 1_200, window: 200_000 } });
   } finally {
     runtime.dispose();
   }
 });
 
-// The transcript holds a turn's tool calls, diffs and output included; the
-// client needs them only to merge the turn's own updates, so it lets them go
-// with the turn. A later update for one of them starts from nothing.
 test('a finished turn keeps none of its tool calls', async () => {
   const updates: RuntimeUpdate[] = [];
   const runtime = await startAcpRuntime(runtimeOptions(updates), standIn({

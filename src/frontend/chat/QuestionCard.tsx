@@ -1,5 +1,3 @@
-// One question at a time, with drafts kept while the user moves back and
-// forth. A form with several questions is reviewed before its answers go out.
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Box, Text, useBoxMetrics, useInput, usePaste, useStdout, type DOMElement } from 'ink';
 import stringWidth from 'string-width';
@@ -21,8 +19,6 @@ import { describeRequester } from '../../agent_runtime/permissions/approvals';
 import type { QuestionAnswer, QuestionField, QuestionRequest } from '../../agent_runtime/permissions/questions';
 
 type Answers = Record<string, string | number | boolean | string[]>;
-// Typing an answer of the user's own is having "Other…" highlighted, so the
-// typed text stays with the field while the highlight moves elsewhere.
 interface Draft {
   selected: number;
   picked: readonly string[];
@@ -30,8 +26,6 @@ interface Draft {
 }
 const EMPTY_DRAFT: Draft = { selected: 0, picked: [], editor: { text: '', cursor: 0 } };
 
-// Narrower than this inside the card, the highlighted option's details go
-// under it instead of beside the list.
 const SIDE_BY_SIDE_WIDTH = 70;
 
 interface Row {
@@ -41,8 +35,6 @@ interface Row {
   action?: 'other' | 'continue' | 'skip';
 }
 
-// The rows a field offers. An option's words are the agent's, so they are
-// made safe to print here.
 function rowsOf(field: QuestionField): Row[] {
   const rows: Row[] = field.kind === 'boolean'
     ? [{ label: 'Yes', value: true }, { label: 'No', value: false }]
@@ -57,8 +49,6 @@ function rowsOf(field: QuestionField): Row[] {
   return rows;
 }
 
-// Claude puts a lone question in the message and a short header in the
-// field's title; Codex puts the question in the title and header in description.
 export function questionText(request: QuestionRequest, field: QuestionField): { question: string; label?: string } {
   const single = request.fields.length === 1;
   const candidates = [single ? request.message : undefined, field.description, field.title]
@@ -68,8 +58,6 @@ export function questionText(request: QuestionRequest, field: QuestionField): { 
   return { question, ...(label ? { label } : {}) };
 }
 
-// Who is asking, as the card's top edge sets it after its mark and the
-// desktop notification says it ahead of the question: "@sirus asks".
 export function questionTitle(request: QuestionRequest): TitlePart[] {
   return [
     { text: describeRequester(request.requester), color: theme.accent, bold: true },
@@ -77,8 +65,6 @@ export function questionTitle(request: QuestionRequest): TitlePart[] {
   ];
 }
 
-// A row's children say more about it: under its label, or beside it when
-// the row is given a label width.
 function QuestionRow({ label, active, prefix, onChoose, focusRef, labelWidth, children }: {
   label: string;
   active: boolean;
@@ -122,8 +108,6 @@ function Entry({ editor, secret }: { editor: InputState; secret?: boolean }) {
   );
 }
 
-// Long option lists keep the current choice in view without displacing the
-// question or its keys. Descriptions wrap at the width the card actually has.
 function Choices({ selected, children, focusRef }: {
   selected: number;
   children: ReactNode;
@@ -181,7 +165,6 @@ export function QuestionCard({ request, waiting, onAnswer, agentArrows = false }
   const [error, setError] = useState<string | null>(null);
   const sent = useRef(false);
   const focusRef = useRef<DOMElement>(null);
-  // The question spans the card, so it measures the room the choices have.
   const questionRef = useRef<DOMElement>(null);
   const { width: measured } = useBoxMetrics(questionRef);
   const { stdout } = useStdout();
@@ -265,7 +248,6 @@ export function QuestionCard({ request, waiting, onAnswer, agentArrows = false }
       commit({ ...answers, [field.key]: number });
     }
   };
-  // Highlighting "Other…" is all choosing it takes: its answer is typed there.
   const choose = (row: Row, rowIndex: number) => {
     updateDraft({ selected: rowIndex });
     if (row.action === 'continue') submitChoices();
@@ -327,10 +309,6 @@ export function QuestionCard({ request, waiting, onAnswer, agentArrows = false }
         : multiple ? '↑↓ move · space toggle · tab continue · esc declines'
           : '↑↓ move · enter select · esc declines';
 
-  // Only the highlighted option says more: beside it when the card has room
-  // for two columns, under it when it does not. On "Other…" that is where the
-  // user's own answer is typed. Side by side, every label wraps at one width,
-  // so the details start in the same column whichever row is highlighted.
   const width = measured || (stdout.columns ?? 80) - 6;
   const sideBySide = width >= SIDE_BY_SIDE_WIDTH && rows.some(row => row.description);
   const prefixOf = (row: Row, rowIndex: number) => row.action === 'continue' || row.action === 'skip' ? ''

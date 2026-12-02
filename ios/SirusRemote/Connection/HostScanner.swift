@@ -1,7 +1,5 @@
 import Foundation
 
-// One Sirus process listening on the Mac. Several processes each take their
-// own port in 47470–47479.
 struct Endpoint: Hashable, Sendable {
     static let ports = 47470...47479
 
@@ -25,17 +23,12 @@ enum HostScanner {
             }
         }
 
-        // A name that was not reached, or that turned the phone away, is
-        // almost always Tailscale: off on one side, or signed in as someone
-        // else. A name that did not parse is only a typo.
         var concernsTailscale: Bool {
             if case .invalid = self { return false }
             return true
         }
     }
 
-    // What a person might type or paste: a bare name, a URL, a name with a
-    // port, or the whole sirus://connect link.
     static func normalize(_ raw: String) -> String? {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if let url = URLComponents(string: text), url.scheme == "sirus",
@@ -53,8 +46,6 @@ enum HostScanner {
         return text.isEmpty || text.contains("@") || text.contains(" ") ? nil : text
     }
 
-    // Probes /v1/hello on every port at once and returns the Sirus processes
-    // that answered, in port order.
     static func scan(_ host: String) async throws(Failure) -> [Endpoint] {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 3

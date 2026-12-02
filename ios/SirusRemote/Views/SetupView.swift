@@ -1,24 +1,15 @@
 import SwiftUI
 
-// First run: the QR code from `/rc` opens the app already configured; this
-// screen is for the host typed by hand. A failed connect says why, and
-// when that is Tailscale, what to check, with Tailscale a tap away.
 struct SetupView: View {
     let store: RemoteStore
     @State private var host: String
     @FocusState private var typing: Bool
 
-    // After Change Mac, the one just forgotten is filled in, to go back to
-    // or to edit.
     init(store: RemoteStore) {
         self.store = store
         _host = State(initialValue: store.previousHost ?? "")
     }
 
-    // The checklist stands in for the introduction while it is needed,
-    // staying put through a retry, and steps aside while a new name is
-    // typed. Typing folds the introduction away too, so the field has room
-    // above the keyboard.
     private var showsChecklist: Bool {
         !typing && store.problem?.concernsTailscale == true
     }
@@ -117,7 +108,6 @@ struct SetupView: View {
         .padding(.bottom, 12)
         .frame(maxWidth: 520, alignment: .leading)
         .frame(maxWidth: .infinity)
-        // A tap anywhere else puts the keyboard away.
         .background {
             Color.clear
                 .contentShape(Rectangle())
@@ -129,8 +119,6 @@ struct SetupView: View {
         .sensoryFeedback(.error, trigger: store.problem?.errorDescription) { _, new in new != nil }
         #if DEBUG
         .task {
-            // Screenshot hook, as the composer's: -connectTo <name> types a
-            // name and connects, as a first connect by hand would.
             if let preset = UserDefaults.standard.string(forKey: "connectTo") {
                 host = preset
                 connect()
@@ -139,7 +127,6 @@ struct SetupView: View {
         #endif
     }
 
-    // Under the field: the look in progress, or what stopped the last one.
     @ViewBuilder private var status: some View {
         if store.scanning {
             HStack(spacing: 8) {
@@ -163,7 +150,6 @@ struct SetupView: View {
         }
     }
 
-    // A look from a QR code or a link has nothing typed to name.
     private var looking: String {
         guard let name = HostScanner.normalize(host) else { return "Looking for Sirus…" }
         return "Looking for Sirus on \(name)…"

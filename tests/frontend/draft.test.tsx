@@ -72,7 +72,7 @@ function renderDraft(options: { history?: string[]; directory?: string; initial?
     />;
   }
 
-  // At the foot of the screen, as in the app, so menus have room to open upward.
+  // At the foot of the screen so menus have room to open upward.
   const app = renderInk(<Box width={100} height={30} flexDirection="column" justifyContent="flex-end"><Harness /></Box>, {
     stdin: stdin as unknown as NodeJS.ReadStream,
     stdout: stdout as unknown as NodeJS.WriteStream,
@@ -88,8 +88,6 @@ function renderDraft(options: { history?: string[]; directory?: string; initial?
     stdin.write(keys);
     await flush();
   };
-  // Adding an attachment updates state first, then InputBar's effect puts its
-  // placeholder at the current cursor position.
   const pasteImage = async () => {
     await press('\x1b[200~\x1b[201~');
     await flush();
@@ -163,17 +161,12 @@ describe('positional image drafts', () => {
       await draft.press('left right');
       for (let index = 0; index < 'right'.length; index++) await draft.press('\u001b[D');
       await draft.pasteImage();
-      // Move from after the first image to the start, then attach a second
-      // image before it. Attachment creation order is now the reverse of
-      // draft position order.
       for (let index = 0; index < 'left '.length + 1; index++) await draft.press('\u001b[D');
       await draft.pasteImage();
 
       expect(draft.input).toBe('\uE001left \uE000right');
       expect(draft.output.indexOf('image · 2 B · png')).toBeLessThan(draft.output.indexOf('image · 1 B · png'));
 
-      // The cursor is immediately after the second image, so one backspace
-      // drops that whole attachment without deleting either surrounding text.
       await draft.press('\u007f');
       expect(draft.input).toBe('left \uE000right');
       expect(draft.attachments).toEqual([image(1)]);

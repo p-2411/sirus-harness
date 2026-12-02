@@ -33,8 +33,6 @@ describe('/usage subscription allowance', () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
-  // The account helper starts one app-server per call; this is the only thing
-  // standing in for that process.
   function fakeAppServer(limits: () => unknown | Promise<unknown>) {
     const request = mock(async (method: string) => {
       if (method === 'account/read') return { account: { type: 'chatgpt', planType: 'plus' } };
@@ -58,7 +56,6 @@ describe('/usage subscription allowance', () => {
     const session = new Session({ name: 'Usage', model: CONTEXT_MODEL });
     await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Hello' }] });
     const result = await usageCommand(undefined, session);
-    // A login recorded before accounts were labelled is identified by asking the provider.
     expect(result.text).toContain('Codex · plus plan · 5h 70% left');
     expect(result.text).toContain('session · @sirus ctx 12k (6% of 200k)');
     expect(request.mock.calls.map(([method]) => method).sort())
@@ -74,7 +71,6 @@ describe('/usage subscription allowance', () => {
   });
 
   test('/usage builds informational menu rows and a refresh action', async () => {
-    // Codex reports only a weekly window; no 5-hour row is shown for it.
     fakeAppServer(() => ({ rateLimits: {
       primary: { usedPercent: 10, windowDurationMins: 10080 },
     } }));

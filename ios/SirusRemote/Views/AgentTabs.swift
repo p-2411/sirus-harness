@@ -1,9 +1,5 @@
 import SwiftUI
 
-// The participants as the TUI header lists them, in a glass capsule: the
-// selected one on a sliding thumb, a working one spinning silver, one
-// waiting on the user marked. As many as fit are shown, the selected one
-// always; the rest sit behind a +N chip that carries their marks.
 struct AgentTabs: View {
     let participants: [Participant]
     let selected: String
@@ -14,12 +10,7 @@ struct AgentTabs: View {
 
     private var motion: Motion { Motion(reduced: reduceMotion) }
 
-    // Names are measured in the tab's own font, so a wide script or emoji
-    // takes the room it needs.
     private static let font = UIFont.monospacedSystemFont(ofSize: 13, weight: .semibold)
-    // The room each mark takes beside the name, the spacing included,
-    // measured from the symbols `mark` draws: the spinner is far wider
-    // than the "!", and too little room cut the name to "s…us".
     private static let attentionMark = markWidth("exclamationmark", 11, .heavy)
     private static let workingMark = markWidth("progress.indicator", 12, .semibold)
     private static func markWidth(_ symbol: String, _ size: CGFloat, _ weight: UIImage.SymbolWeight) -> CGFloat {
@@ -37,29 +28,20 @@ struct AgentTabs: View {
         }
         .padding(6)
         .glassEffect(.regular, in: .capsule)
-        // The width the header gives, never the tabs' own: measured with the
-        // tabs as the width, a row too wide would count as fitting.
+        // Measure available header width, not the tabs' intrinsic width.
         .frame(minWidth: 0, maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .sensoryFeedback(.selection, trigger: selected)
         .animation(motion.snap, value: selected)
-        // A tab widens for its mark when its agent starts working or needs
-        // the user, and the thumb glides along rather than jumping. Keyed
-        // on whether each has a mark, not on every update of the agents.
         .animation(motion.snap, value: participants.map { $0.needsYou || $0.working })
     }
 
-    // As wide as the name, but no wider than the capsule can give one tab
-    // beside the +N chip: a longer name is cut in the middle.
     private func tabWidth(_ agent: Participant, room: CGFloat) -> CGFloat {
         let name = ceil((agent.name as NSString).size(withAttributes: [.font: Self.font]).width)
         let natural = name + 25 + (agent.needsYou ? Self.attentionMark : agent.working ? Self.workingMark : 0)
         return max(44, room > 0 ? min(natural, room - Self.chip) : natural)
     }
 
-    // In order while they fit, keeping room for the chip if any are left
-    // over; the selected agent always has a place, taking it from the last
-    // ones shown if it has to.
     private func split(room: CGFloat) -> ([Participant], [Participant]) {
         let widths = participants.map { tabWidth($0, room: room) }
         guard room > 0, widths.reduce(0, +) > room else { return (participants, []) }
@@ -106,7 +88,6 @@ struct AgentTabs: View {
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
-    // The agents that did not fit, and the most urgent of their marks.
     private func overflow(_ hidden: [Participant]) -> some View {
         Menu {
             ForEach(hidden) { agent in

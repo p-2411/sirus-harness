@@ -67,10 +67,6 @@ function heartbeatEndpoint(value: string | undefined): string | null {
   }
 }
 
-/**
- * Sends a best-effort installation heartbeat. Network failures are returned to
- * the caller and never intended to affect application startup.
- */
 export async function sendHeartbeat(options: HeartbeatOptions = {}): Promise<boolean> {
   if (options.signal?.aborted) return false;
   const endpoint = heartbeatEndpoint(options.endpoint ?? process.env.SIRUS_HEARTBEAT_URL ?? DEFAULT_HEARTBEAT_ENDPOINT);

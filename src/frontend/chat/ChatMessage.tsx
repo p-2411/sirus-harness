@@ -61,8 +61,7 @@ export function formatElapsed(ms: number): string {
 	return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
-// Ink measures a tab as zero columns, so a truncated line can still carry
-// tabs the terminal expands past the row's edge and wraps into the sidebar.
+// Ink measures tabs as zero columns, so raw tabs overflow the row.
 function expandTabs(text: string): string {
 	return text.replace(/\t/g, '    ');
 }
@@ -78,38 +77,24 @@ function diffLines(sign: '+' | '-' | ' ', text: string): DiffLine[] {
 	return shown;
 }
 
-// A SpawnAgent call is a Sirus tool the vendor reports as kind `other` under
-// its own title. Its row is the worker's anchor in the history: it follows
-// the run it started rather than the call, and carries the run's report once
-// there is one.
 function isSpawnAgent(call: ToolCallBlock): boolean {
 	return sirusToolCall(call)?.tool === 'SpawnAgent';
 }
 
-// The report the session put on the call when the worker it started ended.
-// The call's own content is the handle the vendor was given back, which is
-// not what the user came to read.
 function spawnReport(call: ToolCallBlock): string {
 	return typeof call.output === 'string' ? call.output.trim() : '';
 }
 
-// What the call produced: its text content, or failing that its raw output.
 export function outputPreview(call: ToolCallBlock): DiffLine[] {
 	return diffLines(' ', outputText(call));
 }
 
-// What a row reveals when opened: why the call failed, when it failed on its
-// own; otherwise the change it made, then what it produced, and when there is
-// neither, what a read or search looked at, or else its arguments. Long
-// values are cut the way a diff is.
 export function callDetail(call: ToolCallBlock, directory?: string): DiffLine[] {
 	if (stopLabel(call) === 'failed') {
 		const failure = failureDetail(call);
 		if (failure.length > 0) return failure;
 	}
 	const change = editPreview(call, DIFF_PREVIEW_LINES, directory);
-	// A change's diff says what it did. The vendor's raw word that it did
-	// ("The file … has been updated") adds nothing; a note in its content can.
 	const produced = change.length > 0
 		? diffLines(' ', call.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n'))
 		: outputPreview(call);
@@ -124,7 +109,6 @@ interface ToolRun {
 	calls: ToolCallBlock[];
 }
 
-// An agent's plan, with its checklist behind a compact update row.
 interface PlanSegment {
 	type: 'plan';
 	call: ToolCallBlock;
@@ -132,23 +116,15 @@ interface PlanSegment {
 
 export type MessageSegment = MessageBlock | ToolRun | PlanSegment;
 
-// A call that is part of a run of ordinary tool calls, which a group folds
-// away behind a summary of the run. A SpawnAgent call is not: its row is a
-// worker's anchor, showing the run's status and carrying its report, so it
-// keeps a row of its own however many calls sit beside it. Plan updates
-// also stand alone so each checklist can be opened where it happened.
 function groupable(block: MessageBlock): block is ToolCallBlock {
 	return block.type === 'tool_call' && !isSpawnAgent(block) && !isPlanCall(block);
 }
 
-// Thoughts belong to the live turn status, never the message history.
-// Routine reviews are also hidden: their approved action has its own row.
 export function visibleContent(content: readonly MessageBlock[]): MessageBlock[] {
 	return content.filter(block => block.type !== 'thought'
 		&& (block.type !== 'tool_call' || !isRoutineReview(block)));
 }
 
-/** Collapse only adjacent tool calls, and only two or more of them. */
 export function messageSegments(content: readonly MessageBlock[]): MessageSegment[] {
 	const segments: MessageSegment[] = [];
 	for (let index = 0; index < content.length;) {
@@ -180,8 +156,6 @@ const PLAN_MARKS: Record<PlanEntry['status'], { mark: string; color: string }> =
 	pending: { mark: '○', color: theme.textSubtle },
 };
 
-// Every step with its state, the step in hand picked out, shared by the
-// pinned plan and the checklist a transcript row reveals.
 export function PlanChecklist({ entries }: { entries: readonly PlanEntry[] }) {
 	return (
 		<Box flexDirection="column">
@@ -207,8 +181,6 @@ function isActivity(segment: MessageSegment | undefined): boolean {
 	return segment !== undefined && ['tool_call', 'tool_run', 'plan', 'notice'].includes(segment.type);
 }
 
-// Keep a message's opened rows with its original entry. Offscreen copy
-// renders the history a second time, so it must see the same expansion.
 const openedRows = new WeakMap<Message, Map<string, boolean>>();
 const openedRowListeners = new Set<() => void>();
 const RowScope = createContext<Message | null>(null);
@@ -265,10 +237,6 @@ function NoticeRow({ block }: { block: NoticeBlock }) {
 	);
 }
 
-// The dot on that row is the run's: amber while the worker works, green once
-// it is done, red if it failed, muted when it was stopped or the process it
-// lived in ended. A run from an earlier process left no record, so its dot
-// stays neutral.
 type SubagentIndicator = SubagentStatus | 'unknown';
 
 export const subagentColors: Record<SubagentIndicator, string> = {
@@ -280,8 +248,6 @@ export const subagentColors: Record<SubagentIndicator, string> = {
 	unknown: theme.textSubtle,
 };
 
-// The worker this call started, and how its row should read. The record
-// carries what the call never did: the model it got, its id and its branch.
 function useSubagentRun(call: ToolCallBlock, sessionId?: string): {
 	run?: SubagentRun;
 	status: SubagentIndicator;
@@ -293,8 +259,6 @@ function useSubagentRun(call: ToolCallBlock, sessionId?: string): {
 	return { status: call.status === 'completed' ? 'unknown' : 'working' };
 }
 
-// Whether the call is waiting on the user's approval now. What they decided
-// is the call's own `outcome`, which outlives the prompt and the process.
 function useAwaitingApproval(call: ToolCallBlock, sessionId?: string): boolean {
 	useSyncExternalStore(subscribePermissions, getPermissionsVersion);
 	return sessionId !== undefined && isAwaitingApproval(call.id, sessionId);
@@ -309,9 +273,6 @@ const statusColors: Record<ToolCallStatus, string> = {
 
 const stopColors = { declined: theme.danger, cancelled: theme.textMuted, failed: theme.danger } as const;
 
-// One line for one call: status dot, what it did, and for a change it made
-// the lines added and removed; then how it ended, when it did not end well.
-// Truncated at the row's width.
 function ToolSummary({ call, indent = '', hovered = false, sessionId, directory }: {
 	sessionId?: string;
 	directory?: string;
@@ -323,7 +284,6 @@ function ToolSummary({ call, indent = '', hovered = false, sessionId, directory 
 	const stop = stopLabel(call);
 	const color = call.outcome === 'cancelled' ? theme.textMuted : statusColors[call.status];
 	const { verb, subject } = callLabel(call, directory);
-	// Counts are for a change that was made; a declined one wrote nothing.
 	const counts = call.status === 'completed' ? editCounts(call) : null;
 	return (
 		<Text wrap="truncate-end">
@@ -350,10 +310,6 @@ const lineTints: Partial<Record<DiffLine['sign'], string>> = {
 	'-': theme.diffRemovedBg,
 };
 
-// What an open row shows, one line each: a change as both vendors show one,
-// numbered where the vendor said where it was, removed and added lines
-// tinted across the row; output and notes in plain muted lines; a failure's
-// reason in the colour of the failure.
 function DiffPreview({ lines, failed = false }: { lines: readonly DiffLine[]; failed?: boolean }) {
 	const gutter = Math.max(0, ...lines.map(line => line.line === undefined ? 0 : String(line.line).length));
 	return (
@@ -372,8 +328,6 @@ function DiffPreview({ lines, failed = false }: { lines: readonly DiffLine[]; fa
 	);
 }
 
-// One call, collapsed to its summary line until clicked; open, it also shows
-// what the call carried. A click closes it again.
 function ToolCallEntry({ call, indent, sessionId, directory }: {
 	sessionId?: string;
 	directory?: string;
@@ -417,7 +371,6 @@ export function ToolRunGroup({ calls, defaultExpanded = false, sessionId, direct
 	const summaryColor = hovered ? theme.accentSoft : theme.textMuted;
 
 	return (
-		// Its summary lines up with the rows beside it, its calls under it.
 		<Box flexDirection="column" marginLeft={3}>
 			<Box ref={ref} flexDirection="row" flexWrap="nowrap">
 				<Text color={summaryColor} wrap="truncate-end">
@@ -435,10 +388,6 @@ export function ToolRunGroup({ calls, defaultExpanded = false, sessionId, direct
 	);
 }
 
-// How a run stands, in the words of Claude Code's Agent row: "Done (4 tool
-// uses · 12k tokens · 45s)". A call the user declined fails like any other,
-// and the count says so, so that "Done" never reads as everything went
-// through.
 function runSummary(run: SubagentRun): string {
 	const calls = run.content.filter((block): block is ToolCallBlock => block.type === 'tool_call' && !isPlanCall(block));
 	const failed = calls.filter(call => call.status === 'failed');
@@ -461,7 +410,6 @@ function runSummary(run: SubagentRun): string {
 		case 'failed':
 			return `Failed (${parts}): ${singleLine(run.error ?? 'unknown error')}`;
 		case 'cancelled':
-			// "Cancelled by CancelAgent" says it already; a watchdog's reason does not.
 			return run.error && /^cancelled\b/i.test(run.error)
 				? `${singleLine(run.error)} (${parts})`
 				: `Cancelled (${parts})${run.error ? `: ${singleLine(run.error)}` : ''}`;
@@ -470,13 +418,6 @@ function runSummary(run: SubagentRun): string {
 	}
 }
 
-// A SpawnAgent call is the anchor of the worker it started, laid out the way
-// Claude Code lays out an Agent row: the worker's name, or "Agent" for one
-// given none, with its task; under it how the run stands; and, opened once it
-// has ended, the report its owner received, whole and as Markdown. A spawn that
-// never started a worker says why, and one the user declined or whose turn
-// was cancelled says so. A click opens the report, or a running one's task in
-// full, and folds it away again.
 function SpawnAgentEntry({ call, sessionId }: { call: ToolCallBlock; sessionId?: string }) {
 	const { run, status } = useSubagentRun(call, sessionId);
 	const awaiting = useAwaitingApproval(call, sessionId);
@@ -490,8 +431,6 @@ function SpawnAgentEntry({ call, sessionId }: { call: ToolCallBlock; sessionId?:
 	const prompt = run?.prompt ?? (typeof args.prompt === 'string' ? args.prompt : '');
 	const task = run ? singleLine(run.description || run.prompt) : argument('description') || singleLine(prompt);
 	const color = call.outcome ? stopColors[call.outcome] : subagentColors[status];
-	// A spawn waiting on the user's approval has not started anything yet;
-	// its title says what it waits for.
 	const summary = run ? runSummary(run)
 		: call.outcome ? ''
 		: status === 'failed' ? ['Failed', singleLine(outputText(call))].filter(Boolean).join(': ')
@@ -528,7 +467,6 @@ function SpawnAgentEntry({ call, sessionId }: { call: ToolCallBlock; sessionId?:
 	);
 }
 
-// The message owns spacing between activity and prose; rows stack directly.
 function ToolCallRow({ call, sessionId, directory }: {
 	call: ToolCallBlock;
 	sessionId?: string;
@@ -543,8 +481,6 @@ function ToolCallRow({ call, sessionId, directory }: {
 	);
 }
 
-// A thought that opens with a bold title, as summarised reasoning does, is
-// named by that title while it is being written.
 export function thoughtHeading(text: string): { title: string | null; body: string } {
 	const trimmed = text.trim();
 	const titled = /^\*\*(.+?)\*\*\s*/.exec(trimmed);
@@ -552,9 +488,6 @@ export function thoughtHeading(text: string): { title: string | null; body: stri
 	return { title: null, body: trimmed };
 }
 
-// The runtime folded its own conversation here: one rule across the message,
-// and on a click the summary it reported, since that is all the participant
-// now knows of the conversation above it.
 function CompactionRule({ block, participantColors, row }: {
 	block: CompactionBlock;
 	row: string;
@@ -580,19 +513,14 @@ function CompactionRule({ block, participantColors, row }: {
 	);
 }
 
-// An attached image: the terminal cannot show it, so its row says what it is.
 export function ImageLine({ image }: { image: ImageBlock }) {
 	return <Text color={theme.textMuted}>▣ {singleLine(describeImage(image))}</Text>;
 }
 
-// A file or directory the prompt attached with an @ mention, named with its
-// size the way Claude Code notes one. The runtimes read the snapshot itself.
 function FileLine({ block }: { block: TextBlock }) {
 	return <Text color={theme.textMuted} dimColor>{singleLine(describeAttachment(block))}</Text>;
 }
 
-// Pieces of one typed line, cut where a span of the whole prompt starts and
-// ends: the spans are the models that introduced participants.
 function promptPieces(line: string, start: number, spans: readonly { start: number; end: number }[]): { text: string; model: boolean }[] {
 	const pieces: { text: string; model: boolean }[] = [];
 	let at = 0;
@@ -608,9 +536,6 @@ function promptPieces(line: string, start: number, spans: readonly { start: numb
 	return pieces;
 }
 
-// What the user typed, exactly as they typed it: no Markdown, as Codex prints
-// a prompt, with each @name in its colour and the model that introduced a
-// participant dimmed beside it, since the runtimes never read that part.
 function PromptText({ text, start, spans, participantColors }: {
 	text: string;
 	start: number;
@@ -638,7 +563,6 @@ function PromptText({ text, start, spans, participantColors }: {
 
 function UserPrompt({ message, participantColors }: { message: Message; participantColors?: ParticipantColors }) {
 	const spans = [...(message.creationModels ?? [])].sort((left, right) => left.start - right.start);
-	// Spans count in `textOf` offsets: text blocks joined by one newline.
 	let offset = 0;
 	return message.content.map((block, index) => {
 		if (block.type === 'image') return <ImageLine key={index} image={block} />;
@@ -650,11 +574,6 @@ function UserPrompt({ message, participantColors }: { message: Message; particip
 	});
 }
 
-// What a finished turn took, under its reply: how long, when it ended, and
-// how many tokens it wrote, the way Claude Code closes a turn with "Crunched
-// for 12s · done 4:04 AM" and its ↓ token count. The whole turn's tokens are
-// for /status and /usage; a Codex turn of several model calls reports nothing
-// written to show here.
 function TurnFooter({ message }: { message: Message }) {
 	if (message.finishedAt === undefined) return null;
 	const parts: string[] = [];
@@ -670,15 +589,11 @@ function TurnFooter({ message }: { message: Message }) {
 
 interface ChatMessageProps {
 	sessionId?: string;
-	// The session's directory: paths inside it are shown relative to it.
 	directory?: string;
 	message: Message;
 	model?: string;
 	participantColors?: ParticipantColors;
-	// The reply is still being written.
 	live?: boolean;
-	// The last part of a reply a steered message split; the whole turn's
-	// footer goes under it.
 	final?: boolean;
 }
 
@@ -711,9 +626,6 @@ function sameMessage(previous: Message, next: Message): boolean {
 		&& previous.content.every((block, index) => sameFields(block, next.content[index]!));
 }
 
-// Entries and their text blocks are mutated in place. Capture their fields
-// before memoising, including tool outputs that arrive after a turn finishes.
-// Nested tool data is replaced by the runtime reducer, so it keeps its identity.
 export function ChatMessage(props: ChatMessageProps) {
 	return <MessageBody {...props} entry={props.message} message={messageSnapshot(props.message)} />;
 }
@@ -740,8 +652,6 @@ export function ChatHistory({ messages, participants, isMessageLive, ...props }:
 	return <HistoryBody {...props} entries={entries} />;
 }
 
-// A draft edit leaves the entire history subtree alone; streaming only
-// passes the changed entries through the message-level boundary below.
 const HistoryBody = memo(function HistoryBody({ entries, ...props }: {
 	entries: readonly (Pick<MessageBodyProps, 'entry' | 'message' | 'model' | 'live' | 'final'> & { key: string })[];
 	sessionId: string;
@@ -770,7 +680,6 @@ function SegmentView({ block, previous, participantColors, sessionId, directory,
 	switch (block.type) {
 		case 'text':
 			if (block.filePath) return null;
-			// Two messages in a row are two paragraphs, not one.
 			return (
 				<Box marginTop={previous?.type === 'text' ? 1 : 0}>
 					<Markdown participantColors={participantColors}>{terminalText(block.text)}</Markdown>
@@ -807,7 +716,6 @@ const MessageBody = memo(function MessageBody({
 	if (!isUser && message.content.length > 0 && segments.length === 0) return null;
 	return (
 		<RowScope.Provider value={entry}>
-		{/* no bars, no boxes — bold speaker label, body aligned flush beneath */}
 		<Box
 			flexDirection="column"
 			alignItems={isUser ? 'flex-end' : 'flex-start'}

@@ -17,7 +17,6 @@ import type { ChangeFeed } from './changeFeed';
 import type { Message } from '../types';
 import type { SessionSnapshot } from './index';
 
-// What a rewind is asked to put back.
 export interface RewindOptions {
   files: boolean;
   chat: boolean;
@@ -26,9 +25,7 @@ export interface RewindOptions {
 
 export interface RewindPreview {
   checkpoint: Checkpoint;
-  // Null when files were not restored.
   files: RestoredFiles | null;
-  // Messages omitted from the fork; the original conversation is preserved.
   droppedMessages: number;
 }
 
@@ -36,23 +33,14 @@ export interface RewindResult extends RewindPreview {
   fork: SessionSnapshot | null;
 }
 
-// Sessions can share a working directory. A file rewind must not overlap
-// another session's turn, even when the session being rewound is idle. This
-// is the one place that answers "is anything happening in this directory".
 export interface DirectoryActivity {
   beginTurn(directory: string): void;
   endTurn(directory: string): void;
   beginRestore(directory: string): void;
   endRestore(directory: string): void;
-  // Files here are being put back, by this session or by another.
   isRestoring(directory: string): boolean;
-  // Calls back once when the restore under way here ends, at once if none
-  // is. What waited on another session's restore hears it end this way.
   afterRestore(directory: string, callback: () => void): void;
-  // A turn or a file restore is running here, by this session or by another.
   isBusy(directory: string): boolean;
-  // Detached workers outlive their parent turn, so the turn count alone does
-  // not tell us whether files in this directory are still in use.
   subagentCount(directory: string): number;
 }
 
@@ -110,12 +98,8 @@ function keyFor(directory: string): string {
   catch { return path.resolve(directory); }
 }
 
-// One process-wide instance, so two sessions sharing a directory see each
-// other's turns and restores.
 export const defaultDirectoryActivity: DirectoryActivity = new ProcessDirectoryActivity();
 
-// This session's pre-turn directory snapshots, and the interlock that keeps
-// concurrent work in the same directory out of a file restore.
 export class CheckpointLog {
   private checkpoints: Checkpoint[];
   private readonly observed = new Set<string>();
@@ -133,9 +117,6 @@ export class CheckpointLog {
     return [...this.checkpoints];
   }
 
-  // Captures the directory as it stood before a turn. The vendors run their
-  // tools themselves and cannot wait on a barrier, so the caller awaits this
-  // before any runtime is prompted.
   async capture(seq: number, text: string): Promise<void> {
     const summary = checkpointSummary(text);
     const captured = await captureCheckpoint(this.directory, summary);
@@ -149,9 +130,6 @@ export class CheckpointLog {
     return index === -1 ? undefined : { checkpoint: this.checkpoints[index], index };
   }
 
-  // Tool updates reach the same change feed as the transcript. Only an
-  // explicit before/after diff proves ownership; locations without a diff
-  // cannot separate an agent edit from user activity during the tool call.
   observe(messages: readonly Message[], restoring: boolean = false, worker?: WorkerRecord): void {
     if (worker) {
       try {
@@ -242,10 +220,6 @@ export class CheckpointLog {
     return this.activity.isBusy(this.directory);
   }
 
-  // Whole-directory question: are subagents working here, whether they
-  // belong to this session or another one sharing the directory. Distinct
-  // from ParticipantRoster.hasWorkingSubagents, which asks only about this
-  // session's own agents.
   directoryHasWorkingSubagents(): boolean {
     return this.activity.subagentCount(this.directory) > 0;
   }

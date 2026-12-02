@@ -1,11 +1,5 @@
 import Foundation
 
-// Codable mirrors of remote control protocol v1 (`src/remote/`). Sirus shapes
-// everything; the app only draws it. The one compatibility rule is that
-// whatever the app does not know it ignores: every field decodes on its own,
-// a malformed row or request drops alone, and kinds the app has not heard of
-// land on a neutral case.
-
 struct Hello: Decodable {
     let `protocol`: Int
 }
@@ -21,11 +15,9 @@ struct RemoteSession: Decodable, Identifiable, Equatable {
     let name: String
     let directory: String
     let working: Bool
-    // The session's last turn failed: the TUI's red mark.
     let failed: Bool
     let needsYou: Bool
     let lastActivity: Double
-    // Grows with every agent output; the sidebar's unread rule reads it.
     let assistantVersion: Int
 
     init(from decoder: Decoder) throws {
@@ -84,7 +76,6 @@ struct Status: Decodable, Equatable {
 }
 
 struct Header: Decodable, Equatable {
-    // The TUI's context gauge, in its words and its tone.
     struct Gauge: Decodable, Equatable {
         enum Tone: String { case subtle, warning, danger }
         let text: String
@@ -191,8 +182,6 @@ struct ApprovalOption: Decodable, Identifiable, Equatable {
     var rejects: Bool { kind.hasPrefix("reject") }
 }
 
-// src/agent_runtime/permissions/questions.ts QuestionField, flattened: the
-// fields a kind does not have decode to their neutral values.
 struct QuestionField: Decodable, Identifiable, Equatable {
     enum Kind: String { case choice, text, number, boolean, other }
     struct Option: Decodable, Equatable {
@@ -207,8 +196,6 @@ struct QuestionField: Decodable, Identifiable, Equatable {
             description = c.take("description")
         }
     }
-    // The field an answer of the user's own goes in, and for Codex the option
-    // that says the answer is in it.
     struct Other: Decodable, Equatable {
         let key: String
         let value: String?
@@ -330,8 +317,6 @@ struct CompletionItem: Decodable, Identifiable {
     }
 }
 
-// What Sirus said in a conversation, such as what a command came to,
-// whichever device typed the command: shown as a note.
 struct FeedbackFrame: Decodable {
     let sessionId: String
     let participant: String
@@ -353,7 +338,6 @@ enum ServerFrame {
     case result(ResultFrame)
     case feedback(FeedbackFrame)
 
-    // Nil for a frame of a type this app does not know, or one it cannot read.
     static func decode(_ data: Data) -> ServerFrame? {
         let decoder = JSONDecoder()
         guard let envelope = try? decoder.decode(Envelope.self, from: data) else { return nil }
@@ -369,8 +353,6 @@ enum ServerFrame {
     private struct Envelope: Decodable { let type: String }
 }
 
-// Client → server. One shape for every request: the encoder leaves out what
-// a type does not carry.
 struct ClientFrame: Encodable, Sendable {
     let type: String
     var id = ""
@@ -406,13 +388,11 @@ struct ClientFrame: Encodable, Sendable {
         Self(type: "device", apnsToken: token, environment: environment)
     }
 
-    // The frame as the text message the socket sends.
     func encoded() throws -> String {
         String(decoding: try JSONEncoder().encode(self), as: UTF8.self)
     }
 }
 
-// questions.ts QuestionAnswer: accept with content, or decline without.
 struct QuestionAnswer: Encodable, Sendable {
     let action: String
     let content: [String: AnswerValue]?
@@ -435,8 +415,6 @@ enum AnswerValue: Encodable, Equatable, Sendable {
     }
 }
 
-// Lenient decoding. A key that is missing, null or of the wrong type reads
-// as nil; a list keeps the elements that decode and drops the rest.
 struct Keys: CodingKey, ExpressibleByStringLiteral {
     let stringValue: String
     init(stringValue: String) { self.stringValue = stringValue }

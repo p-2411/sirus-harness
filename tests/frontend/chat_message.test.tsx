@@ -21,8 +21,6 @@ import {
 } from '../../src/agent_runtime/tools/subagents';
 import { planCall, type Message, type MessageBlock, type PlanEntry, type ToolCallBlock } from '../../src/agent_runtime/types';
 
-// Everything ACP guarantees on a tool call, so each case writes only the
-// fields it is about.
 function toolCall(call: Partial<ToolCallBlock> & { id: string }): ToolCallBlock {
   return {
     type: 'tool_call',
@@ -40,8 +38,6 @@ const calls: ToolCallBlock[] = [
   toolCall({ id: 'call-2', kind: 'execute', title: 'bun test' }),
 ];
 
-// Where a marker sits in a rendered frame, so a click lands on the row that
-// carries it rather than on a line number the layout might move.
 function cellOf(frame: string, marker: string): { col: number; line: number } {
   const lines = frame.split('\n');
   const line = lines.findIndex(text => text.includes(marker));
@@ -49,8 +45,6 @@ function cellOf(frame: string, marker: string): { col: number; line: number } {
   return { col: lines[line].indexOf(marker) + 1, line };
 }
 
-// Rows start closed; this renders one, clicks the row carrying the marker and
-// returns the frame the user then sees.
 async function afterClick(element: Parameters<typeof render>[0], marker: string, columns = 140): Promise<string> {
   const stdout = Object.assign(new PassThrough(), { columns }) as unknown as NodeJS.WriteStream;
   const frames: string[] = [];
@@ -219,12 +213,10 @@ describe('chat message', () => {
     expect(toolLine({ kind: 'delete', title: 'old.ts' })).toBe('Delete old.ts');
     expect(toolLine({ kind: 'move', title: 'a → b' })).toBe('Move a → b');
     expect(toolLine({ kind: 'fetch', title: 'https://example.com' })).toBe('Fetch https://example.com');
-    // Thinking, mode changes and other tools are named by their titles alone.
     expect(toolLine({ kind: 'think', title: 'Create task: tests' })).toBe('Create task: tests');
     expect(toolLine({ kind: 'switch_mode', title: 'auto' })).toBe('auto');
     expect(toolLine({ kind: 'other', title: 'Load skill: review' })).toBe('Load skill: review');
     expect(toolLine({ kind: 'think', title: '' })).toBe('Tool call');
-    // A title the caller has less room for than a row does.
     expect(toolLine({ kind: 'execute', title: 'bun test --coverage' }, 8)).toBe('Run bun tes…');
   });
 
@@ -239,7 +231,6 @@ describe('chat message', () => {
     expect(toolLine({ kind: 'search', title: "Search for 'todo' in src" })).toBe("Search for 'todo' in src");
     expect(toolLine({ kind: 'read', title: "List files in 'src'" })).toBe("List files in 'src'");
     expect(toolLine({ kind: 'execute', title: 'Run command' })).toBe('Run command');
-    // Codex names no file while it edits; the change does.
     expect(toolLine({
       kind: 'edit', title: 'Editing files',
       content: [{ type: 'diff', path: '/project/notes.txt', oldText: 'a', newText: 'b' }],
@@ -251,7 +242,6 @@ describe('chat message', () => {
   });
 
   test('names Sirus’s own tools and other MCP tools readably', () => {
-    // Claude sends the arguments as they are, Codex wraps them.
     expect(toolLine({ kind: 'other', title: 'mcp__sirus__SpawnAgent', input: { prompt: 'Review the diff\nthoroughly' } }))
       .toBe('Start subagent: Review the diff');
     expect(toolLine({ kind: 'other', title: 'mcp__sirus__SpawnAgent', input: { prompt: 'Long task', description: 'review' } }))
@@ -269,7 +259,6 @@ describe('chat message', () => {
       .toBe('Search memories for “deploy steps”');
     expect(toolLine({ kind: 'other', title: 'mcp__github__create_issue' })).toBe('github - create_issue (MCP)');
     expect(toolLine({ kind: 'execute', title: 'mcp.linear.list_issues' })).toBe('linear - list_issues (MCP)');
-    // Claude's plan approval and Codex's reviewer.
     expect(toolLine({ kind: 'switch_mode', title: 'Approve Plan', input: { plan: '# Add notes\n\n1. Write it' } }))
       .toBe('Plan: Add notes');
     expect(toolLine({
@@ -295,7 +284,6 @@ describe('chat message', () => {
     expect(closed).not.toContain('+ c');
     const output = stripAnsi(await afterClick(<ChatMessage message={message} />, '● Edit src/app.ts', 120));
 
-    // Two lines were added; the two before them are context, not removals.
     expect(output).toContain('● Edit src/app.ts +2 −0');
     expect(output).toContain('  a');
     expect(output).toContain('+ c');
@@ -317,7 +305,6 @@ describe('chat message', () => {
     expect(closed).toContain('Read 1 file, edited 1 file');
     expect(closed).not.toContain('src/new.ts');
 
-    // Opening the group lists its calls; each stays closed until clicked.
     const opened = stripAnsi(await afterClick(<ToolRunGroup calls={[calls[0], edit]} />, 'Read 1 file', 120));
     expect(opened).toContain('● Edit src/new.ts +2 −0');
     expect(opened).not.toContain('1 + first');
@@ -329,9 +316,6 @@ describe('chat message', () => {
   });
 
   test('counts and numbers a change as a line diff does', () => {
-    // Claude sends a hunk with three lines of context either side and the
-    // line it starts at; five lines added and one removed is +5 −1, not the
-    // whole hunk both ways.
     const before = ['one', 'two', 'three', 'old', 'four', 'five', 'six'];
     const after = ['one', 'two', 'three', 'new 1', 'new 2', 'new 3', 'new 4', 'new 5', 'four', 'five', 'six'];
     const hunk = toolCall({
@@ -344,8 +328,6 @@ describe('chat message', () => {
     expect(lines).toContainEqual({ sign: '-', text: 'old', line: 13 });
     expect(lines).toContainEqual({ sign: '+', text: 'new 1', line: 13 });
     expect(lines.at(-1)).toEqual({ sign: ' ', text: 'six', line: 20 });
-    // Codex sends the whole file before and after; only the change and a
-    // little around it is shown, and a second hunk is set off by a gap.
     const file = Array.from({ length: 30 }, (_, index) => `line ${index + 1}`);
     const changed = file.map(line => line === 'line 5' ? 'line five' : line === 'line 25' ? 'line twenty-five' : line);
     const whole = toolCall({
@@ -360,7 +342,6 @@ describe('chat message', () => {
     expect(shown).toContainEqual({ sign: '…', text: '' });
     expect(shown).toContainEqual({ sign: '-', text: 'line 25', line: 25 });
     expect(shown.some(line => line.text === 'line 15')).toBe(false);
-    // A later hunk of the same file numbers its removed lines where they were.
     const hunks = toolCall({
       id: 'hunks', kind: 'edit', title: 'Edit app.ts',
       content: [
@@ -386,7 +367,6 @@ describe('chat message', () => {
       <ChatMessage message={{ seq: 0, role: 'assistant', content: [declined, { type: 'text', text: 'Next' }, cancelled, { type: 'text', text: 'Then' }, failed] }} />,
       { columns: 120 },
     ));
-    // A declined change wrote nothing, so it counts nothing.
     expect(output).toContain('● Write greet.txt · declined');
     expect(output).not.toContain('+2');
     expect(output).toContain('● Run sleep 60 · cancelled');
@@ -399,7 +379,6 @@ describe('chat message', () => {
     expect(opened).toContain('4 earlier lines');
     expect(opened).toContain('out 12');
     expect(opened).not.toContain('out 4\n');
-    // Claude's error is fenced; the fence goes.
     expect(callDetail(toolCall({
       id: 'error', kind: 'read', title: 'Read x', status: 'failed',
       content: [{ type: 'text', text: '```\nFile does not exist.\n```' }],
@@ -410,15 +389,12 @@ describe('chat message', () => {
     }))).toEqual([{ sign: ' ', text: 'String to replace not found in file.' }]);
   });
 
-  // Claude fences what a command printed, whether it succeeded or failed.
   test('shows what Claude’s command printed without the fence it came in', async () => {
     const call = await claudeCall('Bash', { command: 'echo hello && ls', description: 'List' }, 'hello\nfile1\n');
     expect(call.status).toBe('completed');
     expect(callDetail(call, '/work')).toEqual([{ sign: ' ', text: 'hello' }, { sign: ' ', text: 'file1' }]);
   });
 
-  // Claude keeps a file's text and a search's matches for the model when it
-  // reports to Sirus, so an opened row says what the call looked at.
   test('opens a read on its file and lines, and a search on its pattern and place', async () => {
     const read = await claudeCall('Read', { file_path: '/work/src/a.ts', offset: 10, limit: 50 }, 'text the model read');
     expect(callDetail(read, '/work')).toEqual([{ sign: ' ', text: 'src/a.ts, lines 10–59' }]);
@@ -513,9 +489,6 @@ describe('chat message', () => {
   });
 
   test('keeps every SpawnAgent row out of the group around it', () => {
-    // A turn that delegates twice leaves two rows, each following its own run
-    // and opening on its own report, rather than one "Ran N commands" summary
-    // with the reports folded away inside it.
     const spawn = (id: string, worker: string) => toolCall({
       id,
       kind: 'other',
@@ -543,7 +516,6 @@ describe('chat message', () => {
   });
 
   test('recognizes Codex’s execute-kind MCP SpawnAgent title', async () => {
-    // Codex records an MCP call's arguments under `arguments`.
     const spawn = toolCall({
       id: 'mcp-spawn-call',
       kind: 'execute',
@@ -582,7 +554,6 @@ describe('chat message', () => {
     expect(completed).not.toContain('one.ts');
     expect(running).toContain('Read 1 file, running 1 command.');
     expect(running).not.toContain('bun test');
-    // MCP tools are tools, whatever kind the vendor gave them.
     expect(groupSummary([
       toolCall({ id: 'a', kind: 'execute', title: 'mcp.sirus.CheckAgent' }),
       toolCall({ id: 'b', kind: 'search', title: 'grep x' }),
@@ -742,7 +713,6 @@ describe('thinking', () => {
       <ChatMessage message={{ ...message, content }} live />, { columns: 120 },
     ));
     expect(output).not.toContain('∴');
-    // The calls around it group as though it was never there.
     expect(output).toContain('Read 1 file, ran 1 command');
   });
 });
@@ -799,13 +769,10 @@ describe('a finished turn', () => {
       usage: { inputTokens: 20_000, outputTokens: 3_100, totalTokens: 23_100 },
     })} />, { columns: 120 }));
     expect(output).toMatch(/\n\s*12s · 4:04\s?PM · ↓ 3\.1k\n/);
-    // The whole turn's tokens are for /status and /usage.
     expect(output).not.toContain('23k');
-    // A Codex turn of several model calls reports nothing written.
     expect(stripAnsi(renderToString(<ChatMessage message={reply({
       startedAt: finishedAt - 12_400, finishedAt, usage: { totalTokens: 87_349 },
     })} />, { columns: 120 }))).toMatch(/\n\s*12s · 4:04\s?PM\n/);
-    // Not while it runs, nor for a turn saved before turns were timed.
     expect(stripAnsi(renderToString(<ChatMessage message={reply({ startedAt: finishedAt, finishedAt })} live />)))
       .not.toContain('4:04');
     expect(stripAnsi(renderToString(<ChatMessage message={reply({})} />))).not.toContain(' · ');
@@ -915,9 +882,6 @@ describe('vendor notices', () => {
 });
 
 describe('text from outside Sirus', () => {
-  // What an agent or a tool can put in its text that the terminal would act
-  // on: a progress bar's carriage return, a bell, and a link that shows one
-  // address and opens another.
   const hostile = 'fetch 50%\r100% done\x07 \x1b]8;;https://elsewhere.example\x1b\\docs.example.com\x1b]8;;\x1b\\';
   const expectInert = (output: string) => {
     expect(output).not.toMatch(/[\r\x07\x08]|\x1b\]/);
@@ -1005,8 +969,6 @@ describe('compaction rule', () => {
   });
 });
 
-// A worker record as the chat reads it, with only the fields each case is
-// about spelled out.
 function workerRun(run: Partial<SubagentRun> & { id: string; callId: string }): SubagentRun {
   return {
     sessionId: 'session', owner: 'sirus', worker: null,
@@ -1035,10 +997,8 @@ describe('the SpawnAgent row', () => {
     registerSubagent(run);
     try {
       const output = stripAnsi(row('session'));
-      // Claude Code's shape: the agent and its task, then how it went.
       expect(output).toContain('● loader(Rewrite the loader) · claude-sonnet-5 medium · sub-1234 · sirus/sub-1234');
       expect(output).toContain('⎿ Done (2 tool uses · 12k tokens · 45s)');
-      // A run of another session never decorates this one's row.
       expect(stripAnsi(row('elsewhere'))).not.toContain('sub-1234');
     } finally {
       unregisterSubagent(run.id);
@@ -1056,7 +1016,6 @@ describe('the SpawnAgent row', () => {
     } finally {
       unregisterSubagent(run.id);
     }
-    // No worker was ever started: the tool's error is the reason.
     const refused = toolCall({
       id: 'refused-spawn', title: 'mcp__sirus__SpawnAgent', status: 'failed',
       input: { prompt: 'Review it', name: 'helper' },
@@ -1142,13 +1101,10 @@ describe('a worker report', () => {
         <ChatMessage message={{ seq: 0, role: 'assistant', content: [reported(report.join('\n'))] }} sessionId="session" />,
         { columns: 140 },
       ));
-      // Closed until clicked, like every other row.
       expect(closed).not.toContain(report[1]);
       const output = await row(reported(report.join('\n')));
       for (const line of report) expect(output).toContain(line);
       expect(output).not.toContain('"status":"working"');
-      // Its author is a run id, never a name on the roster, so no message of
-      // the worker's own is written anywhere in the history.
       expect(output).not.toContain('sub-1234 · worker');
     } finally {
       unregisterSubagent(run.id);
@@ -1171,8 +1127,6 @@ describe('a worker report', () => {
   });
 });
 
-// A completed call as claude-agent-acp reports it to Sirus, built with the
-// adapter's own renderer from what Sirus declares in `initialize`.
 async function claudeCall(name: string, input: Record<string, unknown>, result: string): Promise<ToolCallBlock> {
   const { AcpToolCallRenderer } = await import('@agentclientprotocol/claude-agent-acp/dist/tool-calls/renderer.js');
   const { toolCallBlockFrom } = await import('../../src/agent_runtime/runtime/runtime');

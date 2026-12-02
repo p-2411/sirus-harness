@@ -27,9 +27,6 @@ import { bindScriptedRuntime, unbindRuntime } from '../support/runtime';
 
 afterAll(() => stopSirusMcpServer());
 
-// SpawnAgent reaches Sirus over the session's own MCP server, on the entry
-// its runtimes are handed and the way a vendor runtime calls it, so the runs
-// the chat decorates are real ones.
 async function spawnWorker(session: Session): Promise<SubagentRun> {
   const entry = await session.mcpServerEntry('sirus');
   const client = new Client({ name: 'session-subagents-test', version: '0' });
@@ -80,7 +77,6 @@ test('the worker strip follows only the displayed session’s workers', async ()
     await new Promise<void>(resolve => setImmediate(resolve));
     await app.waitUntilRenderFlush();
   };
-  // The strip is the one line between the input box and the status row.
   const strip = () => {
     const lines = output.replace(/\n+$/, '').split('\n');
     const box = lines.map(line => line.includes('╰')).lastIndexOf(true);
@@ -109,9 +105,7 @@ test('the worker strip follows only the displayed session’s workers', async ()
     expect(first.getWorkers().map(run => run.id)).toEqual([mine.id, alsoMine.id]);
     expect(second.getWorkers().map(run => run.id)).toEqual([theirs.id]);
     expect(empty.getWorkers()).toEqual([]);
-    // One line: the run that changed last, and a counter for the one behind
-    // it. Stamp the order rather than trust two spawns to land in different
-    // milliseconds.
+    // Ensure distinct timestamps when both spawns land in the same millisecond.
     alsoMine.updatedAt = mine.updatedAt + 1;
     notifySubagents();
     await flush();
@@ -120,31 +114,22 @@ test('the worker strip follows only the displayed session’s workers', async ()
     expect(strip()).not.toContain(mine.id);
     expect(strip()).not.toContain(theirs.id);
 
-    // Each worker belongs to its owner's session and runs on the session's
-    // subagent model, which while unset is the spawner's own.
     expect(mine.sessionId).toBe(first.getId());
     expect(mine.model).toBe(model);
     expect(findSubagentByCall(mine.callId!, first.getId())).toBe(mine);
     expect(findSubagentByCall(mine.callId!, second.getId())).toBeUndefined();
 
-    // Escape is the turn's cancel and nothing more: the workers carry on.
     stdin.write('\x1b');
     await flush();
     expect(workers.map(run => run.status)).toEqual(['working', 'working', 'working']);
 
-    // Stopping one is the freshest change there is, so its line leads the
-    // strip, saying how it ended.
     await first.cancelWorker(mine.id);
     await flush();
     expect(mine.status).toBe('cancelled');
     expect(strip()).toContain(`${mine.id} · ${model}`);
     expect(strip()).toContain('cancelled');
-    // Its report reaches the owner all the same, but the chat never shows it
-    // as a message: the user reads it under the SpawnAgent row instead.
     expect(output).not.toContain(`${mine.id} · worker`);
     expect(output).not.toContain('Task: Work');
-    // A second on, the line is gone and the strip belongs to the run still
-    // working. The record stays: `/agents` lists it until it is dismissed.
     await untilOutput(() => !strip().includes(mine.id) && strip().includes(alsoMine.id), 'finished worker to leave the strip');
     await flush();
     expect(strip()).not.toContain(mine.id);
@@ -158,7 +143,6 @@ test('the worker strip follows only the displayed session’s workers', async ()
     await flush();
     expect(strip()).toContain(`${theirs.id} · ${model}`);
     expect(strip()).not.toContain(alsoMine.id);
-    // The strip stays up while the bar is busy asking something else.
     stdin.write('/login');
     await flush();
     stdin.write('\r');
@@ -166,12 +150,9 @@ test('the worker strip follows only the displayed session’s workers', async ()
     expect(output).toContain('Codex');
     expect(strip()).toContain(theirs.id);
 
-    // The same call id in two sessions decorates only the row of the session
-    // whose run it is.
     const call: ToolCallBlock = {
       type: 'tool_call', id: mine.callId!, kind: 'other', title: 'mcp__sirus__SpawnAgent',
       status: 'completed', locations: [], content: [],
-      // What the session puts on the call when the run it started ends.
       output: workerReport(mine),
     };
     const toolRow = (session: Session) => stripAnsi(renderToString(
@@ -182,7 +163,6 @@ test('the worker strip follows only the displayed session’s workers', async ()
     expect(toolRow(first)).toContain('⎿ Cancelled by CancelAgent (0 tool uses');
     expect(toolRow(second)).not.toContain(`${model} · ${mine.id}`);
     expect(toolRow(second)).not.toContain('Cancelled by CancelAgent (');
-    // The report waits, folded, until the user opens the row.
     expect(toolRow(first)).not.toContain(`Subagent ${mine.id} cancelled`);
     expect(toolRow(first)).not.toContain('Task: Work');
 
@@ -235,7 +215,6 @@ test('tool approval indicators do not leak between sessions reusing a call ID', 
     for (const approval of pendingApprovals(second.getId())) resolveApproval(approval.id, 'deny');
     await pending;
   }
-  // What the user chose is the call's own record from here on.
   expect(row(second)).not.toContain('waiting for approval');
   expect(row(first)).not.toContain('declined');
   for (const session of [first, second]) session.dispose();

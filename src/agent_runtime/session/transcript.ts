@@ -3,15 +3,6 @@ import { DEFAULT_PARTICIPANT, isPlanCall, textOf, withoutCreationModels, type Me
 
 export { textOf };
 
-// One participant's record: every entry that was directed to it, in the
-// order it arrived. A user prompt that mentions it, a message from another
-// participant that mentions it, and its own responses, each stamped with the
-// session-wide seq the timeline handed out. The same entry object sits in
-// every transcript it was delivered to, so the timeline is a union.
-//
-// The vendor's conversation is authoritative while its runtime lives; this
-// record is what the UI renders, what the snapshot saves, and what a rebuilt
-// runtime is reseeded from.
 export class Transcript {
   private items: Message[] = [];
 
@@ -36,7 +27,6 @@ export class Transcript {
     if (at !== -1) this.items.splice(at, 1);
   }
 
-  // A rewind: everything from this seq on goes.
   truncateFrom(seq: number): number {
     const kept = this.items.filter(entry => entry.seq < seq);
     const dropped = this.items.length - kept.length;
@@ -58,9 +48,6 @@ const VERBS: Record<ToolCallBlock['kind'], string> = {
   other: 'used',
 };
 
-// UTF-8 bytes also bound byte-based tokens, including non-English text.
-// Leave the rest of even the smallest supported context for the current
-// prompt, system instructions, tools and the model's reply.
 export const RECAP_MAX_BYTES = 24 * 1024;
 
 function compactionCut(entries: readonly Message[]): { from: number; block: number; summary: string | null } {
@@ -102,10 +89,6 @@ function byteSlice(text: string, budget: number, tail = false): string {
   return bytes.subarray(0, end).toString();
 }
 
-// A record as plain text, for a new runtime's first prompt. From the last
-// compaction the runtime reported a summary for, since that is all the
-// vendor's own context held from then on, and within the recap budget: the
-// most recent entries, so a long record cannot fill the new runtime's context.
 export function transcriptText(entries: readonly Message[]): string {
   const cut = compactionCut(entries);
   const summary = cut.summary ? byteSlice(cut.summary, RECAP_MAX_BYTES / 2) : '';
@@ -137,8 +120,6 @@ export function transcriptText(entries: readonly Message[]): string {
   return prefix + (omitted || summaryOmitted ? omission : '') + recent.reverse().join('\n');
 }
 
-// Every entry of every transcript, once, in seq order: what the UI shows and
-// the snapshot saves. Not a source of truth.
 export function mergeTimeline(transcripts: Iterable<Transcript>): Message[] {
   const seen = new Set<Message>();
   for (const transcript of transcripts) {

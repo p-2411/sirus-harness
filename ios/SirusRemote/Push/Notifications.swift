@@ -1,17 +1,9 @@
 import UIKit
 import UserNotifications
 
-// Pushes come from Sirus itself (src/remote/push.ts). Approvals carry action
-// buttons that answer from the lock screen: the app wakes in the background,
-// opens a socket of its own, sends `approve` with the option id Sirus put in
-// the payload for that kind, and waits for the result.
 enum Push {
-    // One category for every set of buttons an approval can offer, so each
-    // shows a button for just the kinds of option it has: one with nothing
-    // to answer with could only fail.
     static func categories() -> Set<UNNotificationCategory> {
-        // Allowing runs something on the Mac, so it needs the phone unlocked;
-        // denying never needs to. The identifiers are the kinds they answer.
+        // Require unlock for allow actions since they execute on the Mac.
         let buttons = [
             UNNotificationAction(identifier: "allow_once", title: "Allow", options: [.authenticationRequired]),
             UNNotificationAction(identifier: "allow_always", title: "Always Allow", options: [.authenticationRequired]),
@@ -24,9 +16,7 @@ enum Push {
         })
     }
 
-    // A set of buttons' category, named as Sirus names it (approvalFields in
-    // src/remote/push.ts). The two sets nearly every approval offers keep
-    // the names they always had.
+    // Category IDs must match src/remote/push.ts.
     static func category(for kinds: [String]) -> String {
         switch kinds {
         case ["allow_once", "reject_once"]: "APPROVAL"
@@ -35,8 +25,6 @@ enum Push {
         }
     }
 
-    // Asks once, after the first Mac is found; after that it only registers
-    // again, for a token that may have changed.
     static func register(asking: Bool) {
         Task { @MainActor in
             let center = UNUserNotificationCenter.current()
@@ -49,7 +37,6 @@ enum Push {
         }
     }
 
-    // What Sirus put under `sirus` in the payload.
     struct Payload: Sendable {
         let sessionId: String
         let participant: String?
@@ -69,15 +56,13 @@ enum Push {
         }
     }
 
-    // Answers an approval over a socket of its own, since the app may have
-    // been woken just for this. Returns a sentence when it could not.
     static func approve(_ payload: Payload, kind: String) async -> String? {
         guard let requestId = payload.requestId, let optionId = payload.options[kind],
               let host = payload.host.flatMap(HostScanner.normalize), let port = payload.port,
               Endpoint.ports.contains(port), let url = Endpoint(host: host, port: port).socketURL else {
             return "This approval can't be answered from here. Open Sirus to answer it."
         }
-        // The idle timeout bounds the wait: the app has about thirty seconds.
+        // iOS grants ~30s for background notification actions.
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 15
         let session = URLSession(configuration: configuration)
@@ -99,7 +84,6 @@ enum Push {
         }
     }
 
-    // Says what went wrong where the user was looking: in a notification.
     static func report(_ message: String, thread: String) async {
         let content = UNMutableNotificationContent()
         content.title = "Not answered"
@@ -132,7 +116,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
 
-    // In front, the open conversation already shows its own requests.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         let payload = Push.Payload(notification.request.content.userInfo)
         let showing = await MainActor.run { payload != nil && store.openSession == payload?.sessionId }

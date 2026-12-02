@@ -119,8 +119,6 @@ describe('unified mention menu', () => {
   });
 
   test('shows a file name as plain text, whatever characters it holds', () => {
-    // A name with spaces or brackets is quoted as JSON, which escapes it;
-    // one without is shown as it is on disk.
     const items = mentionMenuItems('@', [], ['ring\x07me.ts']);
     const output = renderToString(
       <MentionMenu items={items} participants={[]} selected={0} offset={0} />,

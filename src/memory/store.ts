@@ -8,12 +8,10 @@ import { LocalEmbeddingProvider, type EmbeddingProvider } from './embeddings';
 import { SELECT_MEMORIES, globalScopeId, migrate, type MemoryRow } from './schema';
 import { VectorIndex, type IndexableMemory } from './vectorIndex';
 
-// Where a memory lives: shared by every project, or tied to one directory.
 export const MEMORY_SCOPES = ['global', 'project'] as const;
 
 export type MemoryScope = typeof MEMORY_SCOPES[number];
 
-// What a search looks through: one scope, or every one the session can see.
 export const MEMORY_SEARCH_SCOPES = ['available', ...MEMORY_SCOPES] as const;
 
 export type MemorySearchScope = typeof MEMORY_SEARCH_SCOPES[number];
@@ -40,8 +38,6 @@ export interface MemorySearchResult extends Memory {
   similarity: number;
 }
 
-// The scope a memory operation addresses: global, or one project keyed by its
-// resolved directory. `directory` is ignored (and blank) for global memories.
 export interface MemoryTarget {
   scope: MemoryScope;
   directory: string;
@@ -50,15 +46,12 @@ export interface MemoryTarget {
 export interface MemoryInput {
   name: string;
   content: string;
-  // Model- and caller-supplied; validated (not merely cast) in validateMemoryInput.
   links?: unknown;
 }
 
 export interface MemoryStore {
   save(target: MemoryTarget, input: MemoryInput): Promise<Memory>;
   get(target: MemoryTarget, name: string): Memory | undefined;
-  // Every memory a session in the directory can see: the global ones, then
-  // the directory's own, each by name.
   list(directory: string): Memory[];
   delete(target: MemoryTarget, name: string): boolean;
   search(
@@ -140,11 +133,6 @@ class SqliteMemoryStore implements MemoryStore {
     this.database.close();
   }
 
-  // Whether the name already exists is settled by the write itself, not before
-  // the embedding is awaited, since a save or delete of the same name may run
-  // in between. Any vector already under the id goes first: the old one on an
-  // update, or on an insert one an older build left behind for a deleted
-  // memory whose id is now reused.
   async save(target: MemoryTarget, input: MemoryInput): Promise<Memory> {
     const scoped = memoryTarget(target.scope, target.directory);
     const memory = validateMemoryInput(scoped.scope, input);
@@ -300,8 +288,6 @@ export function openMemoryStore(options: MemoryStoreOptions): MemoryStore {
 
 const stores = new Map<string, MemoryStore>();
 
-// One store per database file. The data directory is read at call time, so a
-// test or a relocated install is not pinned to whatever the first caller saw.
 export function memoryStoreFor(directory: string = dataDirectory()): MemoryStore {
   const databasePath = join(resolve(directory), 'sirus.db');
   let store = stores.get(databasePath);
@@ -317,8 +303,6 @@ export function closeAllMemoryStores(): void {
   stores.clear();
 }
 
-// A validated scope/directory pair. Callers hand user- or model-supplied values
-// straight in; every store method re-derives the target from what it is given.
 export function memoryTarget(scope: unknown, directory: string): MemoryTarget {
   if (!isMemoryScope(scope)) {
     throw new TypeError('Memory scope must be global or project');

@@ -1,9 +1,6 @@
 import os from 'os';
 import path from 'path';
 
-// Where Sirus keeps everything it owns on this machine: sessions, settings,
-// checkpoints, attached images and the memory database. A leaf module, so
-// nothing has to depend on the persistence layer just to find the path.
 export function dataDirectory(): string {
   if (process.env.SIRUS_DATA_DIR) return process.env.SIRUS_DATA_DIR;
   if (process.platform === 'darwin') {

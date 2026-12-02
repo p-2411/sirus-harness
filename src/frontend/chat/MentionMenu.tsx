@@ -13,8 +13,6 @@ import { moveInWindow } from './SelectMenu';
 
 const MENTION_MENU_VISIBLE_ITEMS = 4;
 
-// The files the unfinished @token at the cursor could name, listed afresh from
-// disk whenever the directory it browses changes, and matched as it is typed.
 export function useFileSuggestions(directory: string | undefined, input: string, cursor: number) {
   const mention = activeFileMention(input, cursor);
   const active = Boolean(directory && mention);
@@ -56,15 +54,8 @@ export interface MentionMenuItem {
   kind: 'participant' | 'file' | 'directory' | 'create';
 }
 
-// Only the unfinished @token at the cursor offers participants. This supports
-// a second mention in the same message without mistaking emails or @scope/pkg
-// package names for participant input.
 const activeMentionPattern = new RegExp(`(?<![\\w@])@(${NAME_PATTERN_SOURCE}|)$`);
 
-// The menu's rows, top to bottom: the participant the name typed so far
-// would create unless one already has it, the participants whose names start
-// with it, longest first, then the matching files and folders, which sit
-// nearest the input and take the selection once they arrive.
 export function mentionMenuItems(
   input: string,
   participants: readonly Participant[],
@@ -74,8 +65,6 @@ export function mentionMenuItems(
   const fileItems: MentionMenuItem[] = [...files].reverse().map((file): MentionMenuItem => {
     const label = formatFileMention(file);
     if (!file.endsWith('/')) return { key: `file:${file}`, label, description: 'attach file', replacement: `${label} `, kind: 'file' };
-    // Choosing a directory opens it and leaves the menu up for what is
-    // inside; choosing the directory already typed attaches it as is.
     return file === typedPath
       ? { key: `directory:${file}`, label, description: 'attach directory', replacement: `${label} `, kind: 'directory' }
       : { key: `directory:${file}`, label, description: 'open directory', replacement: label, kind: 'directory' };
@@ -84,7 +73,6 @@ export function mentionMenuItems(
   if (fragment === undefined) return fileItems;
 
   const typed = fragment.toLocaleLowerCase();
-  // Longest name first, so the shortest, and so the closest, is last.
   const matching = participants
     .filter(participant => participant.name.toLocaleLowerCase().startsWith(typed))
     .sort((left, right) => right.name.length - left.name.length || right.name.localeCompare(left.name));
@@ -111,10 +99,6 @@ export function mentionMenuItems(
   return [...items, ...fileItems];
 }
 
-// Which item the menu has selected and which slice of it is on screen. The
-// closest match sits at the bottom, so the window is tracked from its bottom
-// edge. Matching files take precedence once they arrive; explicit keyboard
-// selection stays on the item the user chose.
 export function useMentionMenu({ active, input, cursor, participants, files }: {
   active: boolean;
   input: string;
@@ -158,7 +142,6 @@ export function MentionMenu({ items, participants, selected, offset, loading = f
   error?: string | null;
 }) {
   const colors = participantColorMap(participants);
-  // A file's name is whatever is on disk, so it is made safe to print.
   const labels = items.map(item => terminalText(item.label));
   const labelWidth = Math.min(38, Math.max(0, ...labels.map(label => stringWidth(label))) + 2);
   const descriptionWidth = Math.max(0, ...items.map(item => stringWidth(item.description)));

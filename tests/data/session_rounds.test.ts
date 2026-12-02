@@ -178,8 +178,6 @@ describe('Session rounds', () => {
     }
   });
 
-  // Every failed participant keeps a readable error, including a failure
-  // before the first streamed word.
   test('records an error for a participant that failed before streaming anything', async () => {
     bindScriptedRuntime(streamingModel, (_input, emit) => { emit({ type: 'text', text: 'partial answer' }); });
     bindScriptedRuntime(failingModel, () => { throw new Error('runtime failed before streaming'); });
@@ -289,7 +287,6 @@ describe('Session rounds', () => {
     }
   });
 
-  // The notice that an image waits is about the agent it waits for.
   test('says on the busy agent’s tab that an image sent to it was queued', async () => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
@@ -313,12 +310,9 @@ describe('Session rounds', () => {
     }
   });
 
-  // Each agent's queue, workers' reports and compaction are its own: a peer
-  // that is still working holds up none of them.
   describe('while a peer works', () => {
     let releasePeer!: () => void;
     let peerTurn: Promise<unknown>;
-    // @peer takes a long turn; @sirus is free for whatever it is given.
     const withBusyPeer = (sirus: Parameters<typeof bindScriptedRuntime>[1]) => {
       const peerGate = new Promise<void>(resolve => { releasePeer = resolve; });
       const binding = bindScriptedRuntime(streamingModel, sirus);
@@ -328,7 +322,6 @@ describe('Session rounds', () => {
       });
       const session = new Session({ name: 'Busy peer', model: streamingModel });
       session.addParticipant('peer', failingModel);
-      // Deleting the session at the end of a case stops it.
       peerTurn = session.sendMessage({ role: 'user', to: ['peer'], content: [{ type: 'text', text: 'Take your time' }] }).catch(() => {});
       return { session, binding };
     };
@@ -445,7 +438,6 @@ describe('Session rounds', () => {
       expect(session.getMessages().find(entry => textOf(entry) === 'Inspect this')!.content).toEqual([
         image, { type: 'text', text: 'Inspect this' },
       ]);
-      // Each needs a turn of its own, and has one, in the order queued.
       await waitFor(() => binding.runtimes[0]!.prompts.length === 3 && session.getStatus() === 'idle');
       expect(binding.runtimes[0]!.prompts[2]!.text).toBe('/vendor-command');
       expect(session.getQueuedMessageCount()).toBe(0);
@@ -527,7 +519,6 @@ describe('Session rounds', () => {
     await session.dispose();
   });
 
-  // The pause is about the agent whose turn it held back, here @peer.
   test('says on the held agent’s tab that an exchange paused', async () => {
     bindScriptedRuntime(streamingModel, (_input, emit) => { emit({ type: 'text', text: '@peer continue' }); });
     bindScriptedRuntime(failingModel, (_input, emit) => { emit({ type: 'text', text: '@sirus continue' }); });

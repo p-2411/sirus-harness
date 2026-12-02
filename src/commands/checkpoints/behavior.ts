@@ -4,7 +4,6 @@ import { checkpointFailure, checkpointsEnabled } from '../../checkpoints';
 import type { Feedback } from '../feedback';
 import type { CommandCapabilities, CommandContext, CommandMenuEntry, CommandSession } from '../types';
 
-// What a rewind puts back: the directory, the chat, or both.
 export type RewindScope = 'all' | 'files' | 'chat';
 
 const REWIND_SCOPES: readonly RewindScope[] = ['all', 'files', 'chat'];
@@ -40,7 +39,6 @@ function requireCheckpoints(session: CommandSession): Checkpoint[] {
   return checkpoints;
 }
 
-// 1-based, oldest first: the number a user types after /rewind.
 function checkpointNumber(session: CommandSession, value: string | undefined): Checkpoint {
   const checkpoints = requireCheckpoints(session);
   const number = Number(value);
@@ -74,10 +72,6 @@ function scopeItems(heading: string, command: (scope: RewindScope) => string): C
   ];
 }
 
-// /rewind alone lists the checkpoints, newest first; /rewind <n> asks what
-// to restore; /rewind <n> <scope> runs, and so does /rewind <scope>, for the
-// last turn. Without a checkpoint there is no menu, and the command explains
-// why.
 export function rewindMenuItems(args: readonly string[], session: CommandSession): CommandMenuEntry[] | null {
   const checkpoints = session.getCheckpoints();
   if (checkpoints.length === 0 || args.length > 1 || parseRewindScope(args[0])) return null;
@@ -120,8 +114,6 @@ function describeRewind(result: RewindResult): Feedback {
   };
 }
 
-// What a rewind asks of its caller: the user's confirmation, and a window to
-// open the fork in when the chat is rewound.
 type RewindCapabilities = Pick<CommandContext, 'confirm'> & CommandCapabilities;
 
 async function rewindTo(checkpoint: Checkpoint, scope: RewindScope, session: CommandSession, capabilities: RewindCapabilities): Promise<Feedback> {
@@ -147,7 +139,6 @@ async function rewindTo(checkpoint: Checkpoint, scope: RewindScope, session: Com
     files, chat,
     ...(preview.files ? { approvedFiles: [...preview.files.restored, ...preview.files.removed] } : {}),
   });
-  // Conflicts excluded from the approved set still belong in the result.
   if (result.files && preview.files) {
     result.files.conflicts = [...new Set([...preview.files.conflicts, ...result.files.conflicts])];
   }
@@ -155,7 +146,6 @@ async function rewindTo(checkpoint: Checkpoint, scope: RewindScope, session: Com
   return describeRewind(result);
 }
 
-// A number names a checkpoint, and without one it is the last turn's.
 export function rewindCommand(args: readonly string[], session: CommandSession, capabilities: RewindCapabilities): Promise<Feedback> {
   const numbered = args.length > 0 && !parseRewindScope(args[0]);
   const rest = numbered ? args.slice(1) : args;

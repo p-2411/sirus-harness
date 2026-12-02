@@ -25,7 +25,6 @@ export default function ResumePicker<T extends SessionListing>({ sessions, direc
   initialQuery?: string;
   onSelect: (session: T) => void;
   onClose: () => void;
-  // The sessions another Sirus window owns, which open read-only here.
   ownedElsewhere?: ReadonlySet<string>;
 }) {
   const [query, setQuery] = useState(initialQuery);

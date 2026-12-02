@@ -21,24 +21,14 @@ export type UpdateCommandRunner = (
   signal?: AbortSignal,
 ) => Promise<CommandResult>;
 
-// Where this Sirus stands on updates, the one state the sidebar's notice and
-// `/update` both read. `running` is the version this process started as;
-// `installed` is the one its package holds on disk now, which an npm install
-// replaces under a running process, so it is what the next start runs.
 export type UpdateState =
-  // Running from a git checkout, which git updates: nothing is offered.
   | { kind: 'source'; running: string }
-  // Nothing newer anywhere.
   | { kind: 'current'; running: string; installed: string; latest: string }
-  // npm has a release newer than the one installed: `/update` installs it.
   | { kind: 'available'; running: string; installed: string; latest: string }
-  // The newest release is installed, and a restart runs it.
   | { kind: 'restart'; running: string; installed: string; latest: string };
 
-// The state of an installed Sirus, which `/update` can act on.
 export type InstallState = Exclude<UpdateState, { kind: 'source' }>;
 
-// What `/update` did, and where that leaves Sirus.
 export interface UpdateOutcome {
   updated: boolean;
   state: InstallState;
@@ -151,8 +141,6 @@ export function isNewerVersion(candidate: string, current: string): boolean {
   return false;
 }
 
-// The version the package on disk holds; the running one when it cannot be
-// read, as when the package is not where this process was started from.
 function installedVersion(packageRoot: string, running: string): string {
   const version = (readJson(path.join(packageRoot, 'package.json')) as { version?: unknown } | null)?.version;
   return typeof version === 'string' && VERSION_PATTERN.test(version) ? version : running;
@@ -164,9 +152,6 @@ function stateOf(running: string, installed: string, latest: string): InstallSta
   return { kind: 'current', running, installed, latest };
 }
 
-// Everything that shows the update state hears each new one: a check, and an
-// install `/update` just made, which the sidebar shows at once rather than at
-// its next hourly check.
 const listeners = new Set<(state: UpdateState) => void>();
 
 export function onUpdateState(listener: (state: UpdateState) => void): () => void {
@@ -179,8 +164,6 @@ function published<T extends UpdateState>(state: T): T {
   return state;
 }
 
-// What npm has, against what is installed and running. Never for a source
-// checkout, which npm does not update.
 async function installState(
   running: string,
   packageRoot: string,

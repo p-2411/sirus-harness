@@ -33,7 +33,6 @@ export interface CliOptions {
   help: boolean;
   version: boolean;
   continueSession: boolean;
-  // Empty string opens the picker; null means no resume flag.
   resume: string | null;
   prompt: string | null;
   print: boolean;
@@ -91,25 +90,18 @@ export function parseCliArguments(args: readonly string[], currentDirectory: str
   let directory = currentDirectory;
   if (positional[0]) {
     const candidate = path.resolve(currentDirectory, positional[0]);
-    // An existing directory preserves the original positional-directory form.
-    // Everything else, including a file path, is useful prompt text.
     try {
       if (statSync(candidate).isDirectory()) {
         directory = candidate;
         positional.shift();
       }
-    } catch { /* Not an existing directory: this is a prompt. */ }
+    } catch {}
   }
   options.directory = realpathSync(directory);
   options.prompt = positional.length ? positional.join(' ') : null;
   return options;
 }
 
-// The sessions a --resume query names: the one it is the id of, else the
-// ones it is the whole name of, else those whose id starts with it or whose
-// name holds it, ignoring case. The window and --print both ask this; one
-// match opens, and where there is none or several the window opens its picker
-// on the query and --print, which has none, says so.
 export function resumeMatches<T>(sessions: readonly T[], query: string, key: (session: T) => { id: string; name: string }): T[] {
   const wanted = query.toLocaleLowerCase();
   const keyed = sessions.map(session => {
@@ -123,10 +115,6 @@ export function resumeMatches<T>(sessions: readonly T[], query: string, key: (se
   return matches.map(item => item.session);
 }
 
-// The saved session --continue or --resume asks for, from the sessions as the
-// sidebar lists them. --continue goes on with the latest in the project that
-// can be opened; --resume finds one by its id or name, and it may be one whose
-// file this build cannot read, which the caller says cannot be opened.
 export function resolveResumeSelection(
   sessions: readonly SavedSession[],
   options: Pick<CliOptions, 'directory' | 'continueSession' | 'resume'>,
@@ -143,8 +131,6 @@ export function resolveResumeSelection(
   return matches[0];
 }
 
-// Once the agents have nothing running, commands included, and nothing
-// waiting to run. Workers are not waited for: they stop with the session.
 function settled(session: Session): Promise<void> {
   const done = () => !session.isAgentsActive() && session.getQueuedMessageCount() === 0;
   if (done()) return Promise.resolve();
@@ -174,17 +160,10 @@ export async function runPrint(
     import('./input'),
   ]);
   const saved = persistence.loadSavedSessions(undefined, options.directory!).sessions;
-  // Why a session whose file this build cannot read cannot be resumed.
   const cannotOpen = (session: SavedSession) =>
     `${session.getName()} can't be opened. ${session.getProblem()!.reason} (${session.getProblem()!.file})`;
   const chosen = resolveResumeSelection(saved, options);
   if (chosen?.getProblem()) throw new Error(cannotOpen(chosen));
-  // A session another Sirus window owns is that window's to run, and this run
-  // would write over what it saves. The session is claimed before it is read
-  // again, so what this run resumes from is what its last owner left, never
-  // the copy listed before the claim.
-  // With no screen to keep it on, what a window shows while claims cannot be
-  // kept is said once, when it is first so.
   let unkeptSaid = false;
   const stopWatchingClaims = owners.watchClaimsKept(kept => {
     if (kept || unkeptSaid) return;
@@ -204,15 +183,9 @@ export async function runPrint(
   }
   const snapshot = taken && 'loaded' in taken ? taken.loaded.snapshot : null;
   const defaults = loadSessionDefaults();
-  // With nothing listed yet there is no model to start on: the vendors signed
-  // in are asked for their lists first, as a window's warm-up would.
   if (!snapshot && !options.model && !startingModelOf()) await discoverModels(options.directory!);
   const start: { model?: string; notice?: string } = options.model ? { model: options.model } : startingNotice(openSettings().get('sirusModel'));
-  // No screen to show the session's own notice on.
   if (!snapshot && start.notice) process.stderr.write(`sirus: ${start.notice}\n`);
-  // A new session is named as a window names one, from its first prompt as
-  // it goes to the agents, with its commands taken out; by that text itself,
-  // since a model's title would mean starting a second agent for one run.
   const session = snapshot ? Session.fromSnapshot(snapshot) : new Session({
     directory: options.directory!, ...start,
     autoNamePending: true,
@@ -227,7 +200,6 @@ export async function runPrint(
   const unsubscribe = session.subscribe(() => {
     if (!session.isEmpty()) persistence.saveSessionSnapshot(session.toSnapshot());
   });
-  // Stops a command under way as well as the agents' turns.
   const interrupt = () => { process.exitCode = 130; session.cancel(); };
   const terminate = () => { process.exitCode = 143; session.cancel(); };
   process.once('SIGINT', interrupt);
@@ -235,9 +207,6 @@ export async function runPrint(
   const stopPermissions = permissions.subscribePermissions(() => {
     for (const request of permissions.pendingApprovals(session.getId())) permissions.resolveApproval(request.id, 'deny');
   });
-  // No one is there to answer: a question is declined, a command's picker
-  // ends the run with what to type instead, and its confirmation ends the
-  // run saying it could not be asked.
   let picker: string | null = null;
   let confirmation: string | null = null;
   const stopQuestions = questions.subscribeQuestions(() => {
@@ -248,7 +217,6 @@ export async function runPrint(
     }
   });
   const participant = session.getParticipants()[0].name;
-  // What the commands say, in order; the first failure ends the run.
   const said: string[] = [];
   let failure: string | null = null;
   let heard = session.getSaid(participant)?.id ?? 0;
@@ -260,8 +228,6 @@ export async function runPrint(
     else said.push(latest.feedback.text);
   });
   try {
-    // Read as a prompt typed into the default agent's conversation is: its
-    // commands run and say what they say, and what is left goes to the agents.
     const submission = submit(session, participant, { text: prompt });
     await submission.sent;
     await submission.turn;
@@ -286,7 +252,6 @@ export async function runPrint(
       if ('refused' in written) process.stderr.write(`sirus: Could not save ${session.getName()}: ${persistence.describeRefusal(written.refused)}.\n`);
       persistence.saveSessionMetadata([...saved.filter(item => !item.getProblem()).map(item => item.getId()), session.getId()], session.getId());
     }
-    // A run that saved nothing leaves no session for a claim to be about.
     if (session.isEmpty()) owners.forgetSession(session.getId());
     else owners.releaseSession(session.getId());
     stopWatchingClaims();

@@ -2,10 +2,6 @@ import { MEMORY_SCOPES, MEMORY_SEARCH_SCOPES, memorySearchScope, memoryStoreFor,
 import { labelText, requiredInteger, requiredString } from './arguments';
 import type { Tool } from './types';
 
-// The durable notes the agent keeps for itself. Every one of them needs
-// memory access switched on; without it they are hidden from the model and
-// a direct call is refused.
-
 export const memoryTools: Tool[] = [
   {
     name: 'SaveMemory',

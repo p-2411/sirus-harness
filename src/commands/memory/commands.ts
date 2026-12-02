@@ -14,8 +14,6 @@ function memoryCommand(mode: string | undefined): Feedback {
   }
   if (mode !== 'on' && mode !== 'off') throw new Error(USAGE);
 
-  // Taken up by the tool server on the next memory call; nothing a runtime
-  // was started with depends on it, not even its list of tools.
   setMemoryAccessEnabled(mode === 'on');
   return {
     kind: 'success',
@@ -23,14 +21,11 @@ function memoryCommand(mode: string | undefined): Feedback {
   };
 }
 
-// One line of content, cut to fit beside the name.
 function gist(memory: Memory, limit = 72): string {
   const line = memory.content.replace(/\s+/g, ' ').trim();
   return line.length > limit ? `${line.slice(0, limit - 1)}…` : line;
 }
 
-// What the agents can recall from this directory: the global memories and
-// the project's own, which is all a session here can see or change.
 function listMemories(directory: string): Feedback {
   const memories = memoryStoreFor().list(directory);
   if (memories.length === 0) return { kind: 'info', text: 'No memories saved, globally or for this project.' };
@@ -49,8 +44,6 @@ function listMemories(directory: string): Feedback {
   };
 }
 
-// Deletes one memory by name. The scope may be left out when only one of
-// global and this project has a memory of that name.
 function forgetMemory(args: readonly string[], directory: string): Feedback {
   const scope = args[0] === 'global' || args[0] === 'project' ? args[0] : undefined;
   const name = (scope ? args.slice(1) : args).join(' ').trim();

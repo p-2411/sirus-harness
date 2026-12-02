@@ -1,9 +1,5 @@
 import { marked } from 'marked';
 
-// One character of a bare, unquoted file mention: anything but whitespace,
-// quotes and backticks, angle brackets, and the brackets and punctuation
-// prose puts around a path. A mention is read up to the first character
-// outside it, and the file menu's token ends at the same place.
 export const FILE_PATH_CHARACTER = /[^\s"'`<>()[\]{},;]/;
 
 export interface RootTextRange {
@@ -45,7 +41,6 @@ function directTextRanges(text: string, globalStart: number): RootTextRange[] {
       close = text.indexOf('`'.repeat(runLength), index + runLength);
       if (close !== -1) close += runLength - 1;
     } else if (character === '"' || character === '“' || character === '‘' || character === "'") {
-      // Apostrophes inside words are punctuation, not quoted examples.
       if (character === "'" && /[A-Za-z0-9]/.test(text[index - 1] ?? '')
         && /[A-Za-z0-9]/.test(text[index + 1] ?? '')) continue;
       const closing = character === '“' ? '”' : character === '‘' ? '’' : character;
@@ -55,7 +50,6 @@ function directTextRanges(text: string, globalStart: number): RootTextRange[] {
     }
 
     pushSegment(index);
-    // An unmatched quote/code delimiter protects the rest of the paragraph.
     index = close === -1 ? text.length : close;
     segmentStart = index + 1;
   }
@@ -63,9 +57,6 @@ function directTextRanges(text: string, globalStart: number): RootTextRange[] {
   return ranges;
 }
 
-// Participant routing is intentionally limited to top-level prose. Markdown
-// block examples (quotes/callouts, lists, tables, code, headings, HTML, etc.)
-// are context, not instructions to invoke an agent.
 export function rootTextRanges(markdown: string): RootTextRange[] {
   const ranges: RootTextRange[] = [];
   let cursor = 0;

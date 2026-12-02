@@ -14,12 +14,6 @@ import { maskApiKey } from '../../agent_runtime/providers/sources';
 import type { Feedback } from '../feedback';
 import type { CommandMenuItem, CommandSession } from '../types';
 
-// /compact asks a participant's runtime (the selected one's unless named) to
-// fold its conversation now, with whatever the user wants the summary to
-// keep, as Claude Code's own /compact takes it. Codex compacts without
-// instructions, so for Codex they are dropped and the user is told. Each
-// runtime also compacts on its own when its window fills; that is the
-// vendor's and has no switch.
 export async function compactCommand(args: readonly string[], session: CommandSession, signal?: AbortSignal, selected?: string): Promise<Feedback> {
   const named = args[0]?.startsWith('@') ? args[0].slice(1) : undefined;
   const instructions = (named ? args.slice(1) : args).join(' ').trim();
@@ -35,8 +29,6 @@ export async function compactCommand(args: readonly string[], session: CommandSe
   return { kind: ignored ? 'warning' : 'success', text: `Compacted @${participant.name}'s context.${ignored}` };
 }
 
-// A participant's credential in a few words: which vendor, and the account
-// or the ends of the key.
 function describeCredential(session: CommandSession, participant: Participant): string {
   const vendor = vendorOf(participant.model);
   const source = session.getCredential(participant.name);
@@ -61,10 +53,6 @@ function describeMcpCounts(servers: readonly McpServerState[] | null): string {
   return [...counts].map(([status, count]) => `${count} ${status}`).join(', ') || 'none';
 }
 
-// /status: the session, where it runs and how, and each participant's
-// model, depth, window, spend and credential, the way Claude Code's and
-// Codex's own /status describe their one session. Nothing here asks a
-// runtime anything; it reads what the session already knows.
 export function statusCommand(session: CommandSession, toggles: { memory: boolean; notifications: string }): Feedback {
   const subagents = session.getSubagentModel();
   const rows: [string, string][] = [
@@ -103,11 +91,6 @@ export function statusCommand(session: CommandSession, toggles: { memory: boolea
   };
 }
 
-// /mcp: each participant's MCP servers and how each connection stands, as
-// its vendor reports them. Both are asked with the vendor's own /mcp, run
-// aside. Codex answers with its list; Claude Code answers with a count, so
-// prefer the connections the participant reported. A reporting session
-// excludes Sirus tools, so label that fallback when the live list is unknown.
 export async function mcpCommand(session: CommandSession, signal: AbortSignal, notify: (text: string) => void): Promise<Feedback> {
   const participants = session.getParticipants();
   notify(`Asking ${participants.map(participant => `@${participant.name}`).join(' and ')} for their MCP servers…`);
@@ -157,8 +140,6 @@ export function permissionsMenuItems(): CommandMenuItem[] {
   }));
 }
 
-// Setting a mode says nothing: the status row shows it. One set before the
-// conversation starts is the mode new sessions start in (keepAsDefault).
 export function permissionsCommand(mode: string | undefined, session: CommandSession): Feedback | void {
   if (mode === undefined) {
     const current = session.getPermissionMode();

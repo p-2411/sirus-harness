@@ -12,8 +12,6 @@ export interface MentionSegment {
 
 const filenamePattern = /(?<![\w@])@(?:[A-Za-z0-9_.-]+\/)*(?=[A-Za-z0-9_.-]*\.[A-Za-z0-9_-])[A-Za-z0-9_.-]+(?![A-Za-z0-9_\/-])/g;
 
-// Sirus keeps the original soft grey. Additional participants are ordered by
-// creation and receive stable shades from the restrained blue-purple family.
 const participantPalette = [
   theme.accentSoft,
   theme.mention,
@@ -47,9 +45,6 @@ export function participantColor(name: string, colors?: ParticipantColors): stri
   const assigned = colors?.get(normalized);
   if (assigned) return assigned;
 
-  // Unknown names are visible while the user is creating a participant. Give
-  // those previews a deterministic palette color until the session assigns
-  // their creation-order color.
   let hash = 0;
   for (const character of normalized) hash = ((hash << 5) - hash + character.charCodeAt(0)) | 0;
   return participantPalette[(hash >>> 0) % participantPalette.length];
@@ -58,8 +53,6 @@ export function participantColor(name: string, colors?: ParticipantColors): stri
 export function mentionSegments(text: string): MentionSegment[] {
   const segments: MentionSegment[] = [];
   const explicitFiles = parseFileMentions(text);
-  // Relative file paths need no ./ prefix. Match the complete path and
-  // extension so it never inherits the colour of a partial agent name.
   const files = [
     ...explicitFiles,
     ...Array.from(text.matchAll(filenamePattern), match => ({

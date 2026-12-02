@@ -4,11 +4,8 @@ import { sourceEnvironment } from '../providers/profiles';
 import { boundRuntimes, createRuntime, PERMISSION_CANCELLED } from '../runtime/runtime';
 
 export const SESSION_NAME_LIMIT = 40;
-// A bare runtime is a whole agent process: startup is most of this.
 const SESSION_NAME_TIMEOUT_MS = 30_000;
 
-// The session's own model when its vendor has a credential; otherwise any
-// vendor that does, so naming works whenever anything can answer.
 export function sessionNamingModel(preferredModel: string): string | null {
   if (preferredModel in boundRuntimes) return preferredModel;
   const preferredVendor = vendorOf(preferredModel);
@@ -19,7 +16,6 @@ export function sessionNamingModel(preferredModel: string): string | null {
 
 function normalizeSessionName(answer: string): string | null {
   let name = answer.replace(/\s+/g, ' ').trim();
-  // Models occasionally wrap the requested title in Markdown or a label.
   name = name.replace(/^(?:session\s+)?title\s*:\s*/i, '');
   name = name.replace(/^(?:#{1,6}\s+|[-*+]\s+|>\s+)/, '');
   name = name.replace(/^(?:["'`]|\*\*|__|\*|_)+|(?:["'`]|\*\*|__|\*|_)+$/g, '').trim();
@@ -33,8 +29,6 @@ function normalizeSessionName(answer: string): string | null {
   return name || null;
 }
 
-// One bare runtime, one question, no tools: the model reads the user's first
-// message and answers with a title. Nothing of it is kept.
 export async function generateSessionName(
   text: string,
   directory: string,

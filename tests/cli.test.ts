@@ -137,21 +137,16 @@ describe('sirus CLI', () => {
     }
   });
 
-  // A run ends with the agent's turn and what was queued: a worker the agent
-  // left running is stopped with the session, not waited for.
   test('print ends without waiting for a worker the agent left running', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'sirus-cli-worker-'));
     const previous = process.env.SIRUS_DATA_DIR;
     process.env.SIRUS_DATA_DIR = directory;
     const model = 'test-cli-worker';
     const binding = bindScriptedRuntime(model, async (input, emit, options, signal) => {
-      // The worker works until it is stopped.
       if (input.text.includes('Work in the background')) {
         await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
         return 'cancelled';
       }
-      // The agent starts it as a vendor runtime would, over the session's own
-      // MCP server.
       const server = options.mcpServer!;
       const client = new Client({ name: 'cli-print-worker-test', version: '0' });
       await client.connect(new StreamableHTTPClientTransport(new URL(server.url), {
@@ -179,8 +174,6 @@ describe('sirus CLI', () => {
     }
   });
 
-  // A prompt given to --print is read as a typed one is: its commands run and
-  // say what they say, and only what is left goes to the agent.
   test('print runs the commands a prompt holds, as a typed prompt does', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'sirus-cli-commands-'));
     const previous = process.env.SIRUS_DATA_DIR;
@@ -196,7 +189,6 @@ describe('sirus CLI', () => {
       await runPrint(parseCliArguments(['-p', '--model', model], directory), '/permissions ask say hello', text => { output += text; });
       expect(output).toContain('Heard: say hello');
       expect(loadSessionSnapshots(undefined, directory).snapshots.map(snapshot => snapshot.permissionMode)).toEqual(['ask']);
-      // Named, as a window names a new session, from what went to the agent.
       expect(loadSessionSnapshots(undefined, directory).snapshots.map(snapshot => snapshot.name)).toEqual(['say hello']);
     } finally {
       unbindRuntime(model);
@@ -207,8 +199,6 @@ describe('sirus CLI', () => {
     }
   });
 
-  // Nobody is there to confirm a command's question: as with a picker, the
-  // run ends saying so, rather than going on as if the answer were no.
   test('print ends the run on a command that asks for confirmation', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'sirus-cli-confirm-'));
     const project = join(directory, 'project');
@@ -254,7 +244,6 @@ describe('sirus CLI', () => {
       await expect(runPrint(parseCliArguments(['-p', '--resume', 'owned', 'next'], directory), 'next', () => {}))
         .rejects.toThrow('Owned elsewhere is open in another Sirus window');
       expect(loadSessionRevision(owned.getId())).toBe(revision);
-      // A session nobody owns is run, and let go of at the end.
       await runPrint(parseCliArguments(['-p', '--resume', 'free', 'next'], directory), 'next', () => {});
       expect(loadSessionSnapshots(undefined, directory).snapshots.find(item => item.id === 'free')?.messages).toHaveLength(3);
       expect(holdsSession('free')).toBe(false);
@@ -280,7 +269,6 @@ describe('sirus CLI', () => {
     saveSessionSnapshot(gone.toSnapshot());
     let turns = 0;
     bindScriptedRuntime(model, (_input, emit) => { turns++; emit({ type: 'text', text: 'Done.' }); });
-    // Another window deletes it after this run listed it and before its claim.
     const claim = owners.claimSession;
     const claims = spyOn(owners, 'claimSession').mockImplementation((id, dataDirectory) => {
       if (typeof id === 'string') deleteSessionSnapshot(id, dataDirectory);
@@ -312,7 +300,6 @@ describe('sirus CLI', () => {
     const file = join(directory, 'sessions', 'session-damaged.json');
     mkdirSync(join(directory, 'sessions'), { recursive: true });
     writeFileSync(file, '{ not json');
-    // One asked for by the name its file still gives it, as the sidebar lists it.
     const named = join(directory, 'sessions', 'session-named.json');
     writeFileSync(named, JSON.stringify({ id: 'named', name: 'Written by a newer build', version: 99 }));
     try {
@@ -341,7 +328,6 @@ describe('sirus CLI', () => {
       messages: [{ role: 'user', content: [{ type: 'text', text: 'Earlier question' }] }] });
     saveSessionSnapshot(kept.toSnapshot());
     const sessions = join(directory, 'sessions');
-    // Nothing new can be written there once the turn starts.
     bindScriptedRuntime(model, (_input, emit) => { chmodSync(sessions, 0o500); emit({ type: 'text', text: 'Done.' }); });
     const errors = spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
@@ -359,10 +345,6 @@ describe('sirus CLI', () => {
     }
   });
 
-  // There is no built-in model to print with: a run with no --model starts on
-  // a model a signed-in vendor lists, asking for the lists first when none is
-  // kept yet, and with no vendor signed in it asks for a sign-in and keeps
-  // nothing.
   test('print starts on a signed-in vendor’s model, looking the list up first, and asks for a sign-in without one', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'sirus-cli-starting-'));
     const previous = { data: process.env.SIRUS_DATA_DIR, key: process.env.ANTHROPIC_API };

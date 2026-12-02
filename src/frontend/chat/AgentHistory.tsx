@@ -5,8 +5,6 @@ import { useSelectionRegion } from '../interaction/useTextSelection';
 
 export interface HistoryPosition { offset: number; height: number }
 
-// Each agent keeps its own bottom-relative scroll offset and last measured
-// height. When revisited, new output is added below the saved reading point.
 export function AgentHistory({ children, position, active, hidden, sidebarWidth, empty, reset }: {
   children: ReactNode;
   position: HistoryPosition;

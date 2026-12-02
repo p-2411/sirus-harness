@@ -1,4 +1,3 @@
-// Braille pixel-art of the Sirus horse, generated from the app icon silhouette.
 export const HORSE = [
   "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣠⣤⣾⣷⣶⣾⡀",
   "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⣾⣿⣿⣿⣿⣿⣿⣿⡄",

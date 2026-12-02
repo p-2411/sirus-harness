@@ -41,7 +41,7 @@ function terminal(component: ReactNode) {
     const frame = stripAnsi(chunk.toString());
     if (frame.trim()) output = frame;
   });
-  // At the foot of the screen, as in the app, so menus have room to open upward.
+  // At the foot of the screen so menus have room to open upward.
   const app = render(<Box width={120} height={35} flexDirection="column" justifyContent="flex-end">{component}</Box>, {
     stdin: stdin as unknown as NodeJS.ReadStream,
     stdout: stdout as unknown as NodeJS.WriteStream,
@@ -268,8 +268,6 @@ describe('file mentions through the terminal', () => {
     const contents = 'Unique attachment contents. @intruder should never become a participant.';
     const directory = project({ 'notes.txt': contents });
     const calls: { participant: string; prompt: PromptInput }[] = [];
-    // Who a runtime answers for is the requester it carries to the Sirus MCP
-    // server, which is the participant's own name.
     bindScriptedRuntime(model, (input, emit, options) => {
       const requester = options.mcpServer?.headers.find(header => header.name === 'X-Sirus-Requester');
       calls.push({ participant: requester?.value ?? '', prompt: input });
@@ -292,7 +290,7 @@ describe('file mentions through the terminal', () => {
       expect(session.getInputContent()).toBe('@reviewer Read @notes.txt ');
       expect(calls).toHaveLength(0);
       await ui.type('\r');
-      await ui.type('\x1b[C'); // Open the addressed agent's conversation.
+      await ui.type('\x1b[C');
       await ui.until(() => ui.output().includes('Reviewed the attachment.'));
       expect(calls.map(call => call.participant)).toEqual(['reviewer']);
       expect(calls[0]!.prompt.text).toContain(contents);
@@ -399,7 +397,6 @@ describe('file mentions through the terminal', () => {
       const restored = Session.fromSnapshot(JSON.parse(JSON.stringify(session.toSnapshot())));
       expect(restored.getMessages()[0]!.content.some(block => block.type === 'text' && block.filePath === 'src/')).toBe(true);
 
-      // A quoted directory keeps browsing past its closing quote.
       await ui.type('@my');
       await ui.until(() => ui.output().includes('› @"my dir/"'));
       await ui.type('\t');

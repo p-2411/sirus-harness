@@ -124,7 +124,6 @@ describe('file mentions', () => {
     });
     expect(resolved.content[2]).toMatchObject({ type: 'text', filePath: 'src/lib/', text: '\n\n```\nDirectory: "src/lib/"\nutil.ts\n```' });
     expect(resolveFileMentions(prompt('@"my dir/"'), directory).content[1]).toMatchObject({ filePath: 'my dir/', text: expect.stringContaining('notes.md') });
-    // A directory named on purpose is listed even when git ignores it.
     expect(resolveFileMentions(prompt('@src/out/'), directory).content[1]).toMatchObject({ text: expect.stringContaining('\nbundle.js\n') });
     mkdirSync(path.join(directory, 'blank'));
     expect(resolveFileMentions(prompt('@blank/'), directory).content[1]).toMatchObject({ filePath: 'blank/', text: expect.stringContaining('\n(empty)\n') });
@@ -203,7 +202,6 @@ describe('file mentions', () => {
     const session = new Session({ id: 'file-session', name: 'Files', directory, model });
     const send = session.sendMessage(prompt(`Read @"./@stranger notes.txt" @reviewer ${model} please`));
     expect(session.getMessages()).toHaveLength(1);
-    // Kept as typed; the runtime reads it without the model.
     expect(session.getMessages()[0]?.content[0]).toEqual({ type: 'text', text: `Read @"./@stranger notes.txt" @reviewer ${model} please` });
     await send;
     expect(session.getParticipants().map(participant => participant.name)).toEqual(['sirus', 'reviewer']);

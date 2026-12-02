@@ -14,7 +14,6 @@ export interface AgentDefinition {
   tools?: string[];
 }
 
-// Root first, so a definition or setting nearer the working directory wins.
 function projectDirectories(directory: string): string[] {
   const directories: string[] = [];
   let current = path.resolve(directory);
@@ -62,8 +61,6 @@ function pluginAgents(home: string, projects: string[]): { folder: string; prefi
     const directory = install.installPath as string;
     const manifest = readJson(path.join(directory, '.claude-plugin', 'plugin.json'));
     const name = typeof manifest.name === 'string' ? manifest.name : key.split('@')[0];
-    // The standard agents folder is always loaded. A manifest may add files
-    // or folders elsewhere in the same plugin.
     folders.push({ folder: path.join(directory, 'agents'), prefix: `${name}:` });
     const extra = manifest.agents;
     for (const relative of Array.isArray(extra) ? extra : typeof extra === 'string' ? [extra] : []) {
@@ -119,8 +116,6 @@ export function agentDefinitions(directory: string): AgentDefinition[] {
   return [...definitions.values()];
 }
 
-// Claude's format uses short model names even before a live catalog has
-// listed those aliases. Prefer the alias when available, then its catalog id.
 export function definitionModel(model: string | undefined, ownerModel: string): string {
   if (!model || model === 'inherit') return ownerModel;
   const alias = modelNamed(model);

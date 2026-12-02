@@ -30,12 +30,8 @@ const testModel = 'test-session-model';
 const secondTestModel = 'test-second-session-model';
 const thirdTestModel = 'test-third-session-model';
 
-// A worker's runtime starts with the subagent contract; that is how a
-// scripted turn shared by an owner and its workers tells them apart.
 const isWorker = (options: RuntimeOptions) => options.systemPrompt.includes('You are a Sirus subagent');
 
-// Workers finish on their own and the report they set off is a turn nobody
-// awaits, so what follows one is waited for rather than assumed.
 async function until(condition: () => boolean, what: string, timeoutMs = 2_000): Promise<void> {
   for (let attempt = 0; attempt * 5 < timeoutMs; attempt++) {
     if (condition()) return;
@@ -51,10 +47,6 @@ afterEach(() => {
 });
 
 
-// A file of the pinned claude-agent-acp. The stand-ins that speak for Claude
-// build their answers with the adapter's own code, from what Sirus said in
-// `initialize`, so what they send is the shape the adapter really sends that
-// client: hand-written copies of it are how 0.82's changes went unnoticed.
 function claudeAdapterFile(file: string): string {
   return path.join(path.dirname(createRequire(import.meta.url).resolve('@agentclientprotocol/claude-agent-acp/package.json')), 'dist', file);
 }
@@ -171,10 +163,6 @@ test.each([
     expect(updates.find(update => update.type === 'mcp_servers')).toEqual({ type: 'mcp_servers', servers: [
       { name: 'sirus', status: 'connected' }, { name: 'github', status: 'failed' },
     ] });
-    // Claude's prompt response is the turn's tally. Codex's is its last
-    // call's, so a turn of several calls is what their usage updates added
-    // up to, without a breakdown; a turn of one call is that call. The cost
-    // is what the session's running figure grew by.
     expect(updates.filter(update => update.type === 'usage')).toEqual([{ type: 'usage', usage: turnTokens === 'response'
       ? { inputTokens: 400, outputTokens: 500, cachedReadTokens: 0, totalTokens: 900, costUsd: 0.75 }
       : calls === 2 ? { totalTokens: 250, costUsd: 0.75 }
@@ -228,7 +216,6 @@ test('ACP leaves a session with no thinking level at its model’s default, and 
       onPermission: async () => ({ outcome: { outcome: 'cancelled' } }),
       onUpdate: update => { updates.push(update); },
     });
-    // Nothing chosen: the effort is never set, and the vendor's pick is the model's default.
     expect(updates.find(update => update.type === 'efforts')).toEqual({ type: 'efforts', efforts: ['low', 'medium', 'high'], default: 'medium' });
     expect(await effortsSent()).toEqual([]);
     await runtime.setThinkingLevel('high');
@@ -240,10 +227,6 @@ test('ACP leaves a session with no thinking level at its model’s default, and 
   }
 });
 
-// A vendor's name for a model leads its description only where it says
-// something the id does not: Claude's `sonnet` is "Sonnet 5.5", while
-// codex-acp's name for `gpt-6-luna` is the id again ("6 Luna", as its
-// formatModelDisplayName makes it).
 test('ACP puts a model’s name before its description only when the name says more than the id', async () => {
   const adapter = `
     import { createInterface } from 'node:readline';
@@ -285,9 +268,6 @@ test('ACP puts a model’s name before its description only when the name says m
   }
 });
 
-// Claude's effort option, unset, stands on a "default" row rather than a
-// level: the model's default is not known, and the row is only the value
-// that puts the session back on it.
 test('ACP does not take Claude’s unset effort row for the model’s default level, and returns to it', async () => {
   const adapter = `
     import { createInterface } from 'node:readline';
@@ -438,8 +418,6 @@ test.each([
       _meta: { refreshed: true }, additionalDirectories: ['/skills'],
     });
     expect(requests.slice(1).map((request: { params: unknown }) => request.params)).toEqual([
-      // Sirus's auto is each vendor's own mode id, chosen from the launch spec
-      // and found among the modes the adapter really lists.
       { sessionId: 'saved-session', modeId: vendor === 'claude' ? 'auto' : 'agent' },
       { sessionId: 'saved-session', configId: 'model', value: 'chosen' },
       { sessionId: 'saved-session', configId: vendor === 'claude' ? 'effort' : 'reasoning_effort', value: 'high' },
@@ -503,25 +481,17 @@ test('ACP keeps messages apart, marks a declined call, and reports what the turn
       onPermission: async request => { asked.push(request); return { outcome: { outcome: 'selected', optionId: 'no' } }; },
       onUpdate: update => { updates.push(update); },
     });
-    // This adapter lists no modes, so the session is on none of Sirus's: the
-    // runtime says so, where an untagged mode used to count as the one asked for.
     expect(runtime.mode.permissionMode).toBeNull();
     await runtime.prompt({ text: 'Write it', images: [] }, new AbortController().signal);
     expect(updates.filter(update => update.type === 'text')).toEqual([
       { type: 'text', text: 'task details.', messageId: 'first' },
       { type: 'text', text: 'What next?', messageId: 'second' },
     ]);
-    // Declined as soon as the user answered, and still declined when the
-    // vendor reports the call failed.
     const calls = updates.flatMap(update => update.type === 'tool_call' ? [update.call] : []);
     expect(calls.map(call => [call.status, call.outcome])).toEqual([
       ['pending', undefined], ['pending', 'declined'], ['failed', 'declined'],
     ]);
-    // A new file's diff starts at its first line.
     expect(calls[0]?.content[0]).toEqual({ type: 'diff', path: file, oldText: null, newText: 'a', line: 1 });
-    // What the user is asked is the whole call. The request of a client that
-    // declares AIR carries the call's id, title and arguments alone, without
-    // the file's text, and the diff and the file are in what came before it.
     expect(asked).toHaveLength(1);
     expect(asked[0]?.toolCall).toMatchObject({
       id: 'write-1', kind: 'edit', input: { file_path: file },
@@ -652,9 +622,6 @@ test('question schemas retain choice requirements and fold custom answers', () =
 });
 
 test('a Claude question is asked with its custom answer folded into "Other", as the adapter sends it to Sirus', () => {
-  // Sirus declares the AIR extension, for background tasks, so this is the
-  // form claude-agent-acp builds for it: the marker of the free-text field is
-  // under `jetbrains.air`, and no other client is sent one.
   const request = askUserQuestionsToCreateRequest([
     { question: 'Which framework?', header: 'Framework', multiSelect: false, options: [{ label: 'React', description: 'ui' }, { label: 'Vue' }] },
   ] as Parameters<typeof askUserQuestionsToCreateRequest>[0], 'owner', 'tool-1', true);
@@ -665,11 +632,9 @@ test('a Claude question is asked with its custom answer folded into "Other", as 
 });
 
 describe('Session model', () => {
-  // There is no built-in model: with no vendor signed in a session has none.
   test('has no model before a vendor is signed in', () => {
     const session = new Session();
     expect(session.getModel()).toBe('');
-    // No level until one is chosen: the model runs at its own default.
     expect(session.getThinkingLevel()).toBeUndefined();
   });
 
@@ -682,16 +647,12 @@ describe('Session model', () => {
 
     expect(session.getThinkingLevel()).toBe('low');
     expect(session.getThinkingLevel('reviewer')).toBe('max');
-    // Read signed in: an empty session is not left on a vendor signed out.
     expect(asSignedIn(() => session.getParticipants())).toEqual([
       { name: 'sirus', model: 'gpt-5.6-luna', thinkingLevel: 'low' },
       { name: 'reviewer', model: 'claude-sonnet-5', thinkingLevel: 'max' },
     ]);
   });
 
-  // An agent added to a session starts at the level new sessions start at
-  // when it is added, in a session made before the setting changed or
-  // reopened from its file alike.
   test('starts an added agent at the thinking level new sessions start at, as it is then', async () => {
     const { openSettings } = await import('../../src/persistence/settings');
     const settings = openSettings();
@@ -769,7 +730,6 @@ describe('Session model', () => {
     await session.sendMessage({ role: 'user', content: [{ type: 'text', text: '@reviewer look' }] });
     expect(session.getContextUsage('reviewer')).toEqual({ tokens: 50, window: 400_000 });
     expect(session.getContextUsage('sirus')).toBeNull();
-    // Unnamed, the window is the selected agent's, which the status row shows.
     expect(session.getContextUsage()).toBeNull();
     session.selectParticipant('reviewer');
     expect(session.getContextUsage()).toEqual({ tokens: 50, window: 400_000 });
@@ -777,13 +737,10 @@ describe('Session model', () => {
     session.selectParticipant('sirus');
     await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Now you' }] });
     expect(session.getContextUsage()).toEqual({ tokens: 300, window: 200_000 });
-    // Nothing of it survives a restore: the gauge waits for the runtime.
     expect(Session.fromSnapshot(session.toSnapshot()).getContextUsage()).toBeNull();
   });
 
   test('a window smaller than one already seen for the model is the adapter’s placeholder', async () => {
-    // Claude's adapter says 200k until its first reply names the real window.
-    // A model of its own: what is learned about a model's window is kept.
     const model = 'test-window-model';
     let window = 200_000;
     bindScriptedRuntime(model, (_input, emit) => {
@@ -796,7 +753,6 @@ describe('Session model', () => {
       const session = new Session({ model });
       await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'First' }] });
       expect(session.getContextUsage()).toEqual({ tokens: 40_000, window: 1_000_000 });
-      // The next session on the model starts from what this one learned.
       const next = session.successor('Next');
       window = 200_000;
       await next.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Again' }] });
@@ -812,8 +768,6 @@ describe('Session model', () => {
       emit({ type: 'text', text: input.text === '/status' ? 'Status: ready' : 'Answer' });
     });
     try {
-      // Before any turn there is no conversation to fork: a fresh runtime of
-      // its own answers, and the participant's is left alone.
       const session = new Session({ model: testModel, directory });
       const cold = await session.runCommandAside('sirus', '/status', new AbortController().signal);
       expect(cold.text).toBe('Status: ready');
@@ -826,7 +780,6 @@ describe('Session model', () => {
       const checkpoints = session.getCheckpoints().length;
       const output = await session.runCommandAside('sirus', '/status', new AbortController().signal);
       expect(output.text).toBe('Status: ready');
-      // A fork of the participant's runtime, closed once it has answered.
       expect(binding.forks).toHaveLength(1);
       expect(binding.runtimes.at(-1)!.prompts.map(prompt => prompt.text)).toEqual(['/status']);
       expect(binding.runtimes.at(-1)!.disposed).toBe(true);
@@ -917,8 +870,6 @@ describe('Session model', () => {
   test('joins the tool server when a runtime first asks for its entry, and leaves it when deleted', async () => {
     bindScriptedRuntime(testModel, textTurn('Hello back'));
     const session = new Session({ id: 'tool-server-binding', name: 'Tools', model: testModel });
-    // A draft nobody sent to is dropped without being disposed, so nothing
-    // may hold on to it until then.
     await expect(sirusMcpServerEntry('tool-server-binding', 'sirus')).rejects.toThrow('not registered');
     await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Hello' }] });
     expect(await sirusMcpServerEntry('tool-server-binding', 'sirus')).toMatchObject({ name: 'sirus' });
@@ -934,7 +885,6 @@ describe('Session model', () => {
     expect(binding.starts).toHaveLength(1);
     expect(binding.runtimes[0].prompts.map(prompt => prompt.text)).toEqual(['First', 'Second']);
 
-    // A rewound session rebuilds the runtime and hands it what is left.
     const restored = Session.fromSnapshot(session.toSnapshot());
     await restored.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Third' }] });
     expect(binding.starts).toHaveLength(2);
@@ -956,7 +906,6 @@ describe('Session model', () => {
     let refuse!: (error: Error) => void;
     binding.runtimes[0].setThinkingLevel = () => new Promise((_, reject) => { refuse = reject; });
     session.setThinkingLevel('low');
-    // The runtime is lost, and the next turn replaces it, before the vendor answers.
     binding.runtimes[0].dispose();
     await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Second' }] });
     refuse(new Error('The vendor refused the level'));
@@ -984,7 +933,6 @@ describe('Session model', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
 
     expect(session.getAssistantVersion()).toBeGreaterThan(0);
-    // Timed from its start; the end is stamped when the turn is over.
     expect(session.getMessages().at(-1)).toEqual({
       seq: 1,
       role: 'assistant',
@@ -1025,7 +973,6 @@ describe('Session model', () => {
     ]);
   });
 
-  // A turn the vendor ended at a limit reads as finished unless it says so.
   test.each([
     ['max_tokens', 'The reply reached the model’s output limit and was cut off.'],
     ['max_turn_requests', 'The turn reached its limit of model requests and stopped.'],
@@ -1152,8 +1099,6 @@ describe('Session model', () => {
     session.queueMessage('second');
 
     expect(session.getQueuedMessages().map(item => item.text)).toEqual(['first', 'second']);
-    // The queue is not persisted: round-tripping a session with a message
-    // still queued restores none of it.
     expect(Session.fromSnapshot(session.toSnapshot()).getQueuedMessageCount()).toBe(0);
     expect(session.getQueuedMessageCount()).toBe(2);
   });
@@ -1176,7 +1121,6 @@ describe('Session model', () => {
     await untilPending();
     pending.shift()!();
     await first;
-    // The next prompt is on its way to the runtime once its checkpoint is taken.
     await untilPending();
     expect(prompts).toEqual(['first', 'second']);
     expect(session.getStatus()).toBe('working');
@@ -1190,7 +1134,6 @@ describe('Session model', () => {
     expect(session.getStatus()).toBe('idle');
   });
 
-  // Nothing needs to show the session for what was typed into it to run.
   test('runs a queued command itself, and a picker holds nothing up', async () => {
     let finish!: () => void;
     const gate = new Promise<void>(resolve => { finish = resolve; });
@@ -1212,8 +1155,6 @@ describe('Session model', () => {
       expect(session.getName()).toBe('Queued');
       expect(prompts).toEqual(['first', 'after rename']);
 
-      // A picker is asked of the user, and only reads the session: what is
-      // sent while it is open goes at once.
       submit(session, 'sirus', { text: '/login' });
       expect(pendingQuestions(session.getId())[0]).toMatchObject({ requester: { participant: 'sirus' }, prompt: { kind: 'menu', command: '/login' } });
       submit(session, 'sirus', { text: 'during login' });
@@ -1226,8 +1167,6 @@ describe('Session model', () => {
     }
   });
 
-  // Work for the user says how it failed, however it fails, in the
-  // conversation it answers in; being stopped is not a failure.
   test('work for the user that fails says why in its conversation', async () => {
     const session = new Session({ id: 'failing-work', name: 'Failing work' });
     const tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -1243,8 +1182,6 @@ describe('Session model', () => {
     expect(session.isActive()).toBe(false);
   });
 
-  // What is chosen in a picker opened mid-turn waits its turn as anything
-  // typed does, with the value it asks for, which never becomes its text.
   test('a value entered after a picker choice waits for the agent it is for', async () => {
     let finish!: () => void;
     const gate = new Promise<void>(resolve => { finish = resolve; });
@@ -1274,8 +1211,6 @@ describe('Session model', () => {
     }
   });
 
-  // A command queued for every agent holds each of them from the moment it
-  // is queued, not only once it runs: what is typed after it waits behind it.
   test('what is typed after a queued session-wide command waits behind it', async () => {
     let releasePeer!: () => void;
     const gate = new Promise<void>(resolve => { releasePeer = resolve; });
@@ -1341,9 +1276,6 @@ describe('Session model', () => {
     }
   });
 
-  // A queued prompt refused before it was accepted is parked until it is sent
-  // again or taken back, and what was queued behind it waits with it; neither
-  // holds up what is typed next.
   test('what is typed for an agent goes past a queued prompt that was refused, and what waits behind it', async () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), 'sirus-parked-file-'));
     let finish!: () => void;
@@ -1371,8 +1303,6 @@ describe('Session model', () => {
     }
   });
 
-  // What waits behind a refused prompt waits for every agent it is for: a
-  // tool boundary of another of them does not steer it in.
   test('a message for two agents waits behind one agent\'s refused prompt at the other\'s tool boundary', async () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), 'sirus-parked-steer-'));
     let finish!: () => void;
@@ -1415,9 +1345,6 @@ describe('Session model', () => {
     }
   });
 
-  // Ctrl+Enter sends the queue now, a prompt refused before it was accepted
-  // included, and what is typed with it goes behind what was queued first: a
-  // command in it waits for that turn, so what it asks is deferred.
   test('what is sent with Ctrl+Enter goes behind a queued prompt that was refused, sent again', async () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), 'sirus-parked-now-'));
     let finish!: () => void;
@@ -1469,7 +1396,6 @@ describe('Session model', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(first.cancel()).toBe(true);
     await expect(firstTurn).rejects.toThrow();
-    // the cancelled turn is followed by what was waiting behind it
     expect(first.getQueuedMessageCount()).toBe(0);
     expect(first.getMessages().filter(message => message.role === 'user').map(message => message.content))
       .toEqual([message.content, [{ type: 'text', text: 'after cancel' }]]);
@@ -1510,8 +1436,6 @@ describe('Session model', () => {
     let spawns = 0;
     bindScriptedRuntime(testModel, async (_input, emit, options) => {
       if (isWorker(options)) await gate;
-      // One worker per session, on that session's first turn; the report
-      // turns that follow spawn nothing.
       else if (spawns < sessions.length) {
         await sessions[spawns].subagentHostFor('sirus')!.spawn('background task', { context: 'fresh' }, { callId: `spawn-${spawns++}` });
       }
@@ -1529,8 +1453,6 @@ describe('Session model', () => {
     expect([firstWorker.status, secondWorker.status]).toEqual(['working', 'working']);
     expect(first.getActiveSubagentCount()).toBe(1);
 
-    // Escape stops the turn and nothing else: there is no turn left to stop
-    // here, and the workers keep working.
     expect(first.cancel()).toBe(false);
     await new Promise(resolve => setTimeout(resolve, 0));
     expect([firstWorker.status, secondWorker.status]).toEqual(['working', 'working']);
@@ -1541,7 +1463,6 @@ describe('Session model', () => {
     expect(first.getActiveSubagentCount()).toBe(0);
     await expect(first.cancelWorker(secondWorker.id)).rejects.toThrow('has no worker');
 
-    // Deleting the session stops what is left of it.
     await second.dispose();
     expect(secondWorker.status).toBe('cancelled');
     finish();
@@ -1564,8 +1485,6 @@ describe('Session model', () => {
       prompts.push(input.text);
       if (!spawned) {
         spawned = true;
-        // The vendor reports the SpawnAgent call as a block of the owner's
-        // entry; the run is tied to it, and the report lands on it.
         const call = { type: 'tool_call' as const, id: 'spawn', title: 'mcp__sirus__SpawnAgent', kind: 'other' as const, locations: [], content: [] };
         emit({ type: 'tool_call', call: { ...call, status: 'in_progress' } });
         await session.subagentHostFor('sirus')!.spawn('Rewrite the parser', { context: 'fresh' }, { callId: 'spawn' });
@@ -1585,18 +1504,14 @@ describe('Session model', () => {
       await until(() => prompts.length === 2 && session.getStatus() === 'idle', 'the report turn');
       expect(worker.status).toBe('done');
       expect(worker.reported).toBe(true);
-      // The owner hears it the way it hears any other participant.
       expect(prompts[1]).toStartWith(`Subagent ${worker.id} done`);
       expect(prompts[1]).toContain(`Subagent ${worker.id} done`);
       expect(prompts[1]).toContain('I rewrote the parser.');
-      // How to continue a worker is the tools' to say; a report that says it
-      // gets finished workers sent follow-ups.
       expect(prompts[1]).not.toContain('SendMessage');
 
       const report = session.getMessages().find(entry => entry.hidden && textOf(entry).includes(worker.id));
       expect(report).toMatchObject({ role: 'user', to: ['sirus'], hidden: true });
       expect(textOf(report!)).toContain('Final message:');
-      // The user reads the report under the call that started the worker.
       const call = session.getMessages().flatMap(entry => entry.content)
         .find(block => block.type === 'tool_call' && block.id === worker.callId);
       expect(call).toMatchObject({ type: 'tool_call', output: textOf(report!) });
@@ -1701,7 +1616,6 @@ describe('Session model', () => {
 
   test('a worker still being set up counts as working, and deleting the session stops it', async () => {
     bindScriptedRuntime(testModel, textTurn('Done'));
-    // Never created: the worktree is stubbed out below.
     const directory = path.join(os.tmpdir(), `sirus-spawn-setup-${process.pid}`);
     let cut!: () => void;
     const create = spyOn(worktree, 'createWorktree')
@@ -1713,7 +1627,6 @@ describe('Session model', () => {
     try {
       const spawn = session.subagentHostFor('sirus')!.spawn('Background task', { isolation: 'worktree' }, { callId: 'spawn' });
       await until(() => create.mock.calls.length === 1, 'the spawn to ask for a worktree');
-      // The run does not exist yet, but its worker starts from this record.
       expect(session.getActiveSubagentCount()).toBe(1);
 
       const disposed = session.dispose();
@@ -1746,7 +1659,6 @@ describe('Session model', () => {
     try {
       await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Delegate it' }] });
       const [worker] = session.getWorkers();
-      // What a canceller of the working run would wait on.
       const completion = new WeakRef(subagentDone(worker));
       release();
       await until(() => worker.status === 'done' && session.getStatus() === 'idle', 'the worker and its report');
@@ -1786,7 +1698,6 @@ describe('Session model', () => {
 
       await session.messageWorker(worker.id, 'Use the new API instead');
       expect(steered).toEqual(['Use the new API instead']);
-      // What was sent is part of the worker's own record.
       expect(worker.transcript.at(-1)).toMatchObject({
         role: 'user',
         content: [{ type: 'text', text: 'Use the new API instead' }],
@@ -1829,12 +1740,10 @@ describe('Session model', () => {
       const [worker] = session.getWorkers();
       expect(worker.status).toBe('working');
 
-      // The snapshot is taken while it works, as quitting would.
       const snapshot = session.toSnapshot();
       expect(snapshot.workers).toHaveLength(1);
       expect(snapshot.workers?.[0]).toMatchObject({ id: worker.id, owner: 'sirus', status: 'working', reported: false });
 
-      // The process that ran it is gone before the record is read back.
       release();
       await session.dispose();
       restored = Session.fromSnapshot(snapshot);
@@ -1846,7 +1755,6 @@ describe('Session model', () => {
         error: 'Sirus quit while it was working',
       });
       expect(restoredWorker.finishedAt).toBeNumber();
-      // Nothing restarts and nothing is prompted on restore.
       expect(restored.getStatus()).toBe('idle');
       expect(prompts).toHaveLength(1);
 
@@ -1855,8 +1763,6 @@ describe('Session model', () => {
       const entries = restored.getMessages();
       const report = entries.findIndex(entry => entry.hidden && textOf(entry).includes(worker.id));
       const question = entries.findIndex(entry => entry.role === 'user' && textOf(entry) === 'What happened?');
-      // The report is in the record the fresh runtime is seeded with, ahead
-      // of the prompt, rather than a turn of its own.
       expect(report).toBeGreaterThan(-1);
       expect(report).toBeLessThan(question);
       expect(entries[report].hidden).toBe(true);
@@ -1928,14 +1834,10 @@ describe('Session model', () => {
       expect(binding.forks[0]).toMatchObject({ model: testModel, directory: session.getDirectory() });
       expect(binding.forks[0].systemPrompt).toContain('You are a Sirus subagent');
       await until(() => workerPrompts.length === 1, 'the worker’s first prompt');
-      // A fork keeps the system prompt of the session it came from, so the
-      // contract opens the first prompt instead.
       expect(workerPrompts[0]).toStartWith('You are now a Sirus subagent, forked from the conversation above');
       expect(workerPrompts[0]).toContain('end with a final message addressed to the agent that spawned you');
       expect(workerPrompts[0]).toEndWith('Your task:\nCarry on from here');
-      // The conversation itself is already in the forked session.
       expect(workerPrompts[0]).not.toContain('Earlier conversation');
-      // Keep the inherited record too, in case the fork's process is lost.
       expect(textOf(worker.transcript[0])).toContain('Earlier conversation');
       expect(textOf(worker.transcript[0])).toContain('Delegate it');
     } finally {
@@ -1963,7 +1865,6 @@ describe('Session model', () => {
       expect(workerPrompts[0]).toStartWith('Earlier conversation of the agent that spawned you, for context:');
       expect(workerPrompts[0]).toContain('The parser is in src/parser.ts');
       expect(workerPrompts[0]).toEndWith('Carry on from here');
-      // A fresh worker has a system prompt of its own; the contract is there.
       expect(workerPrompts[0]).not.toContain('You are now a Sirus subagent');
     } finally {
       release();
@@ -2014,7 +1915,6 @@ describe('Session model', () => {
     expect(runtimeSignal?.aborted).toBe(true);
     expect(session.getStatus()).toBe('idle');
     expect(session.getTurnsEnded('sirus').outcome).toBe('cancelled');
-    // What it wrote before it was cut short stays in the record, and nothing more.
     expect(session.getMessages()).toEqual([
       { seq: 0, role: 'user', to: ['sirus'], content: [{ type: 'text', text: 'Start' }] },
       {
@@ -2065,7 +1965,6 @@ describe('Session model', () => {
       releaseCapture();
       await until(() => session.getStatus() === 'idle', 'the report turn to end');
       expect(prompts).toEqual(['Delegate it']);
-      // The owner was never prompted, so it has no second turn to announce.
       expect(session.getTurnsEnded('sirus').count).toBe(1);
     } finally {
       releaseWorker();
@@ -2079,9 +1978,6 @@ describe('Session model', () => {
     const previousKey = process.env.OPENAI_SECRET;
     process.env.OPENAI_SECRET = 'sk-proj-starting-0000';
     const startSignals: (AbortSignal | undefined)[] = [];
-    // An adapter that does not finish starting: it stops when told to, and
-    // gives up by itself after a while, so a start nobody can stop still
-    // ends the test.
     const start = spyOn(acp, 'startAcpRuntime').mockImplementation(options => {
       const signal = options.signal;
       startSignals.push(signal);
@@ -2130,7 +2026,6 @@ describe('Session model', () => {
     expect(binding.starts[0].directory).toBe(process.cwd());
     expect(binding.runtimes[0].prompts.map(prompt => prompt.text))
       .toEqual(['@Reviewer inspect this', '@reviewer check it again']);
-    // The prompt stays as typed; the runtime read it without the model.
     expect(session.getMessages()[0]).toEqual({
       seq: 0,
       role: 'user',
@@ -2161,12 +2056,9 @@ describe('Session model', () => {
       '',
       '@reviewer review the diff, then ask @sirus to fix it',
     ].join('\n'));
-    // The new participant knows its own name, and the record keeps the
-    // prompt as the user typed it and the chat shows it.
     expect(reviewer.runtimes[0].prompts[0].text).toBe('@reviewer review the diff, then ask @sirus to fix it');
     expect(textOf(session.getMessages()[0])).toBe('@reviewer test-session-model review the diff, then ask @sirus to fix it');
 
-    // Once it exists, a prompt naming it introduces nobody.
     await session.sendMessage({ role: 'user', content: [{ type: 'text', text: '@sirus @reviewer compare notes' }] });
     expect(sirus.runtimes[0].prompts[1].text).toBe('@sirus @reviewer compare notes');
   });
@@ -2223,8 +2115,6 @@ describe('Session model', () => {
       content: [{ type: 'text', text: '@first test-session-model @second test-second-session-model @FIRST compare' }],
       creationModels: [{ start: 6, end: 25 }, { start: 33, end: 59 }],
     });
-    // The second reply began first, so a first reply that arrives later
-    // takes its place below it rather than pushing it down.
     expect(session.getMessages().slice(1).map(message => [message.participant, message.content[0]]))
       .toEqual([
         ['second', { type: 'text', text: 'second response' }],
@@ -2384,11 +2274,8 @@ describe('Session model', () => {
         sirusCalls++;
         emit({ type: 'text', text: sirusCalls === 1 ? '@reviewer please review this.' : 'Thanks, review complete.' });
       } else if (model === secondTestModel) {
-        // Sirus can be invoked again for a genuine back-and-forth while the
-        // verifier runs alongside it in the same next round.
         emit({ type: 'text', text: '@sirus has the context. @verifier please verify.' });
       } else {
-        // A peer can add another independently addressable participant.
         emit({ type: 'text', text: 'Verified. @new-agent test-session-model join us.' });
       }
     };
@@ -2407,14 +2294,12 @@ describe('Session model', () => {
     expect(calls.map(call => call.model))
       .toEqual([testModel, secondTestModel, testModel, thirdTestModel, testModel]);
     expect(calls[0].text).toBe('Start the review');
-    // A mentioned participant gets the sender's whole message, attributed.
     expect(calls[1].text).toBe('@sirus wrote:\n@reviewer please review this.');
     expect(calls[2].text).toBe('@reviewer wrote:\n@sirus has the context. @verifier please verify.');
     expect(calls[3].text).toBe('@reviewer wrote:\n@sirus has the context. @verifier please verify.');
     expect(calls[4].text).toBe('@verifier wrote:\nVerified. @new-agent join us.');
     const responses = session.getMessages().filter(message => message.role === 'assistant');
     expect(responses.map(message => message.participant)).toEqual(['sirus', 'reviewer', 'sirus', 'verifier', 'new-agent']);
-    // Delivery is recorded on the entry, so a restore puts it back where it went.
     expect(responses[0].to).toEqual(['reviewer']);
     expect(responses[1].to).toEqual(['sirus', 'verifier']);
     expect(responses[2].to).toBeUndefined();
@@ -2445,7 +2330,6 @@ describe('Session model', () => {
       expect(reviewer.starts[0].permissionMode).toBe('ask');
       expect(reviewer.starts[0].directory).toBe(session.getDirectory());
       expect(reviewer.runtimes[0].prompts[0].text).toBe('@sirus wrote:\n@Reviewer Review src/example.ts. @reviewer Check the tests too.');
-      // Kept as the agent wrote it; only the runtime's prompt drops the model.
       expect(session.getMessages('Reviewer').map(textOf)).toEqual([
         `@Reviewer ${secondTestModel} Review src/example.ts. @reviewer Check the tests too.`,
         '@sirus The change passes review. Finish the task.',
@@ -2553,7 +2437,6 @@ describe('Session model', () => {
       releaseVerifier();
       releaseReviewer();
       await turn;
-      // The verifier was released first, so its reply came first.
       expect(session.getMessages().filter(message => message.role === 'assistant')
         .map(message => message.participant)).toEqual(['sirus', 'verifier', 'reviewer']);
     } finally { releaseVerifier(); releaseReviewer(); await turn; await session.dispose(); }
@@ -2564,7 +2447,6 @@ describe('Session model', () => {
     const session = new Session({ name: 'Team', model: 'gpt-5.6-luna' });
     session.addParticipant('reviewer', testModel);
 
-    // Signed in: an empty session is not left on a model of a vendor signed out.
     const restored = asSignedIn(() => Session.fromSnapshot(session.toSnapshot()));
 
     expect(asSignedIn(() => restored.getParticipants())).toEqual([
@@ -2582,8 +2464,6 @@ describe('Session model', () => {
 
     const restored = Session.fromSnapshot(session.toSnapshot());
     await restored.sendMessage({ role: 'user', content: [{ type: 'text', text: '@reviewer again' }] });
-    // The reviewer's new runtime is reseeded with what reached the reviewer
-    // and nothing the user said only to sirus.
     expect(reviewer.runtimes[1].prompts[0].text).toBe([
       'Earlier conversation, for context:',
       '@sirus: @reviewer over to you',
@@ -2738,7 +2618,6 @@ describe('session-owned workers', () => {
       const [firstWorker] = first.getWorkers();
       const [secondWorker] = second.getWorkers();
       expect(first.getStatus()).toBe('idle');
-      // The session's fixed subagent model wins over the owner's model.
       expect(firstWorker).toMatchObject({ model: secondTestModel, sessionId: 'owned-first' });
       expect(first.getWorkers().map(run => run.id)).toEqual([firstWorker.id]);
 
@@ -2747,7 +2626,6 @@ describe('session-owned workers', () => {
       expect(secondWorker.status).toBe('working');
       expect(listAllSubagents()).toContain(secondWorker);
 
-      // A deleted session takes its own worker with it and leaves the other.
       await first.dispose();
       expect(listAllSubagents()).not.toContain(firstWorker);
       expect(listAllSubagents()).toContain(secondWorker);
@@ -2759,8 +2637,6 @@ describe('session-owned workers', () => {
   });
 });
 
-// A worker's notice is its own, whatever it is called: one named like a
-// participant does not put it on that participant's tab.
 test('a worker named like a participant keeps its notices to itself', async () => {
   const binding = bindScriptedRuntime(testModel, textTurn('Done'));
   const session = new Session({ id: 'worker-notice', name: 'Worker notice', model: testModel });
@@ -2768,7 +2644,6 @@ test('a worker named like a participant keeps its notices to itself', async () =
   try {
     await session.subagentHostFor('sirus')!.spawn('Work', { name: 'peer', runInBackground: false }, { callId: 'spawn' });
     const [worker] = session.getWorkers();
-    // Between turns, as a vendor says something of its own accord.
     const notice = { type: 'notice' as const, severity: 'warning', title: 'Worker trouble' };
     binding.starts.find(isWorker)!.onUpdate(notice);
     expect(session.getNotice()).toEqual({ agents: [{ subagent: worker!.id }], notice });
@@ -2840,8 +2715,6 @@ test('a restored worker reopens its native session and snapshots its replacement
     expect(resumed.prompts[0]!.text).toBe('Continue from the tool results');
     expect(reopened.toSnapshot().workers![0]!.nativeSession).toEqual(saved.nativeSession);
 
-    // A reset invalidates the saved ref even though the run still holds the
-    // original restored record. The next continuation must use the recap.
     const worker = reopened.getWorkers()[0]!;
     worker.worker!.resetRuntime();
     expect(reopened.toSnapshot().workers![0]!.nativeSession).toBeUndefined();
@@ -2911,7 +2784,6 @@ test('a foreground worker its owner stops waiting for carries on in the backgrou
   session = new Session({ id: 'foreground-left', name: 'Foreground left', model: testModel });
   const host = session.subagentHostFor('sirus')!;
   try {
-    // Esc stops the owner's turn while it waits in its SpawnAgent call.
     const turn = session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Delegate it' }] });
     await until(() => gates.has('Slow task'), 'the worker to start');
     session.cancel();
@@ -2925,8 +2797,6 @@ test('a foreground worker its owner stops waiting for carries on in the backgrou
     expect(ownerPrompts[1]).toStartWith(`Subagent ${cancelled.id} done`);
     expect(ownerPrompts[1]).toContain('Finished: Slow task');
 
-    // A wait that would outlast the vendor's patience with a tool call
-    // returns before it gives up, and the run reports the same way.
     jest.useFakeTimers();
     let result: Record<string, unknown>;
     try {
@@ -2990,13 +2860,11 @@ test('time inside a running tool call is not silence to the worker watchdog', as
     await session.subagentHostFor('sirus')!.spawn('Run the suite', {}, { callId: 'spawn' });
     const [run] = session.getWorkers();
     await until(() => run.content.some(block => block.type === 'tool_call'), 'the command to start');
-    // Twenty minutes into the command, the worker is busy, not hung.
     setSystemTime(new Date(Date.now() + 20 * 60_000));
     expect(run.worker!.quietFor).toBe(0);
     setSystemTime();
     finishCall();
     await until(() => run.content.some(block => block.type === 'tool_call' && block.status === 'completed'), 'the command to end');
-    // Once nothing is running, silence counts again.
     setSystemTime(new Date(Date.now() + 16 * 60_000));
     expect(run.worker!.quietFor).toBeGreaterThanOrEqual(15 * 60_000);
   } finally {
@@ -3139,9 +3007,6 @@ test.each([
   } finally { await session.dispose(); }
 });
 
-// An ACP adapter that opens a session and answers every prompt with the
-// JSON-RPC error its launch environment carries, or with a reply once
-// `ANSWER_AFTER` processes have failed (counted in `COUNT_FILE`).
 const failingAdapter = `
   import { createInterface } from 'node:readline';
   import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -3173,11 +3038,6 @@ function failingLaunch(error: RequestError, env: Record<string, string> = {}) {
   }));
 }
 
-// Each error is built as the adapter builds it: claude-agent-acp's
-// `internalErrorForClient(errorKindData(kind), result)` for a non-AIR client,
-// its bare internal error when the Claude CLI dies under it, codex-acp's
-// `createTurnErrorData` and its process-exit code. The adapter's category
-// decides; without one the words do, and unrecognised words are shown as sent.
 test.each([
   ['claude', 'overloaded', RequestError.internalError({ errorKind: 'overloaded' }, 'API Error: Repeated 529 Overloaded errors'),
     'failed', 'API Error: Repeated 529 Overloaded errors'],
@@ -3229,8 +3089,6 @@ test.each([
   }
 });
 
-// Outside a turn (a steer, a mode change, a fork) the error is shown as it
-// is, so one the adapter sent without words of its own keeps its name.
 test('a request an adapter failed without words of its own keeps the error\'s standard name', async () => {
   const { vendorError } = await import('../../src/agent_runtime/runtime/errors');
   for (const error of [RequestError.internalError(), RequestError.authRequired()]) {
@@ -3385,9 +3243,6 @@ test('steering records the injection boundary before the runtime streams its con
   }
 });
 
-// A line that starts with a slash is a command to whoever reads it, which a
-// running turn cannot take: it waits for the turn to end, and so does what
-// was queued behind it. Nothing else about a line holds it back.
 test('a queued slash line blocks later text at a tool boundary, and both go when the turn ends', async () => {
   let emit!: (update: RuntimeUpdate) => void;
   let finish!: () => void;
@@ -3671,7 +3526,6 @@ test('limit errors preserve structured reset times without copying debug credent
   const previousDirectory = process.env.SIRUS_DATA_DIR;
   process.env.SIRUS_DATA_DIR = mkdtempSync(path.join(os.tmpdir(), 'sirus-limit-'));
   try {
-    // Only a model the other vendor listed is offered, since that is all /model takes.
     expect(turnFailure(new Error('Rate limit exceeded'), 'gpt', 'sirus').message).toContain('To use Claude instead, sign in with /login.');
     rememberListedModels('claude', [{ id: 'sonnet', description: '' }]);
     claudeSources.mockReturnValue([{ id: 'active', kind: 'subscription', profile: 'default' }]);
@@ -3723,8 +3577,7 @@ test.each(['initialize', 'session/new'])('cancelling ACP startup terminates an a
     pid = Number(readFileSync(pidFile, 'utf8'));
     controller.abort(new Error('Draft closed'));
     expect(await opening).toMatchObject({ message: 'Draft closed' });
-    // The runtime allows two seconds before SIGKILL; leave time for the
-    // forced exit and for the operating system to reap the process.
+    // Runtime waits 2s before SIGKILL; allow time for forced exit and reaping.
     await until(() => {
       try { process.kill(pid!, 0); return false; }
       catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH'; }
@@ -3783,8 +3636,6 @@ describe('native participant sessions', () => {
       expect(native.sessionId).toBe(binding.runtimes[0].sessionId);
       await original.dispose();
       restored = Session.fromSnapshot(snapshot);
-      // Switching away from a restored chat releases draft warmup resources,
-      // but must retain the session that has not been reopened yet.
       restored.releaseWarmup();
       expect(restored.toSnapshot().participants[0].nativeSession).toEqual(native);
       await restored.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Recall it' }] });
@@ -3802,9 +3653,6 @@ describe('native participant sessions', () => {
     }
   });
 
-  // /memory on and off change nothing a runtime has baked in: the memory
-  // instructions are always there, and the tool server gates the tools on
-  // every request. Flipping it costs no agent its conversation.
   test('turning memory off and on keeps every agent on its native session', async () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), 'sirus-native-memory-'));
     const previousHome = process.env.CODEX_HOME;
@@ -3825,7 +3673,6 @@ describe('native participant sessions', () => {
       await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Second' }] });
       expect(binding.starts).toHaveLength(1);
       expect(binding.runtimes[0].prompts.map(prompt => prompt.text)).toEqual(['First', 'Second']);
-      // Reopened after the switch goes back, it resumes the same conversation.
       const snapshot = session.toSnapshot();
       await session.dispose();
       await memory(session, memoryWas ? 'on' : 'off');
@@ -3940,8 +3787,6 @@ describe('native participant sessions', () => {
         }));
       }
 
-      // The configured preference still puts the rejected credential first.
-      // Restoring must use the saved backup directly, without failing again.
       const snapshot = original.toSnapshot();
       await original.dispose();
       restored = Session.fromSnapshot(snapshot);

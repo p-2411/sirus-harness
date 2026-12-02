@@ -8,8 +8,6 @@ import {
   resetFocusState,
 } from '../terminal/window-focus';
 
-// Asks the terminal to report window focus for as long as the app runs and
-// keeps the answer where notifications can read it. Mount once, at the top.
 export function useTerminalFocus() {
   const { stdout } = useStdout();
 

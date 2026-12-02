@@ -11,8 +11,6 @@ import { MODELS, rememberListedModels } from '../../src/agent_runtime/providers/
 import type { EmbeddingProvider } from '../../src/memory/embeddings';
 import { signInToVendors } from '../support/runtime';
 
-// The local embedding model is a download the memory tools do not need for
-// these tests: the store only asks for a vector of the declared size.
 class TestEmbeddingProvider implements EmbeddingProvider {
   readonly model = 'test-embedding-v1';
   readonly dimensions = 3;
@@ -90,7 +88,6 @@ beforeEach(() => {
   registerToolSession(SESSION, {
     directory: testDirectory,
     memoryEnabled: () => memoryOn,
-    // Only sirus may delegate here; any other participant has no host.
     hostFor: participant => participant === 'sirus' ? stubHost : null,
   });
 });
@@ -105,7 +102,6 @@ afterEach(() => {
 
 afterAll(() => {
   stopSirusMcpServer();
-  // Idempotent: the app's shutdown may run it after a test already has.
   stopSirusMcpServer();
 });
 
@@ -160,8 +156,6 @@ test('aborted foreground delivery requeues a result that already completed', asy
   expect(reports).toBe(1);
 });
 
-// The MCP client as a runtime would be configured: the entry's URL and
-// headers, with the token or the requester header overridden to test refusal.
 async function connect(
   requester: string,
   override: { token?: string; requester?: string | null } = {},
@@ -221,7 +215,6 @@ describe('tool registry', () => {
     expect(spawn?.args.prompt).toEqual(expect.objectContaining({ type: 'string' }));
     expect(spawn?.args.context).toEqual(expect.objectContaining({ type: 'string', enum: ['fresh', 'owner'], default: 'fresh' }));
     expect(spawn?.description).toContain('/model subagent');
-    // The owner is told what it gets back: an id, not a finished result.
     expect(spawn?.description).toContain('return immediately');
     expect(spawn?.description).toContain('starting a turn if idle');
     for (const name of AGENT_TOOLS) {
@@ -237,8 +230,6 @@ describe('tool registry', () => {
     expect(Object.keys(findTool('ListAgents')?.args ?? {})).toEqual([]);
   });
 
-  // A runtime reads the tool list once, so nothing that can change while it
-  // runs may decide what is listed: only the audience does.
   test('a subagent audience sees no agent tools, and the memory switch hides nothing', () => {
     const availableTools = (audience = {}) => visibleTools(toolRegistry, audience);
     expect(availableTools().map(tool => tool.name)).toEqual([...MEMORY_TOOLS, ...AGENT_TOOLS]);
@@ -258,7 +249,6 @@ describe('Sirus MCP server', () => {
       expect(await toolNames(participant)).toEqual([...MEMORY_TOOLS, ...AGENT_TOOLS]);
       expect(await toolNames(worker)).toEqual(MEMORY_TOOLS);
 
-      // An argument with a default is the one kind a caller may leave out.
       const spawn = (await participant.listTools()).tools.find(tool => tool.name === 'SpawnAgent');
       expect(spawn?.inputSchema).toEqual({
         type: 'object',
@@ -386,18 +376,12 @@ describe('Sirus MCP server', () => {
   });
 
   test('a wrong token or a missing requester is refused before any tool runs', async () => {
-    // The client surfaces the status as the error's code and the body as
-    // its message.
     await expect(connect('sirus', { token: 'not-the-token' })).rejects.toMatchObject({ code: 401 });
     await expect(connect('sirus', { token: 'not-the-token' })).rejects.toThrow('Unauthorized');
     await expect(connect('sirus', { requester: null })).rejects.toMatchObject({ code: 400 });
     await expect(connect('sirus', { requester: null })).rejects.toThrow('X-Sirus-Requester');
   });
 
-  // Claude Code and Codex read a server's tools once, when the runtime
-  // starts, and this server never tells them the list changed. So a runtime
-  // started with memory off must already hold the memory tools for /memory on
-  // to reach it: the switch is enforced call by call, never by the listing.
   test('memory off keeps the memory tools listed and refuses their calls until /memory on', async () => {
     const { executeCommand } = await import('../../src/commands/registry');
     const { Session } = await import('../../src/agent_runtime/session');
@@ -405,7 +389,6 @@ describe('Sirus MCP server', () => {
     const session = new Session({ directory: testDirectory });
     const memory = (mode: string) =>
       executeCommand('memory', [mode], { confirm: async () => false, session, signal: new AbortController().signal, notify() {} });
-    // The switch as the app reads it, not the test's own flag.
     registerToolSession(SESSION, { directory: testDirectory, memoryEnabled: isMemoryAccessEnabled, hostFor: () => null });
     setMemoryAccessEnabled(false);
     const client = await connect('sirus');
@@ -472,7 +455,6 @@ describe('Sirus MCP server', () => {
 
 test('SpawnAgent lists only vendor models and enriches known ones with profiles', async () => {
   const client = await connect('sirus');
-  // Signed in to both vendors: SpawnAgent offers only models that can run.
   const signOut = signInToVendors();
   try {
     rememberListedModels('gpt', [{ id: 'gpt-future-test', description: 'Vendor description for a new model.' }]);
@@ -536,7 +518,6 @@ test('WaitAgent and SendMessage validate names, timeouts and interrupt flags at 
     expect((await call(client, 'WaitAgent', { ids: [], timeoutMs: 0 })).isError).toBe(true);
     expect((await call(client, 'WaitAgent', { ids: ['run-1'], timeoutMs: -1 })).isError).toBe(true);
     expect((await call(client, 'WaitAgent', { ids: ['run-1'], timeoutMs: 0 })).isError).toBe(false);
-    // Longer than the vendors wait on a tool call: cut to the limit, not refused.
     expect((await call(client, 'WaitAgent', { ids: ['run-1'], timeoutMs: 600000 })).isError).toBe(false);
     expect(findTool('WaitAgent')?.args.timeoutMs).toMatchObject({ maximum: 270000 });
     expect((await call(client, 'SendMessage', { to: 'run-1', message: 'Next', interrupt: 'yes' })).isError).toBe(true);
@@ -547,10 +528,6 @@ test('WaitAgent and SendMessage validate names, timeouts and interrupt flags at 
   }
 });
 
-// A worker's report lists the memories it changed, read off its calls as each
-// vendor reports them: Claude under `mcp__sirus__…` with the arguments as
-// they are, codex-acp as an execute call under `mcp.sirus.…` with them
-// wrapped in the server and the tool's name.
 test('a worker report lists memory saves and deletions from either vendor', async () => {
   const { summarizeChanges } = await import('../../src/agent_runtime/tools/subagents/report');
   const { toolCallBlockFrom } = await import('../../src/agent_runtime/runtime/runtime');

@@ -27,10 +27,6 @@ import {
 } from './atomicJson';
 import { claimSession, foreignOwner, forgetSession, ownerUnknown, releaseSession, type SessionOwner, type UnknownOwner } from './sessionOwners';
 
-// Each session file holds one conversation graph, validated on the way in and
-// normalised to one shape. Storage knows the snapshot record, never the
-// `Session` class — the type imports above are erased at build time.
-
 const textBlockSchema = z.object({
   type: z.literal('text'),
   text: z.string(),
@@ -63,8 +59,6 @@ const noticeBlockSchema = z.object({
   description: z.string().optional(),
 });
 
-// Future block kinds can be left out without losing the rest of a record.
-// Known kinds still go through their schemas so malformed data is rejected.
 function knownBlocks(value: unknown, types: ReadonlySet<string>): unknown {
   if (!Array.isArray(value)) return value;
   return value.filter(block => !block || typeof block !== 'object'
@@ -93,8 +87,6 @@ const toolCallBlockSchema = z.object({
   outcome: z.enum(TOOL_CALL_OUTCOMES).optional(),
 });
 
-// Files written before the runtimes ran the tools: a call Sirus made and the
-// result it recorded, as two blocks.
 const legacyToolCallBlockSchema = z.object({
   type: z.literal('tool_call'),
   id: z.string(),
@@ -126,8 +118,6 @@ type StoredBlock = z.infer<typeof blockSchema>;
 const messageSchema = z.object({
   role: z.enum(['user', 'assistant']),
   content: z.preprocess(value => knownBlocks(value, blockTypes), z.array(blockSchema)),
-  // Absent in files written before per-participant transcripts: the entry's
-  // position stands in for its seq.
   seq: z.number().int().nonnegative().optional(),
   participant: z.string().min(1).optional(),
   to: z.array(z.string().min(1)).optional(),
@@ -142,16 +132,10 @@ const messageSchema = z.object({
   shownIn: z.string().min(1).optional(),
   startedAt: z.number().optional(),
   finishedAt: z.number().optional(),
-  // A compaction summary written by Sirus itself, before the runtimes
-  // compacted their own conversations. It becomes a boundary with the
-  // summary text; the token figures it carried are gone with the gauge.
   compaction: z.object({}).passthrough().optional(),
-  // What the turn used. The old transports wrote another shape under the
-  // same name, per message and without a total; that one is not kept.
   usage: z.unknown().optional(),
 });
 
-// A Codex turn of several model calls has a total and no breakdown.
 const turnUsageSchema = z.object({
   totalTokens: z.number().nonnegative(),
   inputTokens: z.number().nonnegative().optional(),
@@ -178,10 +162,6 @@ const participantSchema = z.object({
   thinkingLevel: z.enum(THINKING_LEVELS).optional(),
 });
 
-// One delegated run of the session, kept so its record survives a restart:
-// where it worked, what it produced, and whether its owner ever heard about
-// it. `content` is not stored — it is the content array of the transcript's
-// assistant entry, and restoring points at that.
 const workerSchema = z.object({
   nativeSession: nativeSessionSchema.optional(),
   id: z.string().min(1),
@@ -206,7 +186,6 @@ const workerSchema = z.object({
   status: z.enum(SUBAGENT_STATUSES),
   startedAt: z.number(),
   finishedAt: z.number().nullable(),
-  // Absent in files written before the strip ordered runs by freshness.
   updatedAt: z.number().optional(),
   transcript: z.array(messageSchema),
   finalMessage: z.string().nullable(),
@@ -219,8 +198,6 @@ const workerSchema = z.object({
 
 const checkpointSchema = z.object({
   id: z.string().refine(isCheckpointId),
-  // `messageIndex` is the name files carried before entries had seqs; the
-  // two numbers meant the same thing then.
   seq: z.number().int().nonnegative().optional(),
   messageIndex: z.number().int().nonnegative().optional(),
   summary: z.string(),
@@ -239,9 +216,6 @@ const sessionSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   directory: z.string().min(1).optional(),
-  // `model` is the original single-participant shape. The other two fields
-  // are the multi-participant shape; accepting both keeps existing installs
-  // readable without a destructive migration.
   model: z.string().min(1).optional(),
   participants: z.array(participantSchema).min(1).optional(),
   defaultModel: participantSchema.optional(),
@@ -249,17 +223,10 @@ const sessionSchema = z.object({
   inputContent: z.string().optional(),
   selectedParticipant: z.string().optional(),
   participantDrafts: z.record(z.string(), z.string()).optional(),
-  // Unknown values fail the parse of that session; an absent one means the
-  // default (auto approve).
   permissionMode: z.enum(PERMISSION_MODES).optional(),
   subagentModel: z.string().min(1).optional(),
-  // Every worker the session's participants spawned; absent for a session
-  // that never delegated and in files written before workers were kept.
   workers: z.array(workerSchema).optional(),
-  // Directory snapshots taken before each turn; absent before checkpoints
-  // existed and for sessions that never had one.
   checkpoints: z.array(checkpointSchema).optional(),
-  // When the history last changed; absent in older files.
   updatedAt: z.number().optional(),
   conversationStartedAt: z.number().optional(),
   lastResponseFinishedAt: z.number().nullable().optional(),
@@ -270,10 +237,6 @@ const sessionSchema = z.object({
   { message: 'Session must contain a model or participant list' },
 );
 
-// The single file every session was kept in before each had its own, read
-// only to migrate it. Each session in it is validated on its own, so one this
-// build cannot read, say one a newer build wrote with a status this one does
-// not know, costs that session alone.
 const sessionFileSchema = z.object({
   version: z.literal(1),
   selectedSessionId: z.string().nullable(),
@@ -283,11 +246,8 @@ const sessionFileSchema = z.object({
 type StoredSession = z.infer<typeof sessionSchema>;
 type StoredMessage = z.infer<typeof messageSchema>;
 
-// The name the single participant of a pre-multi-agent session has always
-// had: the default participant's.
 const LEGACY_PARTICIPANT_NAME = DEFAULT_PARTICIPANT;
 
-// A snapshot with the revision its file had when it was read.
 export interface LoadedSnapshot {
   snapshot: SessionSnapshot;
   revision: string;
@@ -295,28 +255,17 @@ export interface LoadedSnapshot {
 
 export interface PersistedSessionSnapshots {
   snapshots: SessionSnapshot[];
-  // The session files this build could not make a session of.
   damaged: DamagedSessionFile[];
-  // The revision each snapshot's file had when it was read, by session id.
   revisions: ReadonlyMap<string, string>;
   selectedSessionId: string | null;
   notices?: string[];
 }
 
-// Why a session cannot be opened: its file, in full, and what went wrong with
-// it, in plain words.
 export interface SessionFileProblem {
   file: string;
   reason: string;
 }
 
-// A saved session as a list of sessions shows it: what its file says of it,
-// and the revision it was read at. A window builds a whole `Session` only for
-// the sessions it owns and for the one it shows read-only, so every other
-// session in the sidebar and the resume picker is only this. The reads are
-// named as `Session` names them, so a list holds either. One whose file this
-// build could not make a session of is listed under what could be told of it,
-// with why it cannot be opened (`getProblem`).
 export class SavedSession {
   private readonly id: string;
   private readonly name: string;
@@ -336,9 +285,6 @@ export class SavedSession {
     this.remote = snapshot.remote ?? false;
   }
 
-  // Listed by its name where the file still says it, else by the file's, and
-  // in its project where the file says which: one it does not say is in none,
-  // rather than taken to be the one Sirus was started in.
   static damaged(file: DamagedSessionFile): SavedSession {
     return new SavedSession({
       id: file.id,
@@ -352,9 +298,7 @@ export class SavedSession {
   getName(): string { return this.name; }
   getDirectory(): string { return this.directory; }
   getLastActivity(): number { return this.updatedAt; }
-  // /rc was on when the session was saved.
   isRemote(): boolean { return this.remote; }
-  // Why it cannot be opened, or null for a session that can.
   getProblem(): SessionFileProblem | null { return this.problem; }
 }
 
@@ -364,8 +308,6 @@ export interface SavedSessions {
   notices?: string[];
 }
 
-// Catalog ids that were renamed; a session saved under the old id must still
-// restore to a model the runtimes serve.
 const RENAMED_MODELS: Record<string, string> = { 'claude-haiku-4.5': 'claude-haiku-4-5' };
 
 function currentModel<T extends { model: string }>(participant: T): T {
@@ -373,9 +315,6 @@ function currentModel<T extends { model: string }>(participant: T): T {
   return renamed ? { ...participant, model: renamed } : participant;
 }
 
-// A call Sirus ran itself, paired with the result it recorded, becomes one
-// finished tool call block: the name as the title, the arguments as the
-// input, the result as the output.
 function legacyToolCall(
   call: z.infer<typeof legacyToolCallBlockSchema>,
   results: ReadonlyMap<string, z.infer<typeof legacyToolResultBlockSchema>>,
@@ -399,8 +338,6 @@ function toBlocks(content: readonly StoredBlock[]): MessageBlock[] {
   const blocks: MessageBlock[] = [];
   for (const block of content) {
     if (block.type === 'tool_result') continue;
-    // Builds of 2026-09-28 marked a cut-short turn with an "Interrupted" row,
-    // which is no longer shown.
     if (block.type === 'notice' && block.severity === 'interrupted') continue;
     if (block.type === 'tool_call' && 'name' in block) {
       blocks.push(legacyToolCall(block, results));
@@ -413,8 +350,6 @@ function toBlocks(content: readonly StoredBlock[]): MessageBlock[] {
 
 function toMessage(stored: StoredMessage, index: number, defaultParticipant: string): Message {
   const content = stored.compaction
-    // Sirus's own summary stood in for the messages before it; now it is the
-    // boundary the default participant's record starts from.
     ? [{ type: 'compaction' as const, summary: stored.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n') }]
     : toBlocks(stored.content);
   const role = stored.compaction ? 'assistant' : stored.role;
@@ -436,9 +371,6 @@ function toMessage(stored: StoredMessage, index: number, defaultParticipant: str
   };
 }
 
-// A worker's own record reads back like a small transcript of its own: its
-// entries are stamped as they were written, and the assistant one among them
-// is the response the session hands the UI.
 function toWorkerRecord(stored: z.infer<typeof workerSchema>): WorkerRecord {
   return {
     ...stored,
@@ -447,13 +379,6 @@ function toWorkerRecord(stored: z.infer<typeof workerSchema>): WorkerRecord {
   };
 }
 
-// Both stored shapes become one modern snapshot here, so `Session` has a
-// single way back in. A file written before multi-agent support carries one
-// `model` and no clocks: it becomes a lone `sirus` participant whose history
-// is dated to the epoch, which sorts it below anything with a real timestamp.
-// Nothing is running behind a file that is read as saved, so a call it holds
-// mid-turn ended with the process that ran it. A window that is still running
-// it is the exception, and `live` leaves those calls open.
 function toSnapshot(stored: StoredSession, fallbackSessionDirectory: string, live = false): SessionSnapshot {
   const snapshot = restoredSnapshot(stored, fallbackSessionDirectory);
   if (!live) {
@@ -500,7 +425,6 @@ const metadataSchema = z.object({
   selectedSessionId: z.string().nullable(),
 });
 
-// The id a session file's name stands for, or null for a name that is no session's.
 function sessionIdIn(filename: string): string | null {
   const match = /^session-(.+)\.json$/.exec(filename);
   try {
@@ -514,11 +438,6 @@ function sessionPath(id: string, directory: string): string {
   return path.join(directory, 'sessions', `session-${encodeURIComponent(id)}.json`);
 }
 
-// A deletion survives other windows' stale snapshots and legacy migration.
-// Publish it before unlinking the record; saves check it on both sides of
-// their atomic rename, so either ordering leaves the session deleted.
-// Its name is the session file's own with `.deleted` after it, so a listing
-// of the directory tells a deleted session by its file's name alone.
 function tombstoneOf(file: string): string {
   return `${file}.deleted`;
 }
@@ -531,19 +450,8 @@ function isDeleted(id: string, directory: string): boolean {
   return existsSync(deletedPath(id, directory));
 }
 
-// Who reads a session's file, which decides what becomes of the tool calls it
-// holds open: a view is of a session another window is running, so what it
-// holds mid-turn is still going and its open tool calls are left open (see
-// `toSnapshot`). Whoever reads it, a file this build cannot make a session of
-// is left where it is and never written over (see `saveSessionSnapshot`); it
-// is listed as a session that cannot be opened, with why
-// (`DamagedSessionFile`), until it can be read or is deleted.
 export type SessionReader = 'owner' | 'view' | 'list';
 
-// What reading a session's file came to: the session; or what went wrong with
-// a file that is there, in plain words, whether it was the reading itself that
-// failed, and the value it held where it was JSON; or null where there is no
-// file, or the session was deleted.
 type SnapshotRead =
   | { snapshot: SessionSnapshot }
   | { problem: string; unreadable: boolean; stored: unknown }
@@ -557,7 +465,6 @@ function notASession(error: string): string {
   return `Its contents are not a session this Sirus can read: ${error}.`;
 }
 
-// The first thing the schema found wrong, and where.
 function firstIssue(error: z.ZodError): string {
   const issue = error.issues[0];
   if (!issue) return error.message;
@@ -573,8 +480,6 @@ function readSnapshot(file: string, directory: string, fallback: string, reader:
     return { problem: unreadable ? couldNotRead(read.error) : notASession(read.error), unreadable, stored: null };
   }
   const parsed = sessionSchema.safeParse(read.value);
-  // A session this build does not know the shape of is most likely one a
-  // newer build wrote: the schema's words say only what did not fit.
   if (!parsed.success) {
     return { problem: `${notASession(firstIssue(parsed.error))} It may have been written by a newer Sirus.`, unreadable: false, stored: read.value };
   }
@@ -585,10 +490,6 @@ function readSnapshot(file: string, directory: string, fallback: string, reader:
   return { snapshot: toSnapshot(parsed.data, fallback, reader === 'view') };
 }
 
-// Migration publishes complete files without replacing any session another
-// window has already saved. A record this build cannot read is published as
-// it was, as its session's file, which is then listed as one that cannot be
-// opened, as any session file this build cannot read is.
 function writeMigratedRecord(id: string, record: unknown, directory: string): boolean {
   if (isDeleted(id, directory)) return true;
   const file = sessionPath(id, directory);
@@ -601,9 +502,6 @@ function writeMigratedRecord(id: string, record: unknown, directory: string): bo
   return true;
 }
 
-// An older build's file that could not be migrated, by path, with its revision
-// when that was said: it is left where it is, and said again only once it
-// changes, rather than at every read of a session.
 const unmigrated = new Map<string, string | null>();
 
 function migrateSessions(directory: string, fallback: string, notices: string[]): void {
@@ -643,7 +541,6 @@ function migrateSessions(directory: string, fallback: string, notices: string[])
     return;
   }
   try {
-    // Keep an earlier backup too if a legacy file was restored manually.
     const backup = existsSync(`${legacy}.migrated`) ? `${legacy}.${crypto.randomUUID()}.migrated` : `${legacy}.migrated`;
     renameSync(legacy, backup);
   } catch (error) {
@@ -653,13 +550,6 @@ function migrateSessions(directory: string, fallback: string, notices: string[])
   }
 }
 
-// A session file that is there and that this build could not make a session
-// of, as much as can be told of it: the session its name stands for, where it
-// is, what went wrong in plain words, the revision it was read at (null where
-// it could not be looked at), and what could be recovered of the session's
-// name, directory and last activity for a list to show it under. It is never
-// moved, and never written over; deleting the session removes it, and once it
-// can be read it is listed and opened like any other.
 export interface DamagedSessionFile extends SessionFileProblem {
   id: string;
   revision: string | null;
@@ -668,8 +558,6 @@ export interface DamagedSessionFile extends SessionFileProblem {
   updatedAt: number;
 }
 
-// What reading one session's file came to; null where there is no file, the
-// session was deleted, or it holds no messages.
 export type SessionFileRead = { loaded: LoadedSnapshot } | { damaged: DamagedSessionFile } | null;
 
 function damagedFile(id: string, file: string, reason: string, revision: string | null, stored: unknown): DamagedSessionFile {
@@ -680,15 +568,11 @@ function damagedFile(id: string, file: string, reason: string, revision: string 
     try {
       updatedAt = statSync(file).mtimeMs;
     } catch {
-      // Nothing is known of when it was last active.
     }
   }
   return { id, file, reason, revision, name: text(record.name), directory: text(record.directory), updatedAt };
 }
 
-// Every read of a session's file pairs what it found with the file's revision
-// here. The revision is taken first: a file replaced in between then shows as
-// changed at the next look, where the other order would hide that change.
 function readSnapshotAt(id: string, file: string, directory: string, fallback: string, reader: SessionReader): SessionFileRead {
   const revision = fileRevision(file);
   if (revision === null) return null;
@@ -700,7 +584,6 @@ function readSnapshotAt(id: string, file: string, directory: string, fallback: s
   return read.snapshot.messages.length > 0 ? { loaded: { snapshot: read.snapshot, revision: known } } : null;
 }
 
-// One session's file, read as `reader` reads it.
 export function readSessionFile(
   id: string,
   directory: string = dataDirectory(),
@@ -723,22 +606,12 @@ export function loadSessionSnapshotWithRevision(
   return read && 'loaded' in read ? read.loaded : null;
 }
 
-// What claiming a session to work on came to: the session read after it was
-// claimed; the window that has it instead, or 'unreadable' where the claims
-// could not be read; or, where the file is gone or this build could not make
-// a session of it, a failure, and the claim is not kept. Its claims go with a
-// session that is gone, and a file that cannot be read is not gone: what can
-// be told of it and why it cannot be opened come with the failure.
 export type TakenSession =
   | { loaded: LoadedSnapshot }
   | { owner: SessionOwner | UnknownOwner }
   | { failed: 'gone' }
   | { failed: 'unreadable'; damaged: DamagedSessionFile };
 
-// Claims the session and then reads its file, so that what the caller goes on
-// from is what the file holds once no other window can write it: nothing read
-// before the claim is ever worked on. Every window and `--print` take a
-// session this way.
 export function takeSession(
   id: string,
   directory: string = dataDirectory(),
@@ -749,8 +622,6 @@ export function takeSession(
   if (owner) return { owner };
   const read = readSessionFile(id, directory, fallbackSessionDirectory, notices, 'owner');
   if (read && 'loaded' in read) return { loaded: read.loaded };
-  // No file, a deleted session, or one with nothing in it, which is not kept
-  // and so is not listed either.
   if (!read) {
     forgetSession(id, directory);
     return { failed: 'gone' };
@@ -774,7 +645,6 @@ export function loadSessionSnapshots(
 ): PersistedSessionSnapshots {
   const notices: string[] = [];
   migrateSessions(directory, fallbackSessionDirectory, notices);
-  // A window killed while saving leaves the staged copy of its write behind.
   removeAbandonedTemporaries(path.join(directory, 'sessions'));
   const metadata = metadataSchema.safeParse(readJson(path.join(directory, 'sessions', 'index.json')));
   const snapshots: SessionSnapshot[] = [];
@@ -808,9 +678,6 @@ export function loadSessionSnapshots(
   };
 }
 
-// Every saved session as the sidebar lists it, those that cannot be opened
-// among them. Each file is read whole, as it has to be to be checked, and only
-// what the list shows is kept of it.
 export function loadSavedSessions(
   directory: string = dataDirectory(),
   fallbackSessionDirectory: string = process.cwd(),
@@ -826,7 +693,6 @@ export function loadSavedSessions(
   };
 }
 
-// One saved session as the sidebar lists it, read again when its file changed.
 export function loadSavedSession(
   id: string,
   directory: string = dataDirectory(),
@@ -836,7 +702,6 @@ export function loadSavedSession(
   return savedSessionOf(readSessionFile(id, directory, fallbackSessionDirectory, notices));
 }
 
-// The listing of what a read of one session's file found.
 export function savedSessionOf(read: SessionFileRead): SavedSession | null {
   if (!read) return null;
   return 'loaded' in read
@@ -844,13 +709,6 @@ export function savedSessionOf(read: SessionFileRead): SavedSession | null {
     : SavedSession.damaged(read.damaged);
 }
 
-// The revision of every session file in the directory, by session id, from
-// the directory alone: no file is opened. This is what the refresh looks at
-// every 1.5 s, so that only the files that changed are read and parsed. Null
-// when the directory is there and could not be listed, which says nothing of
-// which sessions it holds; a file in it that could not be looked at is there
-// at a revision nobody knows (`UNREADABLE`), which says nothing of the others.
-// No directory is no sessions, and a file gone since the listing is no session.
 export function loadSessionRevisions(directory: string = dataDirectory()): Map<string, string | Unreadable> | null {
   const revisions = new Map<string, string | Unreadable>();
   let names: string[];
@@ -869,30 +727,18 @@ export function loadSessionRevisions(directory: string = dataDirectory()): Map<s
   return revisions;
 }
 
-// Which version of a session's file is on disk, null when there is none or it
-// was deleted, or `UNREADABLE` when the file could not be looked at, which
-// says neither. What a window last saved or read is compared with this, never
-// with snapshots: reading a file normalises it, so a snapshot and its own saved
-// copy do not serialise alike.
 export function loadSessionRevision(id: string, directory: string = dataDirectory()): string | null | Unreadable {
   if (isDeleted(id, directory)) return null;
   const revision = fileRevision(sessionPath(id, directory));
   return isDeleted(id, directory) ? null : revision;
 }
 
-// Why a save wrote nothing. `owned elsewhere` and `deleted` last: the session
-// is another window's, or gone. So do `file damaged`, a file there that this
-// build cannot make a session of (left where it is, and never written over),
-// and `invalid`, a snapshot that would not read back. The others may
-// pass: the claims or the file could not be read just now, or the disk
-// refused the write.
 export type SaveRefusal =
   | 'owned elsewhere' | 'owners unreadable' | 'deleted' | 'file unreadable' | 'file damaged' | 'invalid' | 'empty'
   | 'write failed';
 
 export type SaveResult = { revision: string } | { refused: SaveRefusal };
 
-// What follows "Could not save <name>: " for each refusal.
 const REFUSALS: Record<SaveRefusal, string> = {
   'owned elsewhere': 'another Sirus window has it open',
   'owners unreadable': ownerUnknown('it'),
@@ -908,24 +754,16 @@ export function describeRefusal(refusal: SaveRefusal): string {
   return REFUSALS[refusal];
 }
 
-// What is said of a session whose file turns out to be gone, wherever that
-// is found: on screen, opening or renaming it in a window, and by `--print`.
 export function deletedElsewhere(name: string): string {
   return `${name} was deleted outside this window.`;
 }
 
-// The revision of the file written, or why nothing was. Only the window that
-// owns a session writes it (see `sessionOwners.ts`); the windows that mean to
-// write claim it first, so this is the backstop that keeps a stale copy from
-// replacing the owner's file, not the way ownership is decided.
 export function saveSessionSnapshot(snapshot: SessionSnapshot, directory: string = dataDirectory()): SaveResult {
   const file = sessionPath(snapshot.id, directory);
   const owner = foreignOwner(snapshot.id, directory);
   if (owner) return { refused: owner === 'unreadable' ? 'owners unreadable' : 'owned elsewhere' };
   if (isDeleted(snapshot.id, directory)) return { refused: 'deleted' };
   if (!sessionSchema.safeParse(snapshot).success) return { refused: 'invalid' };
-  // A file that is there is read first, every time: one this build cannot
-  // make a session of is never written over, and one mended since is.
   if (existsSync(file)) {
     const onDisk = readSnapshot(file, directory, snapshot.directory, 'owner');
     if (!onDisk) return { refused: isDeleted(snapshot.id, directory) ? 'deleted' : 'file unreadable' };
@@ -935,13 +773,10 @@ export function saveSessionSnapshot(snapshot: SessionSnapshot, directory: string
   const revision = writeJsonRevision(file, snapshot);
   if (revision === null) return { refused: 'write failed' };
   if (!isDeleted(snapshot.id, directory)) return { revision };
-  try { unlinkSync(file); } catch { /* The tombstone still hides this file. */ }
+  try { unlinkSync(file); } catch {}
   return { refused: 'deleted' };
 }
 
-// False when nothing was deleted, which includes a session another window owns.
-// Nothing is read from the file: one this build cannot read is deleted as
-// any other.
 export function deleteSessionSnapshot(id: string, directory: string = dataDirectory()): boolean {
   const file = sessionPath(id, directory);
   if (foreignOwner(id, directory)) return false;
@@ -961,8 +796,6 @@ export function saveSessionMetadata(
   directory: string = dataDirectory(),
 ): boolean {
   const file = path.join(directory, 'sessions', 'index.json');
-  // The order other windows saved goes into this write, so a file that could
-  // not be read just now is not written over.
   const read = readJsonFile(file);
   if (!read.ok && read.why === 'unreadable') return false;
   const previous = metadataSchema.safeParse(read.ok ? read.value : null);
@@ -976,8 +809,6 @@ export function saveSessionMetadata(
   });
 }
 
-// Bulk import remains useful to callers seeding a workspace. It never removes
-// sessions absent from its input; normal app subscriptions save one snapshot.
 export function saveSessionSnapshots(
   snapshots: readonly SessionSnapshot[],
   selectedSessionId: string | null,
@@ -985,7 +816,6 @@ export function saveSessionSnapshots(
 ): boolean {
   let saved = true;
   for (const snapshot of snapshots) {
-    // A session with no messages is not kept, and that is not a failure.
     if (snapshot.messages.length > 0) saved = 'revision' in saveSessionSnapshot(snapshot, directory) && saved;
   }
   return saveSessionMetadata(snapshots.map(snapshot => snapshot.id), selectedSessionId, directory) && saved;

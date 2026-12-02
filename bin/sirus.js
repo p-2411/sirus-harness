@@ -1,14 +1,6 @@
 #!/usr/bin/env node
 'use strict';
 
-// Node launcher for Sirus. The application itself runs under Bun (it uses
-// bun:sqlite and TSX sources), so this shim locates a Bun binary and re-execs
-// src/cli.ts with it. Bun is resolved in this order:
-//   1. the `bun` npm package installed alongside Sirus (pulled in as a
-//      dependency, so `npm install -g sirus-harness` works without a
-//      pre-existing Bun install),
-//   2. a `bun` already on PATH.
-
 const { spawnSync } = require('child_process');
 const { existsSync, statSync } = require('fs');
 const path = require('path');
@@ -16,9 +8,7 @@ const path = require('path');
 function bundledBun() {
   try {
     const binDir = path.join(path.dirname(require.resolve('bun/package.json')), 'bin');
-    // The bun npm package ships bin/bun.exe as a tiny placeholder and its
-    // postinstall replaces it with the real binary under the same name on
-    // every platform. Check the size so a skipped postinstall is detected.
+    // Skip the tiny placeholder binary when bun's postinstall was skipped.
     for (const name of ['bun.exe', 'bun']) {
       const candidate = path.join(binDir, name);
       if (existsSync(candidate) && statSync(candidate).size > 1024 * 1024) {

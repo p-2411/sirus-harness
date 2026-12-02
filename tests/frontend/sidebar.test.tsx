@@ -22,7 +22,6 @@ import { moveAt, pressAt, releaseAt } from '../../src/frontend/interaction/click
 import { lineToRow } from '../../src/frontend/terminal/screen';
 
 const noOp = () => {};
-// A sidebar row holding nothing but the arrow that says more sessions are above or below.
 const arrowRow = (frame: string, arrow = '↓') => frame.split('\n').some(line => new RegExp(`^\\s*${arrow}\\s*│`).test(line));
 
 function mountSidebar(ownedElsewhere: ReadonlySet<string> = new Set()) {
@@ -175,16 +174,14 @@ describe('sidebar scrolling', () => {
       const initial = app.frame();
       expect(initial).toContain('Session 00');
       expect(initial).not.toContain('Session 29');
-      // The last row says more sessions are below, and a blank line keeps them off the controls.
       expect(arrowRow(initial)).toBe(true);
       expect(arrowRow(initial, '↑')).toBe(false);
       const footerLine = initial.split('\n').findIndex(line => line.includes('new session'));
       expect(initial.split('\n')[footerLine - 2]).toMatch(/^\s*│/);
-      await app.wheel('down', 30); // Over chat, not the sidebar.
-      await app.wheel('down', 3, 0); // Over the fixed header.
+      await app.wheel('down', 30);
+      await app.wheel('down', 3, 0);
       expect(app.frame()).toBe(initial);
       await app.wheel('down');
-      // Part way down, sessions are out of view on both sides.
       expect(arrowRow(app.frame(), '↑')).toBe(true);
       expect(arrowRow(app.frame())).toBe(true);
       for (let index = 0; index < 12; index++) await app.wheel('down');
@@ -202,7 +199,6 @@ describe('sidebar scrolling', () => {
       expect(releaseAt({ col: 3, line: row })).toBe(true);
       await app.flush();
       expect(app.selected().getName()).toBe('Session 29');
-      // Hidden rows must not intercept the fixed footer's click.
       pressAt({ col: 3, line: footerLine });
       releaseAt({ col: 3, line: footerLine });
       expect(app.added()).toBe(1);
@@ -290,9 +286,6 @@ describe('sidebar header', () => {
     expect(content.trimEnd()).toMatch(/\d{1,2}:\d{2} (?:AM|PM)$/);
   });
 
-  // The clock's place says what the update state asks of the user: to run
-  // /update, or, once a newer version is installed, to restart into it. A
-  // source checkout is updated with git, and keeps its clock.
   test.each([
     [{ kind: 'available', running: '1.0.0', installed: '1.0.0', latest: '1.2.13' }, '/update'],
     [{ kind: 'restart', running: '1.0.0', installed: '1.2.13', latest: '1.2.13' }, 'restart → 1.2.13'],
@@ -425,7 +418,6 @@ describe('sidebar session status', () => {
     const model = 'sidebar-status-model';
     let finish!: () => void;
     let started!: () => void;
-    // Starting a runtime is asynchronous now, so wait for the turn itself.
     const running = new Promise<void>(resolve => { started = resolve; });
     bindScriptedRuntime(model, async () => {
       started();
@@ -487,7 +479,7 @@ describe('sidebar management', () => {
     try {
       await app.flush();
       await app.manage();
-      // The kitty keyboard protocol's answer to Ink's query, as Ink can hand it on.
+      // Kitty keyboard protocol query response.
       await app.type('\x1b[?1u');
       await app.type('Session 12');
       expect(app.frame()).toContain('search: Session 12▌');
@@ -535,14 +527,12 @@ describe('sidebar management', () => {
       await app.manage();
       await app.type('Session 12');
       await app.type('\x12');
-      // No editing begins on it: the search box is still what takes the keys.
       expect(app.refused()).toEqual(['Session 12 renamed']);
       expect(app.frame()).toContain('search: Session 12▌');
       await app.type('\x04');
       expect(app.refused()).toEqual(['Session 12 renamed', 'Session 12 deleted']);
       expect(app.frame()).not.toContain('Delete session?');
       expect(app.deleted()).toHaveLength(0);
-      // Another session is not refused.
       await app.type('\x15');
       await app.type('Session 13');
       await app.type('\x12');

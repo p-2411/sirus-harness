@@ -90,15 +90,10 @@ interface AgentView {
   feedback: Feedback | null;
   reset: number;
   seen: string;
-  // The number of the last thing said in the agent's conversation that this
-  // tab has shown (`Session.getSaid`).
   said: number;
 }
 const SUCCESS_FEEDBACK_MS = 2500;
 const agentViews = new WeakMap<Session, Map<string, AgentView>>();
-// A session built again from its file, as a read-only view is when its owner
-// saves or when the window takes it over, keeps where each agent's history
-// was scrolled to and the rest of what the reader had open.
 export function keepView(from: Session, to: Session): void {
   const views = agentViews.get(from);
   if (views) agentViews.set(to, views);
@@ -120,8 +115,6 @@ function activityStamp(messages: readonly Message[]): string {
     length + (block.type === 'text' || block.type === 'thought' ? block.text.length : block.type === 'tool_call' ? block.status.length : 0), 0)}` : '';
 }
 
-// The user's earlier prompts, oldest first, without immediate repeats, for
-// the input bar's ↑/↓ recall.
 export function promptHistory(messages: readonly Message[]): string[] {
   const prompts: string[] = [];
   for (const message of messages) {
@@ -137,8 +130,6 @@ export function promptHistory(messages: readonly Message[]): string[] {
   return prompts;
 }
 
-// The latest plan replaces the previous one, including when it clears the
-// list. Reading the record also makes restored sessions and rewinds agree.
 export function currentPlans(
   messages: readonly Message[],
   participants: readonly { name: string }[],
@@ -158,17 +149,12 @@ export function currentPlans(
   }
   return participants.flatMap(({ name }) => {
     const entries = latest.get(name.toLocaleLowerCase());
-    // Unfinished tasks stay between turns; finishing the list hides it now.
     return entries?.some(entry => entry.status !== 'completed') ? [{ participant: name, entries }] : [];
   });
 }
 
-// Room for a tool title in the status line before it is cut.
 const PHASE_TITLE_LENGTH = 40;
 
-// The reply the turn is writing, as the session holds it, once any of it
-// follows the user's latest words: a prompt steered into the reply stands
-// below what it had already written until the reply goes on.
 function turnMessage(messages: readonly Message[], reply: Message | null): Message | undefined {
   if (!reply) return undefined;
   const steered = messages.filter(message => message.injectedAt?.seq === reply.seq);
@@ -183,9 +169,6 @@ function turnThought(last: Message | undefined): string | null {
   return tail.text;
 }
 
-// What an agent is up to, read off the reply its turn is writing: the tool
-// call the turn is waiting on, text arriving, or nothing visible yet. A call
-// is named the way its row names it.
 export function turnPhase(messages: readonly Message[], reply: Message | null, directory?: string): string {
   const last = turnMessage(messages, reply);
   if (!last) return 'thinking';
@@ -204,9 +187,6 @@ export function turnPhase(messages: readonly Message[], reply: Message | null, d
   return 'thinking';
 }
 
-// What the status line says an agent is doing, the terminal's and the
-// phone's alike: waiting on the user, folding its context, running a command,
-// or what its turn is up to.
 export function statusPhrase({ awaitingApproval, awaitingAnswer, compacting, running, messages, reply, directory }: {
   awaitingApproval: boolean;
   awaitingAnswer: boolean;
@@ -223,26 +203,17 @@ export function statusPhrase({ awaitingApproval, awaitingAnswer, compacting, run
     : turnPhase(messages, reply, directory);
 }
 
-// A turn whose runtime has said nothing for this long says so, since a
-// vendor that has stalled looks the same as one that is thinking.
 const QUIET_NOTICE_MS = 60_000;
 
-// The line at the foot of the history while a turn runs: what the agents are
-// doing, or that they are waiting on the user, and for how long.
 export function TurnStatus({ messages, reply, directory, awaitingApproval, awaitingAnswer, compacting, running = null, startedAt, quietFor }: {
   messages: readonly Message[];
-  // The reply the turn is writing, as the session holds it.
   reply: Message | null;
-  // The session's directory: paths inside it are named relative to it.
   directory?: string;
   awaitingApproval: boolean;
   awaitingAnswer: boolean;
   compacting: boolean;
-  // A command the session is running for the agent, as typed.
   running?: string | null;
-  // When the agent's turn began; null in the moment before it starts.
   startedAt: number | null;
-  // Read on every tick: how long the runtimes have been silent.
   quietFor: () => number;
 }) {
   const [now, setNow] = useState(() => Date.now());
@@ -284,8 +255,6 @@ export function TurnStatus({ messages, reply, directory, awaitingApproval, await
   );
 }
 
-// Long command output borrows the history area, leaving the editor available.
-// Its scroll position is independent from the conversation underneath it.
 function CommandFeedbackPanel({ feedback, participantColors, sidebarWidth, paused }: {
   feedback: Feedback;
   participantColors: ParticipantColors;
@@ -342,38 +311,25 @@ function CommandFeedbackPanel({ feedback, participantColors, sidebarWidth, pause
 
 export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEBAR_WIDTH, windowCapabilities = {}, active = true, readOnly = false, initialPrompt, onInitialPromptTaken }: {
   currSession: Session;
-  // A prompt to send once, as if typed here: the one given on the command
-  // line. The owner forgets it when it is taken.
   initialPrompt?: string;
   onInitialPromptTaken?: () => void;
   active?: boolean;
-  // Another Sirus window owns the session: it is shown as that window saves
-  // it, and there is nothing to type into.
   readOnly?: boolean;
-  // What only the window can do for a command typed here: open, resume or
-  // delete a session, or quit (see `windowFor` in `app.tsx`).
   windowCapabilities?: WindowCapabilities;
   sidebarWidth?: number;
   onStartSession?: (session: Session) => void;
 }) {
-  // Subscribe to the session: any mutation (append, setModel) bumps its
-  // version and re-renders, so model and messages are read fresh below.
   useSyncExternalStore(
     (cb) => currSession.subscribe(cb),
     () => currSession.getVersion(),
   );
   useSyncExternalStore(subscribeSubagents, getSubagentsVersion);
-  // A hidden entry belongs to the runtimes alone: a worker's report is in its
-  // owner's record, but the user reads it under the SpawnAgent row that
-  // started the worker, not as a message of its own.
   const selected = currSession.getSelectedParticipant();
   const views = viewsFor(currSession);
   const view = views.get(selected)!;
   const messages = currSession.getConversation(selected).filter(message => !message.hidden);
   const [, refreshView] = useState(0);
   const repaintView = () => refreshView(version => version + 1);
-  // Unread marks follow each agent's own record, not the replies of others
-  // its conversation shows.
   useEffect(() => { view.seen = activityStamp(currSession.getMessages(selected)); }, [selected, currSession.getVersion()]);
   const participants = currSession.getParticipants();
   const participantColors = participantColorMap(participants);
@@ -403,8 +359,6 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
     }
     repaintView();
   };
-  // A notice shows on the tab of the agent it concerns, a worker's on its
-  // owner's, as their approvals do.
   const belongsToSelected = (requester: Requester) =>
     'participant' in requester ? requester.participant === selected
       : currSession.getWorkers().find(worker => worker.id === requester.subagent)?.owner === selected;
@@ -419,7 +373,6 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
     });
   }, [notice, selected]);
   const [inputOverlay, setInputOverlay] = useState(false);
-  // Draft attachments remain with their agent when the selected tab changes.
   const attachments = view.attachments;
   const replaceAttachments = (images: ImageBlock[]) => { view.attachments = images; repaintView(); };
   const attachImage = (image: ImageBlock) => replaceAttachments([...view.attachments, image]);
@@ -464,10 +417,7 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
     replaceAttachments(view.attachments.filter(item => item.path !== image.path));
   };
   const history = promptHistory(messages);
-  // Only the selected agent and its workers can take over this input. Other
-  // agents advertise their pending requests in the header.
   useSyncExternalStore(subscribePermissions, getPermissionsVersion);
-  // A question an agent asks waits behind the approvals.
   useSyncExternalStore(subscribeQuestions, getQuestionsVersion);
   const approvals = pendingApprovals(currSession.getId()).filter(request => belongsToSelected(request.requester));
   const questions = pendingQuestions(currSession.getId()).filter(request => belongsToSelected(request.requester));
@@ -487,9 +437,6 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
     const index = participants.findIndex(participant => participant.name === selected);
     selectAgent(participants[Math.max(0, Math.min(participants.length - 1, index + direction))].name);
   };
-  // A question one of Sirus's commands asks, whoever typed the command, is
-  // drawn as that command's menu, entry or confirmation, the same one for as
-  // long as the question waits.
   const question = approvals.length === 0 ? questions[0] : undefined;
   const commandMode = useMemo((): InputMode | null => {
     const prompt = question?.prompt;
@@ -536,7 +483,6 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
           onAnswer: answer => { resolveQuestion(question.id, answer); },
         }
         : { type: 'text' });
-  // shift+tab is /permissions <next mode>, sent down the same path as typing it
   const cyclePermissionMode = () => {
     send(`/permissions ${nextPermissionMode(currSession.getPermissionMode())}`);
   };
@@ -548,8 +494,6 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
     if (!inputOverlay && key.ctrl && input === 't' && plans.length > 0) setShowTasks(shown => !shown);
   }, { isActive: active });
 
-  // What Sirus says in a conversation, such as what a command came to,
-  // shows on that agent's tab once, whoever typed the command.
   const said = currSession.getSaid(selected);
   useEffect(() => {
     if (!said || view.said === said.id) return;
@@ -557,13 +501,6 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
     setFeedback(said.feedback);
   }, [said?.id, selected]);
 
-  // A line typed here goes to the session as a line from any device does
-  // (`submit`); `now` is Ctrl+Enter. What the session keeps of it goes back in
-  // the input. A prompt refused before it entered the conversation goes back
-  // too, or, where something is in the input by then, one ↑ away, as a draft
-  // Esc clears is; its images stay attached, so it can be corrected. The user
-  // follows a prompt they sent into the conversation it opens by addressing
-  // (see messageForParticipant) once it is accepted or queued.
   const send = (text: string, images: readonly ImageBlock[] = [], content?: MessageBlock[], recipient = selected, now = false): boolean => {
     setFeedback(null);
     const typed = currSession.getInputContent(recipient);
@@ -572,10 +509,7 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
       if (submission.kept !== text) currSession.setInputContent(submission.kept, recipient);
       return false;
     }
-    // A prompt that started a turn brings the history to its end.
     if (submission.turn) followLatest();
-    // A startup draft becomes a real sidebar session once the session has
-    // taken its first entry.
     if (!currSession.isEmpty()) onStartSession?.(currSession);
     const paths = new Set(images.map(image => image.path));
     submission.sent.then(() => {
@@ -591,38 +525,22 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
     return true;
   };
 
-  // Esc and ctrl+c stop the agent on screen, and whatever the session runs
-  // for it. Its peers keep working; an agent that is idle has nothing to
-  // stop, whoever else is busy.
   const interrupt = (): boolean => currSession.cancelParticipant(selected);
   const escape = () => {
     setFeedback(null);
     if (panelFeedback) return;
     interrupt();
   };
-  // The first ctrl+c with nothing to stop puts away what a command asks
-  // here, as Esc does, and says a second one quits.
   const exitHint = () => {
     if (question?.prompt) resolveQuestion(question.id, { action: 'decline' });
     setFeedback({ kind: 'info', text: 'ctrl+c again to exit' });
   };
 
-  // Ctrl+Enter: the session decides what sending now stops (see `submit`).
   const sendNow = (text = '', images: readonly ImageBlock[] = [], content?: MessageBlock[]) => {
     if (text || images.length) send(text, images, content, selected, true);
     else void currSession.deliverQueuedMessages();
   };
 
-  // The command line's prompt goes the way a typed one does: it is the draft
-  // in the input when it is sent, and stays there unless sending takes it, so
-  // a command in it that fails leaves it to be corrected, and a turn that is
-  // refused puts it back. A draft the session was saved with is the user's
-  // own and outlives the prompt: it is back in the input once the prompt is
-  // taken, and while the prompt waits there it is one ↑ away, as a draft
-  // Esc clears is; the session file keeps the prompt in its place, so the
-  // prompt history keeps the draft. Being in the input, it also keeps a
-  // refused turn from putting the prompt back over it: the prompt is then
-  // one ↑ away instead.
   useEffect(() => {
     if (!initialPrompt || !active) return;
     onInitialPromptTaken?.();
@@ -641,8 +559,6 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
       {messages.length === 0 && !isWorking && (
         <Box flexDirection="column" alignItems="center">
           {
-            // art lines stay left-aligned inside their own box so the
-            // center alignment of the parent can't shear the drawing
             <Box flexDirection="column" marginBottom={1} position="static">
               {HORSE.map((line, i) => (
                 <Text key={i} color={theme.highlight}>{line}</Text>
@@ -681,13 +597,9 @@ export default function Chat({ currSession, onStartSession, sidebarWidth = SIDEB
     <Box flexDirection="column" flexGrow={1} flexBasis={0} minWidth={0} height="100%" minHeight={0}>
       <ChatHeader session={currSession} activity={activity}
         width={(stdout.columns ?? 80) - sidebarWidth} onSelect={active ? selectAgent : undefined} />
-      {/* marginLeft -1 lets the rule start in the sidebar border's cell with a
-          ├ junction, so the two lines meet instead of leaving a half-cell gap */}
       <Box marginLeft={-1} flexShrink={0}>
         <Text color={theme.border} wrap="truncate">{'├' + '─'.repeat(Math.max(0, (stdout.columns ?? 80) - sidebarWidth))}</Text>
       </Box>
-      {/* The absolutely positioned history moves only inside this clipped
-          viewport, so scrolling cannot overwrite the header or divider. */}
       {panelFeedback && (
         <CommandFeedbackPanel
           key={panelFeedback.text}

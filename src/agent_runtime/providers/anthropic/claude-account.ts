@@ -10,18 +10,6 @@ import { SIRUS_CLIENT_ID } from '../../../version';
 import { subscriptionEnvironment } from '../profiles';
 import { resolveClaudeCode } from './claude-code';
 
-// How much of a Claude subscription is left. Conversations run over ACP,
-// which carries no allowance figures, so this is the one file that still
-// imports the Agent SDK: its usage control request, sent on a query that
-// never receives a prompt and is closed as soon as it has answered, and the
-// words that say a subscription's allowance is used up.
-// `@anthropic-ai/claude-agent-sdk` stays a pinned dependency for this file
-// and for the Claude Code binary its platform package ships, which
-// `./claude-code.ts` falls back to.
-
-// How Claude Code begins the message for a subscription whose allowance is
-// used up. claude-agent-acp files it under `rate_limit` like a passing rate
-// limit, so these words are what tell the two apart (see `errors.ts`).
 export const ALLOWANCE_SPENT_PREFIXES: readonly string[] = USAGE_LIMIT_ERROR_PREFIXES;
 
 type ClaudeUsageQuery = Pick<Query, 'close' | 'initializationResult'> & Partial<Pick<
@@ -34,7 +22,6 @@ interface ClaudeUsageDependencies {
   environment?: () => NodeJS.ProcessEnv;
 }
 
-// Dependency injection keeps tests isolated from the SDK's process launcher.
 export function createClaudeSubscriptionUsageReader({
   createQuery,
   timeoutMs = 15_000,
@@ -49,8 +36,7 @@ export function createClaudeSubscriptionUsageReader({
     let current: ClaudeUsageQuery | undefined;
     let finishInput: (() => void) | undefined;
     try {
-      // An empty *finished* stream closes CLI stdin. Hold this stream open
-      // until the control request finishes, without ever yielding a prompt.
+      // Keep stdin open until the control request finishes; a completed empty stream closes CLI stdin.
       const finished = new Promise<void>(resolve => { finishInput = resolve; });
       async function* emptyInput(): AsyncGenerator<SDKUserMessage> { await finished; }
       current = createQuery({
@@ -83,7 +69,6 @@ export function createClaudeSubscriptionUsageReader({
 }
 
 export async function readClaudeSubscriptionUsage(signal?: AbortSignal, profile = 'default'): Promise<SDKControlGetUsageResponse> {
-  // The SDK starts its own copy of Claude Code unless told which to run.
   const { path: pathToClaudeCodeExecutable } = await resolveClaudeCode();
   return createClaudeSubscriptionUsageReader({
     createQuery: ({ prompt, options }) => query({ prompt, options: { ...options, pathToClaudeCodeExecutable } }),

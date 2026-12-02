@@ -20,7 +20,6 @@ describe('file mention suggestions', () => {
     expect(activeFileMention(quoted, quoted.length)).toEqual({ start: 7, end: quoted.length, query: './docs/design not' });
     expect(activeFileMention('Use @"./docs/file name.md" next', 15)?.end).toBe(26);
     expect(activeFileMention("Let's use @App", 14)?.query).toBe('App');
-    // A chosen quoted directory keeps browsing past its closing quote.
     expect(activeFileMention('@"my dir/"', 10)).toEqual({ start: 0, end: 10, query: 'my dir/' });
     expect(activeFileMention('@"my dir/"no next', 12)).toEqual({ start: 0, end: 12, query: 'my dir/no' });
   });

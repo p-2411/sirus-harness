@@ -2,41 +2,24 @@ import Foundation
 import Network
 import Observation
 
-// The app's state: which Mac, a client per Sirus process on it, the sessions
-// they list together, and which one is open. The host and the last session
-// viewed are all it stores; there is nothing secret to keep.
 @MainActor @Observable final class RemoteStore {
     private(set) var host = UserDefaults.standard.string(forKey: "host") ?? ""
     private(set) var isDemo = false
     private(set) var clients: [RemoteClient] = []
-    // Looks for Sirus under way; they can overlap, as a rescan and a link.
     private var scans = 0
     var scanning: Bool { scans > 0 }
-    // Why the last look for Sirus failed, kept whole so the screens can say
-    // what to check rather than only that it failed.
     private(set) var problem: HostScanner.Failure?
     var openSession: String?
-    // The Mac forgotten last, for setup to offer again.
     private(set) var previousHost: String?
 
-    // Observed, so a tab chosen in the conversation switches it at once.
     private var participants: [String: String] = [:]
-    // What was typed in each session and not sent, kept while the app runs
-    // so moving between sessions loses nothing.
     @ObservationIgnored private var drafts: [String: String] = [:]
     @ObservationIgnored private var openedAtLaunch = false
-    // Counts connects, so the newest decides the Mac rather than the slowest.
     @ObservationIgnored private var connects = 0
-    // In front: sockets are only opened then.
     @ObservationIgnored private var active = true
     @ObservationIgnored private var device: (token: String, environment: String)?
     @ObservationIgnored private var monitor: NWPathMonitor?
 
-    // Two Sirus processes can serve the same session. Each session is taken
-    // from a port that can be reached, then the one that saw it last, then
-    // the one where it is working, then the lower port; that port is the one
-    // it is driven through. A process that quit keeps its last list, so
-    // without the first rule it could hold on to a session another serves.
     private var owned: [String: (client: RemoteClient, session: RemoteSession)] {
         var owned: [String: (client: RemoteClient, session: RemoteSession)] = [:]
         for client in clients {
@@ -60,8 +43,6 @@ import Observation
         owned.values.map(\.session).sorted { $0.lastActivity > $1.lastActivity }
     }
 
-    // Live once any process answers. Until a look has failed it is still
-    // reaching the Mac, as at launch before the first look has begun.
     var link: RemoteClient.Link {
         if clients.contains(where: { $0.link == .live }) { return .live }
         if scanning || clients.contains(where: { $0.link == .connecting }) || (clients.isEmpty && problem == nil) {
@@ -74,14 +55,10 @@ import Observation
 
     func session(_ id: String) -> RemoteSession? { sessions.first { $0.id == id } }
 
-    // The participant a session opens on: the one chosen there last, else
-    // Sirus's own. The session opened at launch takes the terminal's choice.
     func participant(for sessionId: String) -> String {
         participants[sessionId] ?? "sirus"
     }
 
-    // Finds the Sirus processes on a host and, when there are any, makes it
-    // the Mac this app talks to.
     @discardableResult
     func connect(to raw: String) async -> Bool {
         if isDemo { exitDemo() }
@@ -95,7 +72,6 @@ import Observation
         defer { scans -= 1 }
         do {
             let endpoints = try await HostScanner.scan(host)
-            // A later connect, to this Mac or another, decides instead.
             guard attempt == connects else { return false }
             if host != self.host {
                 clients.forEach { $0.stop() }
@@ -115,8 +91,6 @@ import Observation
         }
     }
 
-    // Looks again for processes that started or stopped listening, keeping
-    // the sockets that are still good.
     func rescan() async {
         guard !isDemo, !host.isEmpty, !scanning else { return }
         await connect(to: host)
@@ -194,8 +168,6 @@ import Observation
         drafts[sessionId] = draft.isEmpty ? nil : draft
     }
 
-    // A notification tap: the push says which Mac, so a phone that has not
-    // been set up, or was pointed elsewhere, still lands in the session.
     func open(fromPush sessionId: String, participant: String?, host pushHost: String?) {
         guard !isDemo else { return }
         participants[sessionId] = participant ?? participants[sessionId]
@@ -216,8 +188,6 @@ import Observation
         }
     }
 
-    // Takes up the processes a scan found. One that is live stays even if
-    // its answer to the scan was slow; one that is gone is let go.
     private func adopt(_ endpoints: [Endpoint]) {
         let keeps = { (client: RemoteClient) in endpoints.contains(client.endpoint) || client.link == .live }
         let kept = clients.filter(keeps)
@@ -229,8 +199,6 @@ import Observation
             return client
         }
         clients = (kept + added).sorted { $0.endpoint.port < $1.endpoint.port }
-        // A scan that ends after the app went away leaves the sockets for
-        // foreground() to open.
         guard active else { return }
         added.forEach { $0.start() }
         watchNetwork()
@@ -241,9 +209,6 @@ import Observation
         Task { try? await client.registerDevice(token: device.token, environment: device.environment) }
     }
 
-    // Once per launch, and again for a new Mac: open at the terminal's
-    // focus if it is remote controlled, else at the session viewed last,
-    // else at the most recent.
     private func openAtLaunch() {
         guard !openedAtLaunch, openSession == nil, let first = sessions.first else { return }
         openedAtLaunch = true

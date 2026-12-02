@@ -1,8 +1,5 @@
 import type { TurnUsage } from './types';
 
-// How full an agent's context window is, for the status row and /usage. The
-// runtime reports both figures with every usage update; there is nothing
-// until its first.
 export interface ContextUsage {
   tokens: number;
   window: number;
@@ -20,14 +17,8 @@ export function contextPercent(usage: ContextUsage): number | null {
   return Math.min(100, Math.round((usage.tokens / usage.window) * 100));
 }
 
-// From this share of the window on, the gauge warns: both vendors compact on
-// their own a little further on, and a long answer may not fit.
 export const CONTEXT_LOW_PERCENT = 80;
 
-// A participant's turns added up. A figure of the breakdown is kept only
-// when every turn reported it, so a Codex turn that made several calls, whose
-// breakdown is unknown, leaves the sum its total alone rather than
-// understating the rest. A cost is what the turns that had one came to.
 export function addTurnUsage(total: TurnUsage | undefined, turn: TurnUsage): TurnUsage {
   if (!total) return { ...turn };
   const summed: TurnUsage = { totalTokens: total.totalTokens + turn.totalTokens };
@@ -40,8 +31,6 @@ export function addTurnUsage(total: TurnUsage | undefined, turn: TurnUsage): Tur
   return summed;
 }
 
-// "21.6k tokens (9.4k in, 12.2k cached, 42 out) · $0.12", saying only what
-// the vendor said.
 export function formatTurnUsage(usage: TurnUsage): string {
   const parts = [
     usage.inputTokens !== undefined ? `${formatTokens(usage.inputTokens)} in` : null,

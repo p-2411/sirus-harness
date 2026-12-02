@@ -8,8 +8,6 @@ import type { ParticipantColors } from '../MentionText';
 
 export type AgentActivity = 'working' | 'unread' | 'attention' | 'idle';
 
-// A column of dots, all four rows of them, moves across the pill with its
-// colour showing between the dots.
 const BAR_COLUMN = '⣿';
 
 function ThinkingName({ name, width, color }: {
@@ -17,8 +15,6 @@ function ThinkingName({ name, width, color }: {
   width: number;
   color: string;
 }) {
-  // Participant names are ASCII. Keep the resting name's truncation, then
-  // sweep across both padding cells as well as the visible label.
   const labelWidth = width - 2;
   const label = name.length > labelWidth ? `${name.slice(0, labelWidth - 1)}…` : name;
   const pill = ` ${label.padEnd(labelWidth)} `;
@@ -36,8 +32,6 @@ function ThinkingName({ name, width, color }: {
   );
 }
 
-// Preserve roster order and scroll the names only when selection leaves the
-// available width. Background activity never changes the layout.
 function visibleAgentTabs(participants: readonly Participant[], selected: string, width: number) {
   const current = Math.max(0, participants.findIndex(agent => agent.name === selected));
   const tabWidth = (index: number) => Math.min(24, stringWidth(participants[index].name) + 2);

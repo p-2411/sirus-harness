@@ -8,7 +8,6 @@ function historyPath(directory: string): string {
   try {
     resolved = realpathSync(resolved);
   } catch {
-    // A project that was moved or deleted still has its own history.
   }
   const key = createHash('sha256').update(resolved).digest('hex');
   return path.join(dataDirectory(), 'prompt-history', `${key}.jsonl`);
@@ -29,7 +28,6 @@ export function readPromptHistory(directory: string): string[] {
         const text: unknown = JSON.parse(line);
         if (typeof text === 'string' && text.trim()) history.push(text);
       } catch {
-        // A partial or damaged record does not hide the remaining prompts.
       }
       fragments.length = 0;
     };
@@ -63,10 +61,7 @@ export function appendPromptHistory(directory: string, text: string): void {
   try {
     const file = historyPath(directory);
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    // Append each JSON record in one write, so concurrent windows never replace
-    // one another's history. Escaped newlines keep multiline prompts together.
     appendFileSync(file, `${JSON.stringify(text)}\n`, { encoding: 'utf8', mode: 0o600 });
   } catch {
-    // An unwritable data directory must not prevent sending a prompt.
   }
 }

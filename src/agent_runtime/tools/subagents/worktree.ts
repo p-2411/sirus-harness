@@ -4,10 +4,6 @@ import { errorMessage, throwIfAborted } from '../../../abort';
 import { projectGit } from '../../../checkpoints';
 import { dataDirectory } from '../../../dataDirectory';
 
-// Explicit worktree isolation: a branch from HEAD, retained only when changed.
-// Only a directory outside a repository runs the worker in place. A
-// repository without a commit, or one Git cannot inspect, fails the spawn.
-
 const GIT_TIMEOUT_MS = 60_000;
 
 export interface Worktree {
@@ -53,10 +49,6 @@ export async function createWorktree(
     await git(project, ['worktree', 'add', '--quiet', '-b', branch, directory, 'HEAD'], signal);
     throwIfAborted(signal);
   } catch (error) {
-    // A repository that cannot make one fails the spawn: running the worker
-    // in the user's own checkout instead is not a fallback. Git may have
-    // made the branch, or part of the checkout, before it failed. Delete
-    // its ref only if nobody has moved it beyond the starting commit.
     await discardWorktree(project, directory);
     await git(project, ['update-ref', '-d', `refs/heads/${branch}`, startHead]).catch(() => {});
     throwIfAborted(signal);
@@ -65,21 +57,15 @@ export async function createWorktree(
   return { directory, branch, startHead };
 }
 
-// Removes what a failed `worktree add` left of the checkout and forgets it.
-// Whatever git will not remove is removed directly and pruned from the
-// project's administrative files.
 async function discardWorktree(project: string, directory: string): Promise<void> {
   await git(project, ['worktree', 'remove', '--force', directory]).catch(() => {});
   try {
     rmSync(directory, { recursive: true, force: true });
   } catch {
-    // Leaving a directory behind must never hide git's own error.
   }
   await git(project, ['worktree', 'prune']).catch(() => {});
 }
 
-// Both checks matter: a committed edit has a clean tree but still belongs
-// to the worker. Failure to inspect it must leave its work in place.
 export async function removeUnchangedWorktree(project: string, worktree: Worktree): Promise<boolean> {
   try {
     const head = (await git(worktree.directory, ['rev-parse', 'HEAD'])).trim();
@@ -89,7 +75,6 @@ export async function removeUnchangedWorktree(project: string, worktree: Worktre
   } catch {
     return false;
   }
-  // Once removed, a failed branch cleanup must not report a retained path.
   await git(project, ['update-ref', '-d', `refs/heads/${worktree.branch}`, worktree.startHead]).catch(() => undefined);
   return true;
 }

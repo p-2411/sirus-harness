@@ -3,15 +3,11 @@ import type { CommandMenuEntry } from '../../commands/types';
 import { theme } from '../styles/theme';
 import { terminalText } from '../terminal/text';
 
-// The selection after an arrow key, wrapping around at either end.
 export function moveSelection(selected: number, delta: number, length: number): number {
   if (length === 0) return 0;
   return (selected + delta + length) % length;
 }
 
-// The same move in a list that shows `visible` rows at a time from `offset`:
-// the window follows the selection no further than it must to keep it on
-// screen, and never past the end of the list.
 export function moveInWindow(
   position: { selected: number; offset: number },
   delta: number,
@@ -25,8 +21,6 @@ export function moveInWindow(
   return { selected, offset: Math.min(offset, Math.max(0, length - visible)) };
 }
 
-// A list the user walks with the arrow keys, shown where the command hints
-// normally sit. The caller owns the selected index and the key handling.
 export function SelectMenu({
   items,
   selected,
@@ -54,10 +48,7 @@ export function SelectMenu({
         }
         choiceIndex++;
         const active = choiceIndex === selected;
-        // What is in effect now carries a check after its label.
         const label = item.current ? `${item.label} ✓` : item.label;
-        // One line per choice: the label keeps its column and a long
-        // description is cut at the edge rather than wrapped under it.
         return (
           <Box key={item.key}>
             <Box width={2} flexShrink={0}>

@@ -37,7 +37,6 @@ test('serves the catalog plus whatever a scripted runtime is bound to', () => {
   }
 });
 
-// What a runtime is started with, less what each test is about.
 function runtimeOptions(overrides: Partial<RuntimeOptions>): RuntimeOptions {
   return {
     vendor: 'gpt',
@@ -55,9 +54,6 @@ function runtimeOptions(overrides: Partial<RuntimeOptions>): RuntimeOptions {
   };
 }
 
-// A restored session, or the subagent setting, can name a model a vendor
-// has since stopped listing. It has no credential, and must not be started
-// on the process's own environment instead.
 test('a model no vendor knows any more is refused before any adapter starts', async () => {
   const start = spyOn(acp, 'startAcpRuntime').mockRejectedValue(new Error('an adapter was started'));
   try {
@@ -90,9 +86,6 @@ test('model choices come exclusively from cached vendor reports', () => {
   }
 });
 
-// Two windows share one listed-models.json. What another window's runtime
-// reported is seen here at once, and a write here changes only its own
-// vendor's list or model's facts, never putting back an older copy.
 test('model lists and facts another window writes are read, and kept by this window\'s writes', () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'sirus-listed-windows-'));
   const previous = process.env.SIRUS_DATA_DIR;
@@ -123,8 +116,6 @@ test('model lists and facts another window writes are read, and kept by this win
   }
 });
 
-// A model's default is a thinking level. Sirus once kept Claude's unset
-// "default" row as one, which the status row then showed as the level.
 test('a model default kept before it had to be a level is read back as unknown', () => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'sirus-listed-default-'));
   const previous = process.env.SIRUS_DATA_DIR;
@@ -214,8 +205,6 @@ describe('provider credentials', () => {
     expect(maskApiKey('abc')).toBe('…');
   });
 
-  // The sidebar row: the source a runtime is on, then the one the most recent
-  // runtime started on, and the preferred one once the runtimes are gone.
   test('reports the source each runtime is on until the list changes', () => {
     const provider = providerFor('claude');
     const stored = provider.sources.addApiKey('sk-ant-stored-abcd');
@@ -226,7 +215,6 @@ describe('provider credentials', () => {
     provider.markActive('sirus', stored);
     expect(provider.activeSource()).toMatchObject({ id: stored.id });
     expect(provider.activeSource('sirus')).toMatchObject({ id: stored.id });
-    // A runtime nothing was recorded for falls back to the preferred source.
     expect(provider.activeSource('reviewer')).toMatchObject({ id: subscription.id });
 
     provider.markActive('reviewer', subscription);
@@ -234,7 +222,6 @@ describe('provider credentials', () => {
     provider.clearActive('sirus');
     expect(provider.activeSource('sirus')).toMatchObject({ id: subscription.id });
 
-    // Any change to the list invalidates every per-runtime choice.
     provider.markActive('sirus', stored);
     provider.sources.addApiKey('sk-ant-another-9999');
     expect(provider.activeSource('sirus')).toMatchObject({ key: 'sk-ant-another-9999' });
@@ -256,8 +243,6 @@ describe('provider credentials', () => {
   });
 });
 
-// The credential is nothing but the environment the agent process is started
-// with, so this is where an API key and a profile become one.
 describe('credential environments', () => {
   let directory: string;
   let previous: Record<string, string | undefined>;
@@ -305,8 +290,6 @@ describe('credential environments', () => {
   test('the launch logs Codex in with a key only inside a home Sirus made for it', async () => {
     const keyed = sourceEnvironment('gpt', { id: 'k', kind: 'api', key: 'sk-proj-run-5678' });
     expect((await launchFor(runtimeOptions({ env: keyed }))).authenticate).toEqual({ methodId: 'api-key' });
-    // The shell's own key with no home of Sirus's: a login would land in the
-    // user's Codex home and replace their ChatGPT sign-in.
     const shell = { OPENAI_API_KEY: 'sk-proj-shell-0000' };
     expect((await launchFor(runtimeOptions({ env: shell }))).authenticate).toBeUndefined();
     expect((await launchFor(runtimeOptions({ env: { ...shell, CODEX_HOME: path.join(os.homedir(), '.codex') } }))).authenticate)
@@ -348,15 +331,11 @@ test('worker launch policies disable native delegation and apply definition tool
   const codex = await launchFor({ ...options, vendor: 'gpt', model: 'gpt-5.6-luna' });
   expect(codex.env.INITIAL_AGENT_MODE).toBe('read-only');
   expect(JSON.parse(codex.env.CODEX_CONFIG!).features.multi_agent).toBe(false);
-  // Sirus's own config switches on an unstable feature; Codex must not warn
-  // the user about it.
   expect(JSON.parse(codex.env.CODEX_CONFIG!).suppress_unstable_features_warning).toBe(true);
   // 1.13.1 unsubscribes forks: a resume is required to receive updates.
   expect(codex.forkNeedsResume).toBe(true);
 });
 
-// Every source and generated file lives in a scratch home. The vendors still
-// own discovery; these tests check only the folders Sirus hands to them.
 describe('shared vendor skills', () => {
   let directory: string;
   let project: string;
@@ -453,8 +432,6 @@ describe('shared vendor skills', () => {
     return target;
   }
 
-  // Stop at each link: descending through it would mistake the user's own
-  // files for generated files and would hide accidental copied skill trees.
   function links(root: string): string[] {
     return readdirSync(root).flatMap(name => {
       const entry = path.join(root, name);
@@ -696,8 +673,6 @@ describe('shared vendor skills', () => {
   });
 });
 
-// `codex app-server`, which the account helper starts for one request at a
-// time: a child that answers each request as the test says, or not at all.
 type AppServerAnswer = { result: unknown } | { error: { message: string } } | null;
 
 function fakeAppServer(answer: (method: string) => AppServerAnswer) {

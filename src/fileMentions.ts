@@ -18,12 +18,8 @@ export const MAX_MENTION_DIRECTORY_ENTRIES = 100;
 
 const BARE_PATH = new RegExp(`^${FILE_PATH_CHARACTER.source}+$`);
 
-/** A mention for a file, or for a directory when the path ends in '/'. */
 export function formatFileMention(filePath: string): string {
   const withoutPrefix = filePath.startsWith('./') ? filePath.slice(2) : filePath;
-  // Quote extensionless names so they remain unambiguous file references (a
-  // directory's trailing slash already is one), and a path with an @ in it,
-  // so no part of it reads as a participant's name.
   return (withoutPrefix.endsWith('/') || path.basename(withoutPrefix).includes('.'))
     && !withoutPrefix.includes('@') && BARE_PATH.test(withoutPrefix)
     ? `@${withoutPrefix}`
@@ -43,14 +39,9 @@ export function parseFileMentions(text: string, directory?: string): FileMention
       try { filePath = JSON.parse(filePath); } catch { continue; }
     }
     const explicit = quoted || filePath.startsWith('./') || filePath.startsWith('../') || path.isAbsolute(filePath);
-    // Plain @agent names retain their routing meaning. Unprefixed filenames
-    // and paths are references only when a local match exists; this preserves
-    // package names such as @scope/package in ordinary prompt text.
     if (!explicit && !(directory && /[./]/.test(filePath) && existsSync(path.resolve(directory, filePath)))) continue;
     candidates.push({ start: match.index!, end: match.index! + match[0].length, path: filePath });
   }
-  // Quoted paths are valid mention syntax, while ordinary quoted examples are
-  // not. Mask candidates before asking the shared prose parser about scope.
   let masked = text;
   for (const mention of [...candidates].reverse()) {
     masked = masked.slice(0, mention.start) + 'x'.repeat(mention.end - mention.start) + masked.slice(mention.end);
@@ -65,7 +56,6 @@ function readTextFile(filePath: string): { text: string; bytes: number } {
     const stat = fstatSync(descriptor);
     if (!stat.isFile()) throw new Error('Only regular text files can be mentioned.');
     if (stat.size > MAX_MENTION_FILE_BYTES) throw new Error('File mentions are limited to 256 KiB per file.');
-    // Read at most one byte beyond the limit even if the file grows after stat.
     const buffer = Buffer.alloc(MAX_MENTION_FILE_BYTES + 1);
     let bytes = 0;
     while (bytes < buffer.length) {
@@ -84,7 +74,6 @@ function readTextFile(filePath: string): { text: string; bytes: number } {
   }
 }
 
-// Fences a snapshot so neither its heading nor its body can close it early.
 function snapshotBlock(filePath: string, heading: string, body: string): TextBlock {
   let longestBackticks = 2;
   for (const match of (heading + body).matchAll(/`+/g)) longestBackticks = Math.max(longestBackticks, match[0].length);
@@ -92,7 +81,6 @@ function snapshotBlock(filePath: string, heading: string, body: string): TextBlo
   return { type: 'text', filePath, text: `\n\n${fence}\n${heading}\n${body}\n${fence}` };
 }
 
-// What a directory holds, one level deep; the agent reads on from there.
 function directoryListing(directory: string): string {
   const { entries, count } = listDirectoryEntries(directory, MAX_MENTION_DIRECTORY_ENTRIES);
   if (count === 0) return '(empty)';
@@ -101,10 +89,6 @@ function directoryListing(directory: string): string {
   return shown.join('\n');
 }
 
-// An attachment as the chat names it, read back from the block
-// `snapshotBlock` wrote (a blank line, the fence, the heading, the body, the
-// fence), the way Claude Code notes one: "Read notes.txt (12 lines)", or for a
-// directory "Listed src/ (8 entries)". A final newline ends a file's last line.
 export function describeAttachment(block: TextBlock): string {
   const lines = block.text.split('\n').slice(4, -1);
   if (block.filePath?.endsWith('/')) {

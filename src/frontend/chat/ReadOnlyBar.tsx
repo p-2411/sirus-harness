@@ -6,12 +6,6 @@ import { isTerminalReport } from './editor';
 import type { Feedback } from '../../commands/feedback';
 import type { ParticipantColors } from '../MentionText';
 
-// What takes the input bar's place on a session another Sirus window owns.
-// The conversation can be read here as that window saves it, and nothing typed
-// here could reach it: there is no draft, no command and no approval to answer.
-// Reading and leaving still work, as they do above it: the arrows change the
-// agent shown, which is this window's own place in it and is never saved, and
-// Ctrl+C twice quits.
 export function ReadOnlyBar({ feedback, participantColors, onSelectAgent, onExit, onExitHint }: {
   feedback: Feedback | null;
   participantColors: ParticipantColors;

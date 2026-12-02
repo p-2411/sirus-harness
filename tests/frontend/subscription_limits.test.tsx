@@ -97,7 +97,6 @@ test('shows the active subscription and follows fallback, removal and API select
   ]);
   const subscription = (profile: string) =>
     current.sources.list().find(source => source.kind === 'subscription' && source.profile === profile)!;
-  // Capture the initial sidebar output while all provider reads are pending.
   const firstFrame = stripAnsi(renderToString(<Sidebar sessions={[]} currSession={null}
     selectSession={() => {}} focusDraftSession={() => {}} deleteSession={() => {}} renameSession={() => {}} />, { columns: 26 }));
   reader.mockClear();
@@ -127,9 +126,6 @@ test('shows the active subscription and follows fallback, removal and API select
     expect(output.split('\n').find(line => line.includes('codex:'))?.trimEnd().endsWith(resetDate(codexResets.two))).toBe(true);
     expect(output.split('\n').find(line => line.includes('claude:'))?.trimEnd().endsWith(claudeResetLabel)).toBe(true);
     expect(reader.mock.calls.map(call => call[2]).sort()).toEqual(['claude-one', 'two']);
-    // Every read is a vendor process. A change to the list that leaves the
-    // rows as they are reads nothing again, and neither does a runtime
-    // starting and stopping on a subscription already shown.
     reader.mockClear();
     current.sources.promote('two');
     current.markActive('sidebar-worker', subscription('two'));
@@ -138,8 +134,6 @@ test('shows the active subscription and follows fallback, removal and API select
     expect(reader).not.toHaveBeenCalled();
     expect(output).toContain('codex: 10%');
     expect(output).toContain('claude: 80%');
-    // A participant whose runtime fell back to the other subscription: the
-    // row follows the credential that runtime is actually on.
     current.markActive('sidebar-test', subscription('one'));
     await flush();
     expect(output).toContain('codex: 75%');
@@ -153,7 +147,6 @@ test('shows the active subscription and follows fallback, removal and API select
     await flush();
     expect(output).toContain('codex: 10%');
     expect(output).toContain('claude: 80%');
-    // A subscription shown for the first time is read at once.
     reader.mockResolvedValue({ windows: [], unavailable: 'could not read limits' });
     providerFor('claude').sources.addSubscription('claude-two');
     await flush();

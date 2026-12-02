@@ -129,7 +129,6 @@ describe('worktree checkpoints', () => {
   test('restores the exact bytes whatever the project attributes say, in older shadow repositories too', async () => {
     const project = setup('exact-bytes');
     git(project, 'init', '-q');
-    // A shadow repository made by a build that did not write its attributes.
     expect(await captureCheckpoint(project, 'empty')).not.toBeNull();
     rmSync(path.join(checkpointRepository(project), 'info', 'attributes'), { force: true });
 

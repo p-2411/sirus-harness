@@ -3,8 +3,6 @@ import { approvalFields } from '../src/remote/push';
 
 describe('lock-screen approval buttons', () => {
   test('answer with the first option of each kind, as the terminal picks it', () => {
-    // A vendor can list a broader grant under a kind already offered, as
-    // leaving plan mode with permissions bypassed after auto-accepting edits.
     const fields = approvalFields({ options: [
       { optionId: 'accept-edits', name: 'Yes, and auto-accept edits', kind: 'allow_always' },
       { optionId: 'once', name: 'Yes', kind: 'allow_once' },
@@ -26,7 +24,6 @@ describe('lock-screen approval buttons', () => {
   });
 
   test('offer no Allow when nothing allows once', () => {
-    // An Allow button here asked for Face ID and then couldn't answer.
     const fields = approvalFields({ options: [
       { optionId: 'always', name: 'Yes, always', kind: 'allow_always' },
       { optionId: 'no', name: 'No', kind: 'reject_once' },

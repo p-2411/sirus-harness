@@ -63,7 +63,6 @@ describe('system prompt', () => {
     const prompt = sirusPrompt();
     expect(prompt).toContain('You are running inside Sirus');
     expect(prompt).toContain('the default participant, @sirus');
-    // The vendor's own prompt and instruction files cover the rest.
     for (const restated of ['Scope and autonomy', 'Verification', 'Working directory', 'AGENTS.md', 'SIRUS.md']) {
       expect(prompt).not.toContain(restated);
     }
@@ -77,7 +76,6 @@ describe('system prompt', () => {
     expect(owner).toContain('Inspect or merge the branch yourself');
     expect(owner).toContain('SendMessage with to (id or name) and message');
     expect(owner).toContain('context "owner"');
-    // Nothing tells it to wait, poll or read a stream file any more.
     expect(owner).not.toContain('streamFile');
     expect(owner).not.toContain('wait true');
   });
@@ -156,8 +154,6 @@ describe('system prompt', () => {
     }
   });
 
-  // The switch is read by the tool server on every request, so the prompt
-  // never changes with it and no runtime has to start again.
   test('keeps the same memory guidance whether memory access is on or off', () => {
     const directory = mkdtempSync(join(tmpdir(), 'sirus-memory-prompt-'));
     const previousDirectory = process.env.SIRUS_DATA_DIR;
@@ -167,7 +163,6 @@ describe('system prompt', () => {
       const on = sirusPrompt();
       expect(openSettings(directory).set({ memoryEnabled: false })).toBe(true);
       expect(sirusPrompt()).toBe(on);
-      // True both ways: the tools stay listed while memory is off.
       expect(on).toContain('While access is off the memory tools refuse every call');
       expect(on).not.toContain('not listed');
     } finally {

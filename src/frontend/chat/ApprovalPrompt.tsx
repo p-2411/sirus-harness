@@ -16,7 +16,6 @@ interface ApprovalChoice {
   feedback?: boolean;
 }
 
-// The key each kind of option answers to, when the vendor offers one of each.
 const KIND_KEYS: Record<PermissionOptionKind, string> = {
   allow_once: 'y',
   allow_always: 'a',
@@ -24,10 +23,6 @@ const KIND_KEYS: Record<PermissionOptionKind, string> = {
   reject_always: 'd',
 };
 
-// One choice per option the vendor offered, in its order and in its words:
-// both vendors say exactly what an option does ("don't ask again for these
-// files", "clear context and use auto mode"), and often offer two of a kind.
-// Keys follow the kind when no kind repeats, and count up otherwise.
 export function approvalChoices(request: ApprovalRequest): ApprovalChoice[] {
   const kinds = request.options.map(option => option.kind);
   const byKind = new Set(kinds).size === kinds.length;
@@ -44,8 +39,6 @@ export function approvalChoices(request: ApprovalRequest): ApprovalChoice[] {
   return choices;
 }
 
-// A plan or a call's arguments up for approval are read in full, up to about
-// a screen of them; a change, the way a row previews one.
 const DETAIL_LINES = 30;
 const DIFF_LINES = 16;
 
@@ -55,9 +48,6 @@ function cut(lines: readonly string[]): string[] {
     : [...lines];
 }
 
-// What the user is approving, one item per line: where the call lands, then
-// the change it makes, the command it runs, the plan it would carry out, or
-// failing all of those its arguments, one to a line.
 export function approvalDetail(call: ToolCallBlock): string[] {
   const lines = call.locations.map(location => terminalText(location.path));
   const diff = editPreview(call, DIFF_LINES);
@@ -71,26 +61,19 @@ export function approvalDetail(call: ToolCallBlock): string[] {
   return [...lines, ...cut(argumentLines(call))];
 }
 
-// The card numbers nothing: an edit up for approval has not landed anywhere.
 function markLine(line: DiffLine): string {
   const text = terminalText(line.text);
   return line.sign === ' ' ? text : `${line.sign} ${text}`;
 }
 
-// "wants to read src/app.ts": the line's verb loses its capital mid-sentence.
 function sentenceCase(line: string): string {
   return line.charAt(0).toLowerCase() + line.slice(1);
 }
 
-// What the card says the agent wants to do: the call's line, mid-sentence,
-// or for a plan, to go ahead with it, as Claude Code asks "Would you like to
-// proceed?".
 export function approvalAction(call: ToolCallBlock): string {
   return planText(call) ? 'proceed with this plan' : sentenceCase(toolLine(call));
 }
 
-// Detail lines carry their own marks: removed and added lines of an edit,
-// the shell prompt of a command. Colour follows the mark.
 function detailColor(line: string): string {
   const content = line.trimStart();
   if (content.startsWith('+ ')) return theme.success;
@@ -99,9 +82,6 @@ function detailColor(line: string): string {
   return theme.textMuted;
 }
 
-// A pending permission prompt as a framed card: who is asking and what for
-// in its top edge, what the call would do, and the choices with their keys.
-// The prompt bar holds the selection and reads the keys.
 export function ApprovalPrompt({ request, waiting, selected, feedback }: {
   request: ApprovalRequest;
   waiting: number;
@@ -110,7 +90,6 @@ export function ApprovalPrompt({ request, waiting, selected, feedback }: {
 }) {
   const choices = approvalChoices(request);
   const detail = approvalDetail(request.toolCall);
-  // A plan is prose: it wraps, and its bullets are not a diff's marks.
   const plan = request.toolCall.kind === 'switch_mode';
   return (
     <FramedCard

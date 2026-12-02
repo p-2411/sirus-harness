@@ -1,8 +1,5 @@
 import SwiftUI
 
-// A waiting approval or question, with who is asking, what for, and the
-// answers. The conversation morphs an approval from the composer and a
-// question from the status pill. Amber marks approvals, platinum questions.
 struct RequestCard: View {
     let request: Request
     let waiting: Int
@@ -61,13 +58,8 @@ struct RequestCard: View {
     }
 }
 
-// Content that may be long sits in its own scroll, so the card never pushes
-// the transcript off the screen: as tall as the content up to the limit,
-// and shorter still when the keyboard leaves less room. Dragging it puts
-// the keyboard away, as a number pad has no key for that.
 private struct Bounded<Content: View>: View {
     let limit: CGFloat
-    // What it keeps however short of room the card is.
     var minimum: CGFloat = 0
     @ViewBuilder let content: Content
     @State private var height: CGFloat = 0
@@ -92,8 +84,6 @@ private struct ApprovalBody: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // What is being approved stays in view: at least its first lines,
-            // with the answers scrolling first when there are many.
             Bounded(limit: 220, minimum: 96) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(request.title ?? "Use a tool")
@@ -112,15 +102,9 @@ private struct ApprovalBody: View {
                 Text(failure).font(.system(size: 13)).foregroundStyle(Palette.red).lineLimit(3)
                     .padding(.horizontal, 20).padding(.bottom, 8)
             }
-            // Allowing once is the prominent answer, else the first that
-            // allows. Vendors can list a broader grant first, such as leaving
-            // plan mode with permissions bypassed, and that should never be
-            // the easy tap.
+            // Prefer allow_once as primary; vendors may list broader grants first.
             let prominent = (request.options.first(where: { $0.kind == "allow_once" })
                 ?? request.options.first(where: { !$0.rejects }))?.id
-            // The answers keep their room before the detail does, and scroll
-            // too once even they don't fit, so the card never grows past
-            // the top of the screen.
             Bounded(limit: .infinity) {
                 VStack(spacing: 8) {
                     ForEach(request.options) { option in
@@ -154,8 +138,6 @@ private struct ApprovalBody: View {
             .layoutPriority(1)
         }
         .padding(.bottom, 12)
-        // Why an answer failed opens up in the card rather than jumping in,
-        // and the answer on its way turns to a spinner.
         .animation(Motion.settle, value: failure)
         .animation(Motion.fade, value: busy)
         .sensoryFeedback(.impact(weight: .medium), trigger: answered)
@@ -181,16 +163,13 @@ private struct ApprovalBody: View {
     }
 }
 
-// A question card: every field of the form in one scroll, answered the way
-// the TUI's QuestionCard answers it. A lone single-choice question is sent
-// the moment an option is tapped.
 private struct QuestionBody: View {
     let request: Request
     let client: RemoteClient
-    @State private var chosen: [String: String] = [:]        // single choice and yes/no
-    @State private var picked: [String: [String]] = [:]      // multiple choice, in tap order
-    @State private var otherOn: Set<String> = []             // fields with "Other…" chosen
-    @State private var typed: [String: String] = [:]         // text, number and "Other…" answers
+    @State private var chosen: [String: String] = [:]
+    @State private var picked: [String: [String]] = [:]
+    @State private var otherOn: Set<String> = []
+    @State private var typed: [String: String] = [:]
     @State private var failure: String?
     @State private var busy = false
     @State private var answered = 0
@@ -247,9 +226,6 @@ private struct QuestionBody: View {
             .padding(.top, 4)
             .padding(.bottom, 12)
         }
-        // As the approval's: a failure or an answer of the user's own opens
-        // up in the card. Every keystroke clears the failure, but only the
-        // first changes it, so typing itself never animates.
         .animation(Motion.settle, value: failure)
         .animation(Motion.settle, value: otherOn)
         .animation(Motion.fade, value: busy)
@@ -365,9 +341,6 @@ private struct QuestionBody: View {
         if instant { submit() }
     }
 
-    // The content QuestionCard would send: a single choice as its value, a
-    // multiple one as a list, an answer of the user's own in the field the
-    // agent named for it, and nothing for a question skipped.
     private func submit() {
         var content: [String: AnswerValue] = [:]
         for field in request.fields {
@@ -378,8 +351,7 @@ private struct QuestionBody: View {
                 if otherOn.contains(field.key) && custom.isEmpty { return fail("Enter your own answer for \(title).") }
                 if field.multiple {
                     let values = picked[field.key, default: []]
-                    // Counted in Double: the bounds come from the agent, and
-                    // one past Int's range would trap in a conversion.
+                    // Compare in Double because unbounded agent limits can trap Int conversion.
                     let minimum = max(field.required ? 1 : 0, (field.minimum ?? 0).rounded(.towardZero))
                     if custom.isEmpty && (field.required || !values.isEmpty) && Double(values.count) < minimum {
                         return fail("Choose at least \(numberText(minimum)) for \(title).")
@@ -424,7 +396,6 @@ private struct QuestionBody: View {
         send(.accept(content))
     }
 
-    // A whole number without its ".0", when it fits in an Int.
     private func numberText(_ value: Double) -> String {
         value.rounded() == value && abs(value) < 1e15 ? String(Int(value)) : String(value)
     }
@@ -441,9 +412,7 @@ private struct QuestionBody: View {
         }
     }
 
-    // QuestionCard.tsx questionText: Claude puts a lone question in the message
-    // and a short header in the title; Codex the question in the title and a
-    // header in the description.
+    // Claude puts lone questions in message; Codex puts them in title.
     private func questionText(_ field: QuestionField) -> (question: String, label: String?) {
         let single = request.fields.count == 1
         let candidates = [single ? request.message : nil, field.description, field.title].compactMap { $0 }.filter { !$0.isEmpty }

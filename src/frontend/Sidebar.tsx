@@ -19,7 +19,6 @@ import type { UpdateState } from '../updater';
 import { applyInputEdit, createInputHistory, inputEditForKey, isTerminalReport, type InputState } from './chat/editor';
 
 export const SIDEBAR_WIDTH = 26;
-// Left padding, the status dot, right padding, and the divider.
 export const COLLAPSED_SIDEBAR_WIDTH = 4;
 
 const SIDEBAR_TIME_FORMAT = new Intl.DateTimeFormat('en-US', {
@@ -37,8 +36,6 @@ export function formatSidebarTime(time: Date | number): string {
   return SIDEBAR_TIME_FORMAT.format(time);
 }
 
-// How long ago a session was last active, in the fewest characters: nothing
-// for a session that predates activity tracking.
 export function formatRelativeTime(then: number, now: number = Date.now()): string {
   if (then <= 0) return '';
   const seconds = Math.max(0, Math.round((now - then) / 1000));
@@ -52,21 +49,14 @@ export function formatRelativeTime(then: number, now: number = Date.now()): stri
   return SIDEBAR_DATE_FORMAT.format(then);
 }
 
-// A session as a list shows it: its name, where it runs and when it was last
-// active. A session this window holds is listed as itself and shows what goes
-// on in it; any other is listed from its file (`SavedSession`), which says
-// nothing of what another window is doing with it, and says why it cannot be
-// opened where this build could not make a session of the file.
 export type SessionListing = Pick<Session, 'getId' | 'getName' | 'getDirectory' | 'getLastActivity'> & {
   getProblem?: () => SessionFileProblem | null;
 };
 
-// Whether the session's file is one this build could not make a session of.
 export function cannotOpen(session: SessionListing): boolean {
   return (session.getProblem?.() ?? null) !== null;
 }
 
-// Keep the current project first; each group follows its latest activity.
 export function sessionsByRecency<T extends SessionListing>(sessions: readonly T[], directory?: string): T[] {
   return [...sessions].sort((left, right) => {
     const project = directory ? Number(right.getDirectory() === directory) - Number(left.getDirectory() === directory) : 0;
@@ -74,9 +64,6 @@ export function sessionsByRecency<T extends SessionListing>(sessions: readonly T
   });
 }
 
-// Re-renders a list as the sessions in it that this window holds change,
-// since activity in any of them can change the order; a session listed from
-// its file changes only with the list.
 export function useListedSessions(sessions: readonly SessionListing[]): void {
   const subscribe = useCallback((listener: () => void) => {
     const unsubscribe = sessions.flatMap(session => session instanceof Session ? [session.subscribe(listener)] : []);
@@ -93,7 +80,6 @@ export function matchesSession(session: SessionListing, query: string): boolean 
   return !text || `${session.getName()} ${session.getId()} ${session.getDirectory()}`.toLocaleLowerCase().includes(text);
 }
 
-// The wall clock, refreshed on the minute, for the header and relative times.
 function useMinuteClock(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -111,9 +97,6 @@ function useMinuteClock(): number {
   return now;
 }
 
-// What the update state asks of the user takes the clock's place: the
-// command that installs a newer release, and once one is installed, a restart
-// into it. A source checkout is updated with git and keeps its clock.
 function updateNotice(state: UpdateState | null): string | null {
   if (state?.kind === 'available') return '/update';
   if (state?.kind === 'restart') return `restart → ${state.installed}`;
@@ -140,9 +123,7 @@ export const SESSION_STATUS_APPEARANCE = {
   working: { symbol: '⠋', color: theme.pending },
   attention: { symbol: '!', color: theme.pending },
   error: { symbol: '●', color: theme.danger },
-  // Half filled: open in another Sirus window, which is running it.
   elsewhere: { symbol: '◐', color: theme.textMuted },
-  // Its file is not one this build can make a session of: it cannot be opened.
   unreadable: { symbol: '✕', color: theme.danger },
 } as const;
 
@@ -168,7 +149,6 @@ export function SessionItem<T extends SessionListing>({ session, isSelected, onS
   collapsed?: boolean;
   visible?: boolean;
   showDirectory?: boolean;
-  // Another Sirus window that is still running owns the session.
   ownedElsewhere?: boolean;
 }) {
   const ref = useRef<DOMElement>(null);
@@ -185,8 +165,6 @@ export function SessionItem<T extends SessionListing>({ session, isSelected, onS
     }
   }, [onSelect, onRename, session, rename, confirmingDelete]);
   const hovered = useClickable(ref, select);
-  // the delete control only exists while the row is hovered; unmounted, its
-  // ref is null and it cannot be hit
   const deleteRef = useRef<DOMElement>(null);
   const remove = useCallback(() => onDelete(session), [onDelete, session]);
   useClickable(deleteRef, remove);
@@ -194,7 +172,6 @@ export function SessionItem<T extends SessionListing>({ session, isSelected, onS
   const noRef = useRef<DOMElement>(null);
   const yesHovered = useClickable(yesRef, () => onConfirmDelete?.());
   const noHovered = useClickable(noRef, () => onCancelEdit?.());
-  // What is going on in it, where this window holds it.
   const held = session instanceof Session ? session : null;
   const subscribe = useCallback((listener: () => void) => held?.subscribe(listener) ?? (() => {}), [held]);
   const getSnapshot = useCallback(() => held?.getVersion() ?? 0, [held]);
@@ -220,7 +197,6 @@ export function SessionItem<T extends SessionListing>({ session, isSelected, onS
   const status = sessionStatusAppearance(held?.getStatus() ?? 'idle', hasUnread && !isSelected, needsYou, ownedElsewhere, cannotOpen(session));
   const activity = formatRelativeTime(session.getLastActivity(), now);
 
-  // Keep unread state while offscreen, but remove the row's mouse target.
   if (!visible) return null;
 
   return (
@@ -259,8 +235,6 @@ export default function SideBar<T extends SessionListing>({ sessions, currSessio
   sessions: readonly T[]; currSession: SessionListing | null; selectSession: (session: T) => void; focusDraftSession: () => void;
   deleteSession: (session: T) => void; renameSession: (session: T, name: string) => void; collapsed?: boolean;
   directory?: string; onFocusChange?: (focused: boolean) => void; isActive?: boolean; updateState?: UpdateState | null;
-  // The sessions another Sirus window owns, which this one can show and select
-  // but not rename or delete; `onRefuse` says so.
   ownedElsewhere?: ReadonlySet<string>; onRefuse?: (session: T, action: string) => void;
 }) {
   const ref = useRef<DOMElement>(null);
@@ -314,8 +288,6 @@ export default function SideBar<T extends SessionListing>({ sessions, currSessio
   const { height } = useBoxMetrics(listRef);
   const visibleRows = Math.max(0, Math.floor(height));
   const [scrollOffset, setScrollOffset] = useState(0);
-  // Sessions out of view above or below take a row each for an arrow saying
-  // so, when the list has rows to spare; the last page leaves room for its one.
   const arrows = visibleRows >= 3 ? 1 : 0;
   const maxOffset = ordered.length > visibleRows ? ordered.length - visibleRows + arrows : 0;
   const offset = Math.min(scrollOffset, maxOffset);
@@ -325,7 +297,6 @@ export default function SideBar<T extends SessionListing>({ sessions, currSessio
   const selectedId = focused ? highlighted?.getId() : currSession?.getId();
   const selectedIndex = ordered.findIndex(session => session.getId() === selectedId);
 
-  // Follow selection and resizing, while letting the wheel browse freely.
   useEffect(() => {
     if (visibleRows === 0) return;
     setScrollOffset(previous => {
@@ -381,10 +352,7 @@ export default function SideBar<T extends SessionListing>({ sessions, currSessio
       return;
     }
     if (key.ctrl && input === 'n') focusDraftSession();
-    // Option+arrows switch sessions even while the input bar shows a picker.
     if (!key.meta || ordered.length === 0) return;
-    // The session on screen may be a view of a listed one: they are the same
-    // session by id, not the same object.
     const currentIndex = ordered.findIndex(session => session.getId() === currSession?.getId());
     if (key.downArrow) selectSession(ordered[(currentIndex + 1) % ordered.length]);
     if (key.upArrow) selectSession(ordered[(Math.max(currentIndex, 0) - 1 + ordered.length) % ordered.length]);

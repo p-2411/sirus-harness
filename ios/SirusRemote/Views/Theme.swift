@@ -1,11 +1,5 @@
 import SwiftUI
 
-// src/frontend/styles/theme.ts on the phone: platinum and arctic white on the
-// near-black ground, gunmetal hairlines, periwinkle kept for mentions of
-// known participants and the one green for tool activity. Amber and red are
-// small marks only, where the TUI uses them: amber for what needs the user
-// (and the sidebar's working spinner), red for what failed. Work in progress
-// is silver, never a fill.
 enum Palette {
     static let ground = Color(hex: 0x0C0E11)
     static let platinum = Color(hex: 0xC8CDD5)
@@ -19,7 +13,6 @@ enum Palette {
     static let amber = Color(hex: 0xE3B341)
     static let green = Color(hex: 0x00C853)
     static let red = Color(hex: 0xBF6A6A)
-    // The faint fill of a control at rest on the ground or on glass.
     static let fill = Color.white.opacity(0.08)
 }
 
@@ -30,67 +23,38 @@ extension Color {
 }
 
 extension Font {
-    // SF Mono for chrome: names, tool rows, status.
     static func mono(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
         .system(size: size, weight: weight, design: .monospaced)
     }
 }
 
-// How things move, kept in one place so the whole app moves one way. Glass
-// that travels (the sidebar, a menu, a card taking the input's place)
-// springs on one curve with little bounce, as a large surface should
-// land rather than wobble; small controls take a quicker spring with a
-// touch more give; what changes in place eases without overshooting; what
-// only appears or goes, fades. Each thing comes from where it belongs, the
-// sidebar from the leading edge and the menus up out of the input, and
-// goes back the way it came.
-//
-// With Reduce Motion on, nothing travels: springs lose their bounce and
-// what would slide cross-fades, briefly. What moves is read from a value
-// made with the setting; what is static moves nothing, so is the same
-// either way.
 struct Motion {
     var reduced = false
 
-    // Glass that travels: the sidebar opening, a menu rising, a card taking
-    // the input's place, the rail stepping aside.
     var panel: Animation { reduced ? Self.fade : .spring(duration: 0.45, bounce: 0.16) }
-    // A small thing changing state or place: the tabs' thumb, send turning
-    // into stop, a note, the jump to the latest message.
     var snap: Animation { reduced ? .smooth(duration: 0.25) : .spring(duration: 0.3, bounce: 0.2) }
 
-    // Content changing in place: a row opening, a line appearing or going,
-    // the rail taking the marks that fit.
     static var settle: Animation { .smooth(duration: 0.28) }
-    // What fades rather than moves: a control's tint, one screen giving way
-    // to the next, and whatever Reduce Motion keeps still.
     static var fade: Animation { .easeInOut(duration: 0.22) }
-    // A row darkening under the finger, at once; it lets go on `fade`.
     static var press: Animation { .easeOut(duration: 0.12) }
-    // A status dot breathing while something is in progress.
     static var breathe: Animation { .easeInOut(duration: 0.9).repeatForever(autoreverses: true) }
 
-    // The `/` and `@` menu rising out of the input by the given distance.
-    // It starts over the input, so it comes in clear rather than covering it.
     func menu(rising distance: CGFloat) -> AnyTransition {
         if reduced { return .opacity }
         return .offset(y: distance).combined(with: .opacity)
     }
 
-    // A note slipping in a little way from the edge it keeps to.
     func note(from edge: VerticalEdge) -> AnyTransition {
         if reduced { return .opacity }
         return .offset(y: edge == .top ? -16 : 16).combined(with: .opacity)
     }
 
-    // A small control appearing where it stands.
     var pop: AnyTransition {
         if reduced { return .opacity }
         return .scale(scale: 0.85).combined(with: .opacity)
     }
 }
 
-// One device pixel of gunmetal.
 struct Hairline: View {
     var color = Palette.line
     @Environment(\.displayScale) private var scale
@@ -100,7 +64,6 @@ struct Hairline: View {
     }
 }
 
-// A small status dot that breathes while something is in progress.
 struct Pulse: View {
     let color: Color
     var active = true
@@ -118,8 +81,6 @@ struct Pulse: View {
     }
 }
 
-// Rows darken a touch under the finger instead of flashing grey: at once
-// on the touch, easing back on the release, as a system button does.
 struct RowPress: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -128,10 +89,6 @@ struct RowPress: ButtonStyle {
     }
 }
 
-// The permission mode, which Sirus sends in the TUI's words ("ask for
-// approval", "auto approve", "bypass permissions"), coloured as its status
-// row colours it: muted when Sirus asks, amber when the vendor's reviewer
-// decides, red when nothing is asked.
 func permissionColor(_ mode: String) -> Color {
     let mode = mode.lowercased()
     if mode.hasPrefix("bypass") { return Palette.red }
@@ -139,7 +96,6 @@ func permissionColor(_ mode: String) -> Color {
     return Palette.muted
 }
 
-// Puts the keyboard away, from whichever field has it.
 @MainActor func dismissKeyboard() {
     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
 }

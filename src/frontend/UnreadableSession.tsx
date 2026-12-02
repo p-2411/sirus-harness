@@ -6,11 +6,6 @@ import { useExitConfirmation } from './chat/exitConfirmation';
 import { isTerminalReport } from './chat/editor';
 import type { SessionFileProblem } from '../persistence/sessions';
 
-// What shows where a conversation would, for a listed session whose file
-// this build could not make a session of: which file, what went wrong, and
-// what can be done about it. The file is left as it is, so there is nothing
-// to type into; the sidebar still switches sessions and deletes this one, and
-// Ctrl+C twice quits, as it does everywhere else.
 export default function UnreadableSession({ name, problem, active }: {
   name: string;
   problem: SessionFileProblem;

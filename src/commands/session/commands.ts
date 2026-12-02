@@ -6,7 +6,6 @@ import { generateSessionName } from '../../agent_runtime/session/naming';
 import { notificationMode } from '../../frontend/terminal/notifications';
 import { takesOne, type CommandSpec } from '../types';
 
-// /clear and /new are one command under two names.
 const newSessionCommand = (name: string): CommandSpec => ({
   name,
   description: 'start a new session, keeping this conversation',
@@ -68,9 +67,7 @@ export const exitCommand: CommandSpec = {
   name: 'exit',
   description: 'quit sirus',
   standalone: true,
-  // It leaves every agent, so it waits for every one.
   waitsFor: 'session',
-  // Only a caller that owns the app can quit it.
   run: (args, context) => {
     if (args.length > 0) throw new Error('Usage: /exit');
     if (!context.exit) throw new Error('/exit is not available here.');

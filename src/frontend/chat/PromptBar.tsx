@@ -1,7 +1,3 @@
-// The input bar while it is asking something of the user rather than
-// collecting a message. It answers with a decision, a menu choice or one
-// typed value and then hands the bar back; the draft the user was typing
-// waits untouched in the session, so nothing here knows about it.
 import { useEffect, useRef, useState } from 'react';
 import { Box, Text, useInput, usePaste } from 'ink';
 import { theme } from '../styles/theme';
@@ -33,14 +29,12 @@ export type PromptMode =
   | {
     type: 'approval';
     request: ApprovalRequest;
-    // further prompts queued behind this one for the same session
     waiting: number;
     onDecide: (decision: ApprovalDecision, feedback?: string) => void;
   }
   | {
     type: 'question';
     request: QuestionRequest;
-    // further questions queued behind this one for the same session
     waiting: number;
     onAnswer: (answer: QuestionAnswer) => void;
   }
@@ -53,14 +47,11 @@ export type PromptMode =
   | {
     type: 'entry';
     prompt: string;
-    // A secret is echoed as dots; everything else is typed in the open.
     masked: boolean;
     onSubmit: (value: string) => void;
     onCancel: () => void;
   };
 
-// A menu opens on what is in effect now, as the vendors' own pickers do;
-// anything else on its first choice.
 function initialSelection(mode: PromptMode): number {
   if (mode.type !== 'menu') return 0;
   const index = mode.items.filter((entry): entry is CommandMenuItem => entry.type === 'item').findIndex(item => item.current);
@@ -100,7 +91,6 @@ export function PromptBar({ mode, feedback, participantColors, queuedMessages, w
     if (key.ctrl && enteredInput === 'c') return;
     if (isForeignInput(enteredInput, key)) return;
     if (agentArrows && !key.ctrl && !key.meta && !key.shift && (key.leftArrow || key.rightArrow)) return;
-    // The question card takes its own keys.
     if (mode.type === 'question') return;
 
     if (mode.type === 'approval') {
@@ -142,8 +132,7 @@ export function PromptBar({ mode, feedback, participantColors, queuedMessages, w
       else if (key.return && items[selected]) mode.onSelect(items[selected]);
       return;
     }
-    // Most terminals (macOS included) send DEL for the backspace key, which
-    // Ink reports as key.delete rather than key.backspace.
+    // Most terminals send DEL for backspace, which Ink reports as key.delete.
     const isBackspace = key.backspace || key.delete;
     if (key.escape) mode.onCancel();
     else if (key.return) {
@@ -154,7 +143,6 @@ export function PromptBar({ mode, feedback, participantColors, queuedMessages, w
     else if (isTypedText(key)) setEntry(current => current + enteredInput);
   });
 
-  // A permission or question card stands where the input box stands.
   if (mode.type === 'approval' || mode.type === 'question') {
     return (
       <>

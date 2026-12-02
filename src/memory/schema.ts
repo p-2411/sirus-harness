@@ -1,10 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import type { MemoryLink, MemoryScope } from './store';
 
-// The shape of the memory tables, the v1 -> v3 migration, and the queries that
-// depend on the column layout. Everything here is schema-level: no embedding,
-// no search, no validation of caller input.
-
 export interface SchemaEmbedder {
   readonly model: string;
   readonly dimensions: number;
@@ -105,8 +101,6 @@ export function createVectorTable(database: Database, dimensions: number): void 
   `);
 }
 
-// Records the embedder the vectors were made with, so a later start can tell
-// whether they need making again.
 export function writeEmbeddingSettings(database: Database, embedder: SchemaEmbedder): void {
   const write = database.query(`
     INSERT INTO memory_settings (key, value) VALUES (?, ?)

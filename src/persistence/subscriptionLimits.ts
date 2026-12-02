@@ -4,9 +4,6 @@ import { dataDirectory } from '../dataDirectory';
 import { LIMIT_PERIODS } from '../agent_runtime/types';
 import { readJson, writeJson } from './atomicJson';
 
-// What each subscription had left the last time a provider told us, so the
-// sidebar can show an allowance without asking on every render.
-
 const subscriptionLimitCacheSchema = z.object({
   version: z.literal(1),
   entries: z.array(z.object({

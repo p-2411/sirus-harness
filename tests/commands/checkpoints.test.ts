@@ -41,8 +41,6 @@ describe('checkpoint commands', () => {
     ]);
   });
 
-  // /rewind without a number is the last turn, as /undo was: `/rewind files`
-  // restores the files the last turn changed and keeps the chat.
   test('/rewind without a number targets the last turn, restoring files, chat or both', async () => {
     const { session, checkpoints, rewind, capabilities, confirm } = checkpointSession();
     expect(rewindMenuItems(['files'], session)).toBeNull();

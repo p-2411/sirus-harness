@@ -40,20 +40,13 @@ function compareModelVersions(left: string, right: string): number {
   return left.localeCompare(right, undefined, { numeric: true, sensitivity: 'base' });
 }
 
-// The models of `ids` a typed name can mean: the one it names, else every
-// one it is part of.
 function modelsMatching(reference: string, ids: readonly string[]): string[] {
-  // Claude may list a family alias with a context qualifier, e.g. opus[1m].
-  // Prefer that vendor alias over matching the same family's pinned versions.
   const named = modelNamed(reference, ids);
   if (named) return [named];
   const normalized = reference.toLocaleLowerCase();
   return ids.filter(model => model.toLocaleLowerCase().includes(normalized));
 }
 
-// A typed name is matched against the models the user can run: those the
-// vendors they are signed in to list. A name that only another vendor's
-// models match, in whole or in part, is refused for the sign-in it needs.
 export function resolveModelReference(
   reference: string,
   availableModels: readonly string[] = runnableModelIds(),
@@ -87,12 +80,6 @@ function modelRestartWarning(participantName: string, model: string, session?: C
   return `Switching @${participant.name} to ${model} restarts its session; it keeps the conversation as text.`;
 }
 
-// The models are the vendors' own ids, as each listed them. The participant's
-// model is marked and the menu opens on it; under its vendor it is offered
-// even when the vendor does not list it (a model from before the vendor's
-// list, such as a catalog id), so the menu shows where it stands. Only
-// vendors the user is signed in to are offered, since a model of any other
-// could not run.
 export function modelMenuItems(args: readonly string[] = [], session?: CommandSession): CommandMenuEntry[] | null {
   if (args.length > 1 || (args.length === 1 && !args[0].startsWith('@'))) return null;
   const participant = args[0]?.replace(/^@/, '');
@@ -102,7 +89,6 @@ export function modelMenuItems(args: readonly string[] = [], session?: CommandSe
   if (vendors.length === 0) throw new Error(NO_VENDOR_SIGNED_IN);
 
   return vendors.flatMap(vendor => {
-    // Until the vendor has listed its models there is nothing to choose from.
     const models = modelsOf(vendor);
     if (current && vendorOf(current) === vendor && models.length > 0 && !models.includes(current)) models.unshift(current);
     return [
@@ -129,11 +115,6 @@ export function modelMenuItems(args: readonly string[] = [], session?: CommandSe
   });
 }
 
-// What the user chooses before a conversation starts is what new sessions
-// start with, this one included: the default agent's model and thinking
-// level, and the permission mode. Once the conversation has begun, a choice
-// is that conversation's alone. Null when the choice is no default; false
-// when it is one but could not be saved.
 export function keepAsDefault(
   session: CommandSession,
   changes: Partial<Pick<SettingsShape, 'sirusModel' | 'thinkingLevel' | 'permissionMode'>>,
@@ -157,9 +138,6 @@ export function changeModel(
   if (warning) notify?.(warning);
   const levelBefore = session.getThinkingLevel(normalizedParticipantName);
   session.changeParticipantModel(participantName, resolvedModel);
-  // An empty session whose default is chosen goes on following the default,
-  // as a new session does, until its first message. It keeps the model as
-  // its own if the default could not be saved.
   const kept = isDefaultParticipant(normalizedParticipantName) ? keepAsDefault(session, { sirusModel: resolvedModel }) : null;
   if (kept === false) {
     return {
@@ -168,7 +146,6 @@ export function changeModel(
     };
   }
   if (kept) session.followStartingModel();
-  // A model without the level asked for runs at a lower one, and says so.
   const levelAfter = session.getThinkingLevel(normalizedParticipantName);
   const lowered = levelAfter !== levelBefore
     ? ` ${resolvedModel} does not offer ${levelBefore} thinking, so @${normalizedParticipantName} thinks at ${levelAfter}.`
@@ -179,14 +156,10 @@ export function changeModel(
   };
 }
 
-// A word `/model` or `/thinking` takes for a thinking level.
 export function isThinkingArgument(word: string | undefined): boolean {
   return word === 'default' || parseThinkingLevel(word) !== null;
 }
 
-// Whether a word names a model the vendors list, signed in or not: a model of
-// a vendor the user is not signed in to is still `/model`'s argument, and
-// running the command says to sign in.
 function isModelReference(word: string | undefined): boolean {
   if (word === undefined) return false;
   try {
@@ -197,9 +170,6 @@ function isModelReference(word: string | undefined): boolean {
   }
 }
 
-// `/model`'s grammar in a prompt: whom it is for, the model, and a thinking
-// level after it, `/model @codex gpt-5.5 high`; `/model subagent` and the
-// model subagents run on.
 export function modelArgumentCount(words: readonly string[], session: CommandSession): number | undefined {
   if (words.length === 0) return 0;
   if (words[0] === 'subagent') return words[1] === 'default' || isModelReference(words[1]) ? 2 : 1;
@@ -209,7 +179,6 @@ export function modelArgumentCount(words: readonly string[], session: CommandSes
   return named + 1 + (isThinkingArgument(words[named + 1]) ? 1 : 0);
 }
 
-// `/thinking`'s: an @agent, a level, or both.
 export function thinkingArgumentCount(words: readonly string[]): number | undefined {
   if (words.length === 0) return 0;
   const named = words[0].startsWith('@') ? 1 : 0;
@@ -217,10 +186,6 @@ export function thinkingArgumentCount(words: readonly string[]): number | undefi
   return named === 1 ? 1 : undefined;
 }
 
-// `/model subagent` reads or sets the model spawned subagents run on, a
-// setting of the session. `default` clears it: then each spawn's model
-// argument decides, else the agent definition's, else the spawning
-// participant's own model.
 export function subagentModelCommand(args: readonly string[], session: CommandSession): Feedback {
   const describe = (model: string | null) => `Subagents run on ${model ?? 'the caller’s choice, agent definition, or participant’s own model'}.`;
   if (args.length === 0) return { kind: 'info', text: describe(session.getSubagentModel()) };
@@ -230,9 +195,6 @@ export function subagentModelCommand(args: readonly string[], session: CommandSe
   return { kind: 'success', text: describe(model) };
 }
 
-// The levels a participant's model offers, as its runtime listed them; all
-// of Sirus's while no runtime on the model has said. Throws for a model with
-// none to choose from.
 function thinkingLevelsFor(participantName: string, session: CommandSession): readonly ThinkingLevel[] {
   const offered = session.getOfferedThinkingLevels(participantName);
   if (offered?.length === 0) {
@@ -242,8 +204,6 @@ function thinkingLevelsFor(participantName: string, session: CommandSession): re
   return offered ?? THINKING_LEVELS;
 }
 
-// A participant's depth as the commands name it: the level chosen for it, or
-// its model's default, with what that is once a runtime on the model has shown it.
 export function describeThinking(participantName: string, session: CommandSession): string {
   const level = session.getThinkingLevel(participantName);
   if (level) return level;
@@ -267,8 +227,6 @@ export function changeThinkingLevel(
   }
   session.setThinkingLevel(level, normalizedParticipantName);
   const text = `@${normalizedParticipantName} thinking set to ${level ?? `its model's ${describeThinking(normalizedParticipantName, session)}`}`;
-  // The default agent's level is the one new agents start at, as its model
-  // is the one new sessions start on.
   const kept = isDefaultParticipant(normalizedParticipantName) ? keepAsDefault(session, { thinkingLevel: level ?? null }) : null;
   if (kept) session.followSessionDefaults('thinkingLevel');
   return kept === false
@@ -276,14 +234,11 @@ export function changeThinkingLevel(
     : { kind: 'success', text: `${text}.` };
 }
 
-// The model's default first, then only the levels the participant's model
-// offers, with the one it runs at marked.
 export function thinkingMenuItems(args: readonly string[] = [], session?: CommandSession): CommandMenuItem[] | null {
   if (args.length > 1 || (args.length === 1 && (args[0] === 'default' || parseThinkingLevel(args[0]) || !args[0].startsWith('@')))) {
     return null;
   }
   const participant = args[0]?.replace(/^@/, '');
-  // A name the session does not know yet fails when the command runs.
   const known = session?.getParticipants()
     .some(candidate => candidate.name.toLocaleLowerCase() === (participant ?? DEFAULT_PARTICIPANT).toLocaleLowerCase());
   const current = known ? session!.getThinkingLevel(participant ?? DEFAULT_PARTICIPANT) : undefined;
@@ -308,8 +263,6 @@ export function thinkingMenuItems(args: readonly string[] = [], session?: Comman
   ];
 }
 
-// Up to two arguments, the participant and the level; the spec turns away
-// anything longer.
 export function thinkingCommand(args: readonly string[], session: CommandSession): Feedback {
   if (args.length === 0) {
     return { kind: 'info', text: `@${DEFAULT_PARTICIPANT} thinking is ${describeThinking(DEFAULT_PARTICIPANT, session)}.` };
@@ -326,12 +279,6 @@ export function thinkingCommand(args: readonly string[], session: CommandSession
   throw new Error('Usage: /thinking [participant] [default|low|medium|high|xhigh|max]');
 }
 
-// ── Workers ────────────────────────────────────────────────────────────────
-// A worker is a subagent the session runs in the background. `/agents` is
-// where the user watches one, steers it, stops it, or clears its line.
-
-// The compact age the worker strip and the `/agents` menu both show: 45s,
-// 2m10s, 1h04m. It lives beside the menu so the two cannot drift apart.
 function formatWorkerElapsed(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));
   if (seconds < 60) return `${seconds}s`;
@@ -344,9 +291,6 @@ export function workerAge(run: SubagentRun, now: number = Date.now()): string {
   return formatWorkerElapsed((run.finishedAt ?? now) - run.startedAt);
 }
 
-// Every worker `/agents` offers, in the order it lists them: the ones still
-// working first, then the finished ones the user has not yet dismissed. The
-// strip has an order of its own, since it shows one line at a time.
 function visibleWorkers(workers: readonly SubagentRun[]): SubagentRun[] {
   const shown = workers.filter(run => !run.dismissed);
   return [
@@ -367,18 +311,12 @@ function taskPreview(prompt: string): string {
   return truncate(singleLine(prompt), 60);
 }
 
-// The worker a typed id or name means on the tab `participant` types it on.
-// The list shows every agent's workers, so any of them can be named here; but
-// a name is unique only per owner, so it means the tab's own worker of that
-// name before any other's (see `resolveSubagent`). The menu path passes ids.
 function findWorker(key: string, session: CommandSession, participant?: string): SubagentRun {
   const run = resolveSubagent(session.getWorkers(), key, participant);
   if (!run) throw new Error(`No worker "${key}" in this session. /agents lists them.`);
   return run;
 }
 
-// The title of one worker's own panel or menu, and of its line in the list
-// panel: the name and id it is addressed by, and whose it is.
 function workerHeading(run: SubagentRun): string {
   return `${workerTitle(run)} · @${run.owner}`;
 }
@@ -419,8 +357,6 @@ function workerActions(run: SubagentRun): CommandMenuEntry[] {
   return entries;
 }
 
-// `/agents` lists the session's workers; `/agents <name>` offers what can be
-// done to one. Anything with an action word already chosen simply runs.
 export function agentsMenuItems(
   args: readonly string[],
   session: CommandSession,
@@ -445,8 +381,6 @@ export function agentsMenuItems(
   return workerActions(findWorker(args[0], session, participant));
 }
 
-// The worker's record as text, for the panel: what it was asked, what it is
-// on, where its work is, and the conversation it has had.
 function showWorker(run: SubagentRun): Feedback {
   const transcript = run.transcript.length > 0
     ? run.transcript.flatMap(entry => [
@@ -490,7 +424,6 @@ export function agentsCommand(
 ): Feedback | Promise<Feedback> {
   const action = args[0];
   if (action === undefined) return describeWorkers(session);
-  // A bare id is what the list menu sends; typed on its own it shows the run.
   if (!isWorkerAction(action)) {
     if (args.length > 1) throw new Error('Usage: /agents [show|message|cancel|dismiss] <name>');
     return showWorker(findWorker(action, session, participant));
@@ -502,8 +435,6 @@ export function agentsCommand(
     case 'show':
       return showWorker(run);
     case 'message': {
-      // Typed, the message is the rest of the line; chosen from the menu it
-      // arrives as one final argument the input bar collected.
       const text = args.slice(2).join(' ').trim();
       if (!text) throw new Error(`Usage: /agents message ${workerName(run)} <message>`);
       return session.messageWorker(run.id, text).then(() => ({

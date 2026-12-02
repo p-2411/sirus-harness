@@ -1,36 +1,11 @@
 import { cachedJsonFile } from '../../persistence/atomicJson';
 import { parseThinkingLevel, type LimitPeriod, type ThinkingLevel } from '../types';
 
-// Every fact about the models and vendors Sirus can talk to. This module
-// imports nothing from the rest of the app but the cache its one file is
-// kept through and the allowance windows' names: it is the leaf that the launch specs, the
-// credential store, the login flows and the UI all read from.
-//
-// Which models there are is the vendors' to say: each runtime reports the
-// models its harness offers, and `/model` lists those (see "What the vendors
-// offer" below), so a model Claude Code or Codex adds is there without a
-// change here. MODELS is what Sirus knows about a model beyond its name,
-// including the strengths agents see when choosing a model for delegated work.
-// Profiling a model is one row in MODELS. Adding a vendor starts with one row
-// in VENDOR_TABLE; every per-vendor table, switch and enum elsewhere, the
-// launch spec in src/agent_runtime/runtime/launch.ts among them, then fails
-// to compile until it covers the new vendor (docs/ARCHITECTURE.md lists them).
-
-// Researched model strengths, benchmarks, user reports, and pricing.
 export interface ModelProfile {
-  // What the model is good at and what it is wasted on, in prose.
   strengths: string;
-  // Published results under the metric's own name, each with its score and
-  // the version or date it was measured, so an ageing figure shows its age.
-  // A number nobody published is left out rather than guessed at.
   benchmarks: readonly string[];
-  // What people report after using it: where it shines, where it
-  // disappoints, how fast and how wordy it is, and how it behaves when the
-  // goal is under-specified.
   reviews: string;
-  // Primary sources checked when this profile was researched.
   sources?: readonly string[];
-  // List price in US dollars per million tokens.
   cost: { input: number; output: number; note?: string };
 }
 
@@ -41,34 +16,16 @@ export interface ModelInfo {
 }
 
 export interface VendorInfo {
-  // The key settings and session files store the vendor under. Never shown:
-  // `gpt` predates Codex being the only harness Sirus runs for it.
   id: Vendor;
-  // The vendor's one name everywhere the user reads it: the harness Sirus
-  // runs for it.
   displayName: string;
-  // The same name as the user types it: `/login codex`, `/codex:status`, and
-  // the tag on the vendor's own rows of the `/` menu.
   command: string;
-  // The account a subscription signs in with, which is not always the
-  // vendor's name: Codex takes a ChatGPT login.
   accountName: string;
-  // The environment variable an API key may come from: the Sirus-facing
-  // name `sources.ts` reads.
   apiKeyEnv: string;
-  // The variable the vendor's own harness reads a key from: what an API-key
-  // source is handed to the agent process as.
   credentialEnv: string;
-  // Credentials a subscription child must not inherit from this process.
   scrubEnv: readonly string[];
-  // The variable that points a subscription child at an isolated profile.
   profileDirEnv: string;
-  // Whether the harness has to be logged in with an API key rather than
-  // reading it from the environment. Codex ignores `OPENAI_API_KEY` while a
-  // ChatGPT login sits in its home, so an API-key source gets a home of its
-  // own and the adapter logs it in there; Claude Code reads the key as it is.
+  // Codex ignores OPENAI_API_KEY when a ChatGPT login exists in its home, so API keys need an isolated profile login.
   apiKeyLogin: boolean;
-  // The allowance window the sidebar shows for this vendor.
   limitPeriod: LimitPeriod;
 }
 
@@ -112,8 +69,6 @@ export const VENDOR_INFO: Record<Vendor, VendorInfo> = VENDOR_TABLE;
 
 export const VENDORS: readonly Vendor[] = Object.keys(VENDOR_TABLE) as Vendor[];
 
-// A vendor as the user typed it: its command word, or the stored key, which
-// older habits and scripts still use (`/login gpt`).
 export function vendorNamed(name: string | undefined): Vendor | undefined {
   const typed = name?.toLocaleLowerCase();
   return VENDORS.find(vendor => vendor === typed || VENDOR_TABLE[vendor].command === typed);
@@ -125,8 +80,6 @@ export function parseVendor(name: string | undefined): Vendor {
   throw new Error(`Unknown provider "${name ?? ''}". Try: ${VENDORS.map(id => VENDOR_TABLE[id].command).join(', ')}`);
 }
 
-// Primary-source research refreshed 28 September 2026. Vendor-listed models
-// without a profile retain the vendor’s own description in SpawnAgent.
 export const MODELS: readonly ModelInfo[] = [
   {
     id: 'gpt-5.5',
@@ -336,16 +289,10 @@ export function modelIds(): string[] {
   return [...new Set(VENDORS.flatMap(modelsOf))];
 }
 
-// A vendor alias may carry a qualifier after its name, `opus[1m]` for the
-// family with a 1M window, and vendors add and drop it between releases.
 function withoutQualifier(id: string): string {
   return id.toLocaleLowerCase().replace(/\[[^\]]+\]$/, '');
 }
 
-// The one rule for which of `ids` a reference names, typed or saved: the id in
-// any case, else the one id that differs from it only by its qualifier, in
-// either direction (`opus` for `opus[1m]`, `opus[1m]` for `opus`). A mention is
-// read out of prose, so it goes no further; `/model` also matches part of an id.
 export function modelNamed(reference: string, ids: readonly string[] = modelIds()): string | undefined {
   const key = reference.toLocaleLowerCase();
   const exact = ids.find(id => id.toLocaleLowerCase() === key);
@@ -355,33 +302,22 @@ export function modelNamed(reference: string, ids: readonly string[] = modelIds(
   return aliases.size === 1 ? [...aliases][0] : undefined;
 }
 
-// The model Sirus runs for an id it was given (a saved session's, a setting,
-// a flag, a worker's record), in the spelling the vendors list it under now.
-// A vendor's listing wins; a model Sirus has a profile for stands as it is,
-// since the vendors run full ids they do not list. Undefined when neither
-// has it.
 export function resolveModel(id: string): string | undefined {
   return modelNamed(id) ?? (BY_ID.has(id) ? id : undefined);
 }
 
-// The same, where nothing resolves the id as given: a model no list has yet,
-// or a scripted one, is for the caller to judge, not for this to change.
 export function listedSpelling(id: string): string {
   return resolveModel(id) ?? id;
 }
 
-// What to tell the user about a model that nothing lists or profiles.
 export function unavailableModelMessage(model: string): string {
   return `The model ${model} is no longer available. Pick another with /model.`;
 }
 
-// Selectable models come only from the vendor. Profiles describe models;
-// they do not establish availability, even before the first discovery.
 export function modelsOf(vendor: Vendor): string[] {
   return (listedModels()[vendor] ?? []).map(model => model.id);
 }
 
-// The vendor's models that have a profile, in the table's order.
 export function profiledModelsOf(vendor: Vendor): string[] {
   return MODELS.filter(model => model.vendor === vendor).map(model => model.id);
 }
@@ -390,35 +326,13 @@ export function vendorOf(id: string): Vendor | undefined {
   return modelInfo(id)?.vendor ?? listedVendorOf(id);
 }
 
-// ── What the vendors offer ──────────────────────────────────────────────
-// Each runtime reports the models its harness offers when its session opens:
-// Claude Code's aliases (`sonnet`, `opus[1m]`), which always name that line's
-// newest model, and Codex's ids. The last list per vendor is kept, on disk
-// too, so the menu is right before any runtime has started, with the time it
-// was reported and the time discovery last asked for it, so discovery can ask
-// a vendor nobody has run lately again, once a day at most
-// (`providers/discovery.ts`). A model only a
-// vendor lists can be chosen and run without a catalog profile. What a
-// runtime shows about its own model (its reasoning depths, its window) is
-// kept beside the lists, by model id.
-
 export interface ListedModel {
   id: string;
-  // The vendor's own description, for the menu.
   description: string;
 }
 
-// What a runtime showed about the model it runs, beyond the name: the
-// reasoning depths its effort option offers (none when it has no such
-// option), the one the vendor picks when nobody sets one, and the context
-// window it reported. Claude's adapter reports a
-// 200k window until its first reply names the real one, so the largest
-// window seen stands, and the gauge does not read 20% and then 4% for the
-// same tokens.
 export interface ModelFacts {
   efforts?: string[];
-  // The level the model runs at when none is chosen, when the vendor has
-  // named it as a level.
   defaultEffort?: ThinkingLevel;
   window?: number;
 }
@@ -427,12 +341,7 @@ const LISTED_FILE_VERSION = 1;
 
 interface Listed {
   byVendor: Partial<Record<Vendor, ListedModel[]>>;
-  // When each vendor's list was last reported, in milliseconds since the
-  // epoch. A list from before this was kept has no time, and counts as old.
   listedAt: Partial<Record<Vendor, number>>;
-  // When discovery last asked each vendor for its list, answered or not, so
-  // that a vendor that keeps failing is asked no more often than one that
-  // answers, by any window.
   askedAt: Partial<Record<Vendor, number>>;
   facts: Record<string, ModelFacts>;
 }
@@ -451,9 +360,6 @@ function isModelFacts(value: unknown): value is ModelFacts {
     && (facts.window === undefined || (typeof facts.window === 'number' && facts.window > 0));
 }
 
-// Every window keeps its lists in the one file, and each write changes one
-// vendor's list or one model's facts in the file as it stands, so windows
-// never put back each other's older copies.
 const listedFile = cachedJsonFile<Listed>('listed-models.json', stored => {
   const read = stored as {
     version?: unknown; vendors?: Record<string, unknown>; listedAt?: Record<string, unknown>;
@@ -471,7 +377,6 @@ const listedFile = cachedJsonFile<Listed>('listed-models.json', stored => {
   }
   for (const [id, value] of Object.entries(read.facts ?? {})) {
     if (!isModelFacts(value)) continue;
-    // Earlier versions kept Claude's unset "default" row as the default.
     const { defaultEffort, ...facts } = value;
     const level = parseThinkingLevel(defaultEffort);
     listed.facts[id] = level ? { ...facts, defaultEffort: level } : facts;
@@ -483,20 +388,14 @@ function listedModels(): Partial<Record<Vendor, ListedModel[]>> {
   return listedFile.read().byVendor;
 }
 
-// When the vendor's list was last reported, or undefined when it never was
-// (or was before Sirus kept the time).
 export function modelsListedAt(vendor: Vendor): number | undefined {
   return listedFile.read().listedAt[vendor];
 }
 
-// When discovery last asked the vendor for its list, or undefined when it
-// never has.
 export function modelsAskedAt(vendor: Vendor): number | undefined {
   return listedFile.read().askedAt[vendor];
 }
 
-// Notes that discovery is asking the vendor for its list now, before it
-// knows whether the vendor will answer.
 export function rememberAskingForModels(vendor: Vendor): void {
   listedFile.update(current => ({ ...current, askedAt: { ...current.askedAt, [vendor]: Date.now() } }));
 }
@@ -505,7 +404,7 @@ export function modelFacts(id: string): ModelFacts {
   return listedFile.read().facts[id] ?? {};
 }
 
-// Keeps what a runtime just showed about its model. A window only grows.
+// Claude's adapter reports a 200k placeholder until its first reply, so only grow the window.
 export function rememberModelFacts(id: string, facts: ModelFacts): void {
   listedFile.update(current => {
     const previous = current.facts[id] ?? {};
@@ -525,7 +424,6 @@ function listedVendorOf(id: string): Vendor | undefined {
   return VENDORS.find(vendor => byVendor[vendor]?.some(model => model.id === id));
 }
 
-// The vendor's words for a model it lists, or undefined.
 export function listedDescription(id: string): string | undefined {
   const byVendor = listedModels();
   for (const vendor of VENDORS) {
@@ -535,9 +433,6 @@ export function listedDescription(id: string): string | undefined {
   return undefined;
 }
 
-// Keeps what a vendor's runtime just said it offers, and when, so that
-// discovery can tell a list that is still current from an old one even when
-// the vendor offers the same models as before.
 export function rememberListedModels(vendor: Vendor, models: readonly ListedModel[]): void {
   listedFile.update(current => ({
     ...current,

@@ -8,9 +8,6 @@ import type { CommandMenuEntry, CommandMenuItem, CommandSession } from '../types
 import { allowanceWindow, readSubscriptionUsage, remainingAllowance, formatRemaining, type SubscriptionUsage } from '../../agent_runtime/providers/usage';
 import { LIMIT_PERIODS, type LimitPeriod } from '../../agent_runtime/types';
 
-// `/login` asks which provider first; `/login <provider>` then offers that
-// provider's two ways in. Picking a provider sends `/login <provider>`, which
-// opens the second step through the same path.
 export function loginMenuItems(args: readonly string[] = []): CommandMenuItem[] | null {
   if (args.length > 1) return null;
   if (args.length === 0) {
@@ -66,14 +63,10 @@ function isEnvironmentKey(source: Source): boolean {
   return source.kind === 'api' && source.fromEnv === true;
 }
 
-// The account behind a source: the email a subscription was signed in with,
-// or the recognisable ends of an API key.
 function describeSource(vendor: Vendor, source: Source): string {
   return `${VENDOR_INFO[vendor].displayName} · ${source.kind === 'api' ? maskApiKey(source.key) : source.label ?? 'subscription'}`;
 }
 
-// `/logout` alone lists every removable source by account. Environment keys
-// are not listed: they belong to the shell.
 export function logoutMenuItems(args: readonly string[] = []): CommandMenuItem[] | null {
   if (args.length > 0) return null;
   const items = VENDORS.flatMap(vendor => providerFor(vendor).sources.list()
@@ -93,8 +86,6 @@ export function logoutCommand(name: string | undefined, sourceId?: string): Feed
   const vendor = parseVendor(name);
   const provider = providerFor(vendor);
   const sources = provider.sources.list();
-  // Without an id: the source this vendor would use next, which is the head of
-  // its own list. Environment keys belong to the shell and are never removed.
   const target = sourceId
     ? sources.find(source => source.id === sourceId || source.id.startsWith(sourceId))
     : sources.find(source => !isEnvironmentKey(source));
@@ -112,7 +103,6 @@ async function describeVendor(vendor: Vendor, signal?: AbortSignal): Promise<str
   if (!sources.length) return `${VENDOR_INFO[vendor].displayName} · not configured`;
   const rows = await Promise.all(sources.map(async source => {
     if (source.kind === 'api') return `${describeSource(vendor, source)} · API key${isEnvironmentKey(source) ? ' (env)' : ''}`;
-    // Logins before accounts were recorded have no label; ask the provider.
     const account = source.label ?? await provider.subscriptionDetail(source.profile, signal).catch(() => 'subscription');
     const usage = await readSubscriptionUsage(vendor, signal, source.profile);
     return `${VENDOR_INFO[vendor].displayName} · ${account} · ${describeSubscriptionUsage(usage)}`;
@@ -120,9 +110,6 @@ async function describeVendor(vendor: Vendor, signal?: AbortSignal): Promise<str
   return rows.join('\n');
 }
 
-// What is left of each allowance window the vendor reports, as both vendors'
-// own terminals say it: "5h 58% left · 7d 90% left". Codex has no 5-hour
-// window, so it shows only "7d".
 export function describeSubscriptionUsage(usage: SubscriptionUsage): string {
   const parts = LIMIT_PERIODS
     .filter(period => allowanceWindow(usage, period))
@@ -132,9 +119,6 @@ export function describeSubscriptionUsage(usage: SubscriptionUsage): string {
 
 const PERIOD_SHORT_NAMES: Record<LimitPeriod, string> = { '5-hour': '5h', '7-day': '7d' };
 
-// What each participant has spent in this session and how full its window
-// is, from what its runtime reported. A participant with nothing reported
-// yet is left out.
 export function describeSessionUsage(session: CommandSession): string {
   const parts = session.getParticipants().flatMap(participant => {
     const context = session.getContextUsage(participant.name);

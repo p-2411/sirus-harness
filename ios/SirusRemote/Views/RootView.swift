@@ -1,29 +1,17 @@
 import SwiftUI
 
-// Setup until a Mac is known; then one screen, the open session's
-// conversation with the sidebar floating over its leading edge. Links from
-// the QR code and notification taps land here.
 struct RootView: View {
     @Bindable var store: RemoteStore
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    // Plain state, written through to the defaults: a change to @AppStorage
-    // reaches the view outside the animation it was made in, so the sidebar
-    // would snap instead of springing.
+    // @State synced to UserDefaults because @AppStorage updates outside SwiftUI animations.
     @State private var sidebarExpanded = UserDefaults.standard.bool(forKey: "sidebarExpanded")
     @State private var menuOpen = false
-    // Where the conversation's bottom bar starts on screen, for the rail to
-    // end above: an approval or question there must not sit under it.
     @State private var chromeTop: CGFloat = .infinity
-    // A link to another Mac, waiting for the user to say yes.
     @State private var otherMac: String?
     @State private var confirmingOtherMac = false
 
-    // A menu over the conversation takes its whole width, so the rail steps
-    // aside until it closes.
     private var railAside: Bool { menuOpen && !sidebarExpanded }
-    // Far enough off the leading edge for the rail's glass to clear the
-    // screen, edge and all.
     private static var railAway: CGFloat { Sidebar.inset * 2 + Sidebar.railWidth }
 
     private var motion: Motion { Motion(reduced: reduceMotion) }
@@ -34,8 +22,6 @@ struct RootView: View {
                 SetupView(store: store)
             } else {
                 ZStack {
-                    // Sessions are peers, not a stack, so one gives way to
-                    // another in place rather than sliding in.
                     if let id = store.openSession {
                         ConversationView(store: store, sessionId: id, menuOpen: $menuOpen, chromeTop: $chromeTop)
                             .id(id)
@@ -43,12 +29,6 @@ struct RootView: View {
                     } else {
                         Lobby(store: store)
                     }
-                    // Laid out above the keyboard like the conversation: one
-                    // that ignored it slid down over the composer. Opening it
-                    // puts the keyboard away, so the panel still runs full
-                    // height. Stepping aside, the rail slides back off the
-                    // edge the sidebar opens from, on the sidebar's spring,
-                    // and returns the same way; with Reduce Motion it fades.
                     Sidebar(store: store, selected: store.openSession, expanded: $sidebarExpanded, railEnd: chromeTop)
                         .offset(x: railAside && !reduceMotion ? -Self.railAway : 0)
                         .opacity(railAside && reduceMotion ? 0 : 1)
@@ -59,8 +39,6 @@ struct RootView: View {
                 .animation(motion.panel, value: railAside)
             }
         }
-        // Setup gives way to the conversation once a Mac answers, and comes
-        // back after Change Mac, as a cross-fade rather than a cut.
         .animation(Motion.fade, value: store.host.isEmpty)
         .background(Palette.ground.ignoresSafeArea())
         .tint(Palette.platinum)
@@ -70,9 +48,7 @@ struct RootView: View {
         }
         .onOpenURL { url in
             guard url.scheme == "sirus", url.host() == "connect" else { return }
-            // A link can come from anywhere. Moving to another Mac sends it
-            // messages, answers and this phone's push token, so that asks
-            // first; the first Mac, or the same one again, does not.
+            // Confirm before switching hosts via deep link since messages and push tokens follow.
             let target = HostScanner.normalize(url.absoluteString)
             if store.host.isEmpty || target == store.host {
                 Task { await store.connect(to: url.absoluteString) }
@@ -106,16 +82,11 @@ struct RootView: View {
     }
 }
 
-// No session open, or the one asked for can't be shown yet: still reaching
-// the Mac, unable to, or nothing on it is remote controlled yet.
 struct Lobby: View {
     let store: RemoteStore
 
     private enum Phase { case connecting, offline, empty }
 
-    // A look that failed keeps the offline screen up through the quiet
-    // looks below, rather than flashing to connecting and back. With two
-    // Sirus windows, one still connecting isn't "no sessions" yet.
     private var phase: Phase {
         switch store.link {
         case .live: store.clients.contains(where: { $0.link == .connecting }) ? .connecting : .empty
@@ -124,7 +95,6 @@ struct Lobby: View {
         }
     }
 
-    // Unreachable is nearly always Tailscale, so what to check comes with it.
     private var showsChecklist: Bool {
         phase == .offline && (store.problem?.concernsTailscale ?? true)
     }
@@ -163,7 +133,6 @@ struct Lobby: View {
                     Label {
                         Text(phase == .offline ? "Try Again" : "Look Again")
                     } icon: {
-                        // A look under way, including the quiet ones.
                         if store.scanning {
                             ProgressView().controlSize(.small).tint(Palette.silver)
                         } else {
@@ -183,13 +152,9 @@ struct Lobby: View {
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(Motion.settle, value: phase)
-        // The button's arrow turns to a spinner while it looks, and back.
         .animation(Motion.fade, value: store.scanning)
         .task {
-            // While nothing answers, look again every few seconds, so
-            // running /rc on the Mac is enough to bring the app back.
             while !Task.isCancelled {
-                // Gone from the screen, it looks no more.
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
                 if phase == .offline { await store.rescan() }
             }
@@ -204,8 +169,6 @@ struct Lobby: View {
         }
     }
 
-    // The checklist says what to try; a Mac that turned the phone away
-    // also says so.
     private var detail: String? {
         switch phase {
         case .connecting:

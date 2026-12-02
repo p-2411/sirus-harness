@@ -202,8 +202,6 @@ describe('session persistence', () => {
     });
     expect(Session.fromSnapshot(restored.snapshots[0]).toSnapshot().checkpoints?.[0].changes).toEqual(checkpoint.changes);
 
-    // Exercise migration on a scratch copy of a realistic old workspace,
-    // including attachments, tools, notices and checkpoints, never real data.
     const original = JSON.stringify({ version: 1, selectedSessionId: session.getId(), sessions: [session.toSnapshot()] });
     const fixture = path.join(directory, 'legacy-fixture.json');
     const copiedDirectory = path.join(directory, 'migration-copy');
@@ -234,8 +232,6 @@ describe('session persistence', () => {
     const [restored] = loadSessionSnapshots(directory).snapshots;
     expect(restored!.messages[1]!.content[0]).toMatchObject({ status: 'failed', outcome: 'cancelled' });
     expect(restored!.messages[1]!.usage).toBeUndefined();
-    // A window that is running the session has not ended the call: reading
-    // its file to show it leaves the call going.
     const live = loadSessionSnapshotWithRevision(snapshot.id, directory, undefined, [], 'view');
     expect(live!.snapshot.messages[1]!.content[0]).toMatchObject({ status: 'in_progress' });
   });
@@ -369,7 +365,6 @@ describe('session persistence', () => {
     try {
       const [run] = reopened.getWorkers();
       expect(run).toMatchObject({ id: worker.id, sessionId: 'worker-session', worker: null, branch: worker.branch });
-      // The response is the assistant entry's blocks, not a second copy.
       expect(run.content).toBe(run.transcript[1].content);
     } finally {
       await reopened.dispose();
@@ -477,11 +472,6 @@ describe('session persistence', () => {
     const restored = loadSessionSnapshots(directory, '/projects/current-launch');
     expect(restored.selectedSessionId).toBe('legacy-id');
     expect(restored.snapshots).toHaveLength(1);
-    // Every field the modern shape carries, so the one remaining migration
-    // stays pinned: no participants, no clocks, no draft and no seqs on disk
-    // become a single `sirus` participant, an epoch-zero history, an empty
-    // draft and seqs by position. Round-tripped through `Session` itself,
-    // since a session with no checkpoints omits that key from `toSnapshot()`.
     expect(Session.fromSnapshot(restored.snapshots[0]!).toSnapshot()).toEqual({
       id: 'legacy-id',
       name: 'Legacy',
@@ -538,7 +528,6 @@ describe('session persistence', () => {
       ] },
     ]);
     expect(snapshot.checkpoints).toEqual([{ id: 'c'.repeat(40), seq: 0, summary: 'Read the readme', createdAt: 5 }]);
-    // Once saved again, the file carries only the current shape.
     expect(saveSessionSnapshots([snapshot], 'old-id', directory)).toBe(true);
     const raw = JSON.parse(readFileSync(path.join(directory, 'sessions', 'session-old-id.json'), 'utf8'));
     expect(JSON.stringify(raw)).not.toContain('tool_result');
@@ -564,7 +553,6 @@ describe('session persistence', () => {
     expect(result.notices).toBeUndefined();
     expect(readFileSync(path.join(directory, 'sessions.json.migrated'), 'utf8')).toBe(original);
     expect(existsSync(path.join(directory, 'sessions.json'))).toBe(false);
-    // The record this build cannot read is a session file of its own, listed as one that cannot be opened.
     const bad = path.join(directory, 'sessions', 'session-bad.json');
     expect(JSON.parse(readFileSync(bad, 'utf8')).permissionMode).toBe('plan');
     expect(result.damaged).toEqual([expect.objectContaining({ id: 'bad', file: bad, name: 'Unexpected mode' })]);
@@ -583,14 +571,11 @@ describe('session persistence', () => {
     expect(new Map(result.sessions.map(session => [session.getId(), session.getProblem() !== null]))).toEqual(new Map([['first', true], ['second', false]]));
     const damaged = result.sessions.find(session => session.getId() === 'first');
     expect(damaged!.getName()).toBe('session-first.json');
-    // Nothing says which project it was in, so it is not taken to be the one
-    // Sirus was started in.
     expect(damaged!.getDirectory()).toBe('');
     expect(damaged!.getProblem()).toEqual({ file: damagedFile, reason: expect.stringContaining('not a session this Sirus can read') });
     expect(saveSessionSnapshot(first, directory)).toEqual({ refused: 'file damaged' });
     expect(readFileSync(damagedFile, 'utf8')).toBe('{broken original');
     expect(existsSync(path.join(directory, 'invalid'))).toBe(false);
-    // Once it can be read again, it is a session like any other.
     writeFileSync(damagedFile, JSON.stringify(first));
     expect(loadSavedSessions(directory).sessions.map(session => session.getProblem())).toEqual([null, null]);
     expect(saveSessionSnapshot({ ...first, name: 'Saved again' }, directory)).toHaveProperty('revision');
@@ -603,8 +588,6 @@ describe('session persistence', () => {
     const secondRevision = loadSessionRevision('second', directory);
     const windowA = loadSessionSnapshot('first', directory)!;
     const windowB = loadSessionSnapshot('second', directory)!;
-    // A save reports the revision of the file it wrote, the one a read of that
-    // file then shows, so a window can tell its own write from another's.
     const editedInA = (saveSessionSnapshot({ ...windowA, name: 'Edited in A' }, directory) as { revision: string }).revision;
     expect(editedInA).not.toBeNull();
     expect(loadSessionRevision('first', directory)).toBe(editedInA);
@@ -652,7 +635,6 @@ describe('session persistence', () => {
       if ('revision' in saveSessionSnapshot(${JSON.stringify(snapshot)}, ${JSON.stringify(directory)})) process.exit(2);
       process.exit(0);
     `], { env: process.env, stdout: 'pipe', stderr: 'pipe' });
-    // The process starts from a snapshot it could have loaded earlier.
     expect(await child.exited).toBe(0);
     expect(loadSessionSnapshot(snapshot.id, directory)).toBeNull();
     expect(existsSync(path.join(directory, 'sessions', 'session-cross-process.json'))).toBe(false);
@@ -674,8 +656,6 @@ describe('session persistence', () => {
     used.append({ role: 'user', content: [{ type: 'text', text: 'Persist me' }] });
     const empty = new Session({ name: 'Empty', directory: '/projects/empty', autoNamePending: true });
 
-    // The empty-session filter is `app.tsx`'s save-side rule in production;
-    // this test recreates it here so the drop-empty behaviour stays pinned.
     expect(saveSessionSnapshots(
       [used, empty].filter(session => !session.isEmpty()).map(session => session.toSnapshot()),
       empty.getId(),
@@ -738,7 +718,6 @@ describe('subscription preference persistence', () => {
       subscriptions: { claude: true, gpt: false },
       providerSources: sources,
       apiKeys: { gpt: 'sk-openai-test' },
-      // A value a newer build added to the enum.
       notifications: 'mentions',
       futureSetting: { kept: true },
     }));
@@ -758,7 +737,6 @@ describe('subscription preference persistence', () => {
       memory: { enabled: false },
     });
 
-    // Changing the setting itself replaces what this build could not read.
     expect(openSettings(directory).set({ notifications: 'always' })).toBe(true);
     expect(openSettings(directory).get('notifications')).toBe('always');
     expect(openSettings(directory).get('apiKeys')).toEqual({ gpt: 'sk-openai-test' });
@@ -861,8 +839,6 @@ describe('session ownership', () => {
     expect(readdirSync(directory)).toEqual(['once.json']);
   });
 
-  // The phone's server is claimed beside the sessions, and no session's id,
-  // whatever it is, is that claim.
   test('keeps the phone server claim apart from every session claim', async () => {
     const window = await otherWindow('phone-server', directory);
     const other = await otherWindow('@phone-server', directory);
@@ -882,14 +858,12 @@ describe('session ownership', () => {
 
   test('claims a session for one window, lets it go, and never claims a generation twice', () => {
     expect(claimSession('a.b', directory)).toBeNull();
-    // A window that has the session claims it again without a conflict.
     expect(claimSession('a.b', directory)).toBeNull();
     expect(claims()).toEqual(['a.b.1']);
     expect(holdsSession('a.b', directory)).toBe(true);
     expect(heldClaims(directory)).toEqual(['a.b']);
     releaseSession('a.b', directory);
     expect(holdsSession('a.b', directory)).toBe(false);
-    // Letting go replaces the claim, so 1 stays taken and one file is left.
     expect(claims()).toEqual(['a.b.1']);
     expect(foreignOwner('a.b', directory)).toBeNull();
     expect(claimSession('a.b', directory)).toBeNull();
@@ -909,11 +883,9 @@ describe('session ownership', () => {
       expect(foreignOwner('shared', directory)).toMatchObject({ pid: other.pid });
       expect(foreignOwners(directory)!.sessions.has('shared')).toBe(true);
       expect(holdsSession('shared', directory)).toBe(false);
-      // Nothing this window holds in memory reaches the file, or removes it.
       expect(saveSessionSnapshot({ ...shared, name: 'Stale copy' }, directory)).toHaveProperty('refused');
       expect(deleteSessionSnapshot('shared', directory)).toBe(false);
       expect(loadSessionRevision('shared', directory)).toBe(revision);
-      // A crash leaves its claim on disk, and the session is free all the same.
       await crash(other);
       expect(claims()).toEqual(['shared.1']);
       expect(foreignOwner('shared', directory)).toBeNull();
@@ -931,8 +903,6 @@ describe('session ownership', () => {
   test('a claim whose process number has been given to another process is not a live window', async () => {
     const owners = path.join(directory, 'owners');
     mkdirSync(owners, { recursive: true });
-    // This test's parent is running; it did not write this claim, and the
-    // start time the claim names is not the one it has.
     writeFileSync(path.join(owners, 'reused.1'), JSON.stringify({ pid: process.ppid, startedAt: 'Mon Jan  1 00:00:00 2001' }));
     const gone = Bun.spawn(['true']);
     await gone.exited;
@@ -947,7 +917,6 @@ describe('session ownership', () => {
     const taken = session('taken');
     expect(saveSessionSnapshot(taken, directory)).toHaveProperty('revision');
     expect(claimSession('taken', directory)).toBeNull();
-    // Another window judged this one dead and took the session.
     const other = await otherWindow('other-taken', directory);
     try {
       writeFileSync(path.join(directory, 'owners', 'taken.2'), readFileSync(path.join(directory, 'owners', 'other-taken.1')));
@@ -956,7 +925,6 @@ describe('session ownership', () => {
       expect(saveSessionSnapshot({ ...taken, name: 'Late' }, directory)).toHaveProperty('refused');
       expect(deleteSessionSnapshot('taken', directory)).toBe(false);
       expect(loadSessionRevision('taken', directory)).toBe(revision);
-      // Claiming again is how the window finds out, and it has let go in its own record.
       expect(claimSession('taken', directory)).toMatchObject({ pid: other.pid });
       expect(holdsSession('taken', directory)).toBe(false);
     } finally {
@@ -965,7 +933,6 @@ describe('session ownership', () => {
   });
 
   test('a window in another time zone is still a live owner', async () => {
-    // A start time read back as text is the local time of whoever reads it.
     const zone = process.env.TZ;
     process.env.TZ = 'America/Los_Angeles';
     const other = await otherWindow('zoned', directory, { ...process.env, TZ: 'Asia/Tokyo' });
@@ -987,21 +954,18 @@ describe('session ownership', () => {
     releaseSession('used', directory);
     expect(claims()).toEqual(['used.1']);
     expect(createJson(path.join(owners, 'used.1'), { pid: process.pid, startedAt: '' })).toBe('exists');
-    // Only one file is the newest, whichever windows tried.
     expect(foreignOwner('used', directory)).toBeNull();
     expect(claimSession('used', directory)).toBeNull();
     expect(claims().filter(name => name.startsWith('used.'))).toHaveLength(1);
   });
 
   test('a claim that loses twice to a generation the window cannot see says it cannot tell, and holds nothing', () => {
-    // The directory shows no claim of the session, yet each one made finds its place taken.
     const create = spyOn(atomicJson, 'createJson').mockReturnValue('exists');
     const told: boolean[] = [];
     const stop = sessionOwners.watchClaimsKept(kept => told.push(kept), directory);
     try {
       expect(claimSession('hidden', directory)).toBe('unreadable');
       expect(holdsSession('hidden', directory)).toBe(false);
-      // That is not the disk refusing to keep claims.
       expect(told).toEqual([]);
     } finally {
       stop();
@@ -1012,14 +976,12 @@ describe('session ownership', () => {
   test('counts a claim it cannot read as held, and knows its own claim as its own even so', () => {
     const owners = path.join(directory, 'owners');
     mkdirSync(owners, { recursive: true });
-    // Unable to read a claim is no sign that nobody has the session.
     writeFileSync(path.join(owners, 'garbled.1'), '{ not json');
     expect(foreignOwner('garbled', directory)).not.toBeNull();
     expect(foreignOwners(directory)!.sessions.has('garbled')).toBe(true);
     expect(claimSession('garbled', directory)).not.toBeNull();
     expect(holdsSession('garbled', directory)).toBe(false);
     expect(saveSessionSnapshot(session('garbled'), directory)).toHaveProperty('refused');
-    // The claim this window made, unreadable for a moment, is still its own.
     expect(claimSession('mine', directory)).toBeNull();
     writeFileSync(path.join(owners, 'mine.1'), '');
     expect(foreignOwner('mine', directory)).toBeNull();
@@ -1049,7 +1011,6 @@ describe('session ownership', () => {
     } finally {
       chmodSync(owners, 0o700);
     }
-    // A claim that failed once says nothing of the next.
     expect(claimSession('third', directory)).toBeNull();
     expect(told).toEqual([false, true]);
     const later: boolean[] = [];
@@ -1058,9 +1019,6 @@ describe('session ownership', () => {
     stop();
   });
 
-  // A claim held in memory is one every window could hold at once, so the
-  // phone's server is this window's only with a claim on the disk; another
-  // window's is reported apart from the sessions windows own.
   test('has the phone\'s server only with a claim the disk keeps, and says apart from the sessions when another window has it', async () => {
     const owners = path.join(directory, 'owners');
     mkdirSync(owners, { recursive: true });
@@ -1090,12 +1048,9 @@ describe('session ownership', () => {
     try {
       for (let look = 0; look < 5; look++) expect(foreignOwners(directory)!.sessions.has('watched')).toBe(true);
       expect(looksAt(other.pid)).toBe(1);
-      // A pid that answers a signal may be a zombie or another process by
-      // now, and taking the session or refusing a save goes by what it is.
       expect(claimSession('watched', directory)).toMatchObject({ pid: other.pid });
       expect(foreignOwner('watched', directory)).toMatchObject({ pid: other.pid });
       expect(looksAt(other.pid)).toBe(3);
-      // Gone is seen without describing it, and stays gone.
       await crash(other);
       expect(foreignOwners(directory)!.sessions.size).toBe(0);
       expect(claimSession('watched', directory)).toBeNull();
@@ -1114,7 +1069,6 @@ describe('session ownership', () => {
       expect(() => process.kill(owner.pid, 0)).not.toThrow();
       expect(foreignOwner('undead', directory)).toBeNull();
       expect(claimSession('undead', directory)).toBeNull();
-      // What the claim found is what the refresh goes by from then on.
       expect(foreignOwners(directory)!.sessions.size).toBe(0);
     } finally {
       owner.end();
@@ -1123,10 +1077,7 @@ describe('session ownership', () => {
 
   test('judges an owner whose start is not known by its pid each time, never by what was found of an earlier process with the pid', async () => {
     const other = await otherWindow('other-blank', directory);
-    // The claim of a window that could not read its own start.
     writeFileSync(path.join(directory, 'owners', 'blank.1'), JSON.stringify({ pid: other.pid, startedAt: '' }));
-    // The first look finds no process with the pid: the one that had it then
-    // has ended, and the window that has it now came after.
     const exists = spyOn(processStart, 'processExists').mockImplementationOnce(() => false);
     try {
       expect(foreignOwner('blank', directory)).toBeNull();
@@ -1146,9 +1097,6 @@ describe('session ownership', () => {
     releaseSession('stalled', directory);
     const create = atomicJson.createJson;
     const stalled = spyOn(atomicJson, 'createJson').mockImplementationOnce((file, value) => {
-      // While this window was stopped between looking and creating, another
-      // claimed the session (generation 2) and let go of it, and a third
-      // claimed it after (3), removing the claims below its own.
       writeFileSync(path.join(owners, 'stalled.3'), readFileSync(path.join(owners, 'other-stalled.1')));
       unlinkSync(path.join(owners, 'stalled.1'));
       return create(file, value);
@@ -1166,17 +1114,13 @@ describe('session ownership', () => {
   test('looks again after asking whether an owner is running, and makes no claim that others have passed meanwhile', async () => {
     const other = await otherWindow('other-asked', directory);
     const owners = path.join(directory, 'owners');
-    // A dead window's claim whose pid is in use by another process, so it
-    // takes `ps` to tell. The start is one no other test uses, since what is
-    // found gone is remembered.
+    // Unique start time so it doesn't hit the process-wide dead-pid cache.
     writeFileSync(path.join(owners, 'asked.1'), JSON.stringify({ pid: process.ppid, startedAt: 'Tue Jan  2 00:00:00 2001' }));
     const describeNow = processStart.describeProcesses;
     let asked = false;
     const describe = spyOn(processStart, 'describeProcesses').mockImplementation(pids => {
       if (!asked && pids.includes(process.ppid)) {
         asked = true;
-        // While `ps` ran, another window took the session over (2) and let
-        // go, and a third claimed it after (3), removing the claims below.
         writeFileSync(path.join(owners, 'asked.3'), readFileSync(path.join(owners, 'other-asked.1')));
         unlinkSync(path.join(owners, 'asked.1'));
       }
@@ -1198,9 +1142,6 @@ describe('session ownership', () => {
   test.skipIf(process.platform === 'linux')('a window whose first ps runs while others claim the session and let go of it does not end up holding it beside them', async () => {
     const other = await otherWindow('other-late', directory);
     const owners = path.join(directory, 'owners');
-    // A fresh process, whose first `ps` reads its own start. While it runs,
-    // one window claims the session and lets go of it, and another claims it
-    // after, removing the first claim.
     const bin = mkdtempSync(path.join(os.tmpdir(), 'sirus-busy-ps-'));
     writeFileSync(path.join(bin, 'ps'), `#!/bin/sh\nif [ ! -e "${bin}/ran" ]; then : > "${bin}/ran"; cp "${owners}/other-late.1" "${owners}/late.2"; fi\nexec /bin/ps "$@"\n`, { mode: 0o755 });
     const module = path.resolve(import.meta.dir, '../../src/persistence/sessionOwners.ts');
@@ -1221,7 +1162,6 @@ describe('session ownership', () => {
     const stat = '4242 (Web Content (x)) S 1 4242 4242 0 -1 4194560 100 0 0 0 5 6 0 0 20 0 3 0 987654 12345678 500 18446744073709551615 1 1 0 0 0';
     expect(parseProcStat(stat, 'boot-a')).toEqual({ started: 'boot-a:987654', zombie: false });
     expect(parseProcStat(stat.replace(') S ', ') Z '), 'boot-a')?.zombie).toBe(true);
-    // The same count after another boot is another process.
     expect(parseProcStat(stat, 'boot-b')?.started).not.toBe(parseProcStat(stat, 'boot-a')?.started);
     expect(parseProcStat('4242 (short) S 1', 'boot-a')).toBeNull();
   });
@@ -1260,8 +1200,6 @@ describe('session ownership', () => {
   });
 
   test('a window whose own start could not be read once reads it the next time, and knows its earlier claims as its own', () => {
-    // A fresh process, since a window remembers what it read of itself: this
-    // one's first `ps` fails and the rest answer.
     const bin = mkdtempSync(path.join(os.tmpdir(), 'sirus-flaky-ps-'));
     writeFileSync(path.join(bin, 'ps'), `#!/bin/sh\nif [ ! -e "${bin}/failed" ]; then : > "${bin}/failed"; exit 1; fi\nexec /bin/ps "$@"\n`, { mode: 0o755 });
     const module = path.resolve(import.meta.dir, '../../src/persistence/sessionOwners.ts');
@@ -1274,7 +1212,6 @@ describe('session ownership', () => {
       `], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
       expect(JSON.parse(stdout.toString())).toEqual({ first: null, second: null, again: null, foreign: null, holds: true });
       const startOf = (id: string) => JSON.parse(readFileSync(path.join(directory, 'owners', `${id}.1`), 'utf8')).startedAt;
-      // Not made of a failed look for the life of the process.
       expect(startOf('second')).not.toBe('');
     } finally {
       rmSync(bin, { recursive: true, force: true });
@@ -1282,7 +1219,6 @@ describe('session ownership', () => {
   });
 
   test('a window that died and has not been collected is not a live owner', async () => {
-    // The process is still listed and its pid still answers a signal.
     const zombie = await zombieWindow('zombie', directory);
     try {
       expect(() => process.kill(zombie.pid, 0)).not.toThrow();
@@ -1310,7 +1246,6 @@ describe('session ownership', () => {
     mkdirSync(owners, { recursive: true });
     const gone = Bun.spawn(['true']);
     await gone.exited;
-    // `<file>.<pid>.<random>.tmp`, as the atomic writes name them.
     writeFileSync(path.join(owners, `swept.1.${gone.pid}.0f9c.tmp`), '{}');
     writeFileSync(path.join(owners, `busy.1.${process.pid}.0f9c.tmp`), '{}');
     expect(claimSession('swept', directory)).toBeNull();
@@ -1348,7 +1283,6 @@ describe('session ownership', () => {
     };
     const first = await round();
     expect(claims()).toEqual(['raced.1']);
-    // The winner dies with its claim, and the next moment is the same again.
     for (const window of first) await crash(window);
     rmSync(barrier);
     const second = await round();
@@ -1417,13 +1351,10 @@ describe('session ownership', () => {
       if (previousDataDirectory === undefined) delete process.env.SIRUS_DATA_DIR;
       else process.env.SIRUS_DATA_DIR = previousDataDirectory;
     }
-    // Its claim was let go of, not forgotten with the session.
     expect(claims()).toEqual(['kept.1']);
     expect(loadSessionRevision('kept', directory)).toBe(revision);
   });
 
-  // A file that holds no messages is not listed, as a session with nothing in
-  // it is not kept: there is nothing to open, and nothing to say is wrong.
   test('taking a session whose file holds no messages finds it gone', () => {
     const sessions = path.join(directory, 'sessions');
     mkdirSync(sessions, { recursive: true });
@@ -1448,7 +1379,6 @@ describe('session ownership', () => {
       expect(foreignOwners(directory)).toBeNull();
       expect(saveSessionSnapshot({ ...shared, name: 'Stale copy' }, directory)).toHaveProperty('refused');
       expect(deleteSessionSnapshot('shared', directory)).toBe(false);
-      // Nor is a session nobody has claimed yet taken on a look that failed.
       expect(claimSession('free', directory)).toBe('unreadable');
     } finally {
       chmodSync(owners, 0o700);
@@ -1461,10 +1391,8 @@ describe('session ownership', () => {
   test('no reader moves a session file it cannot read; each says where it is and why, and taking it holds nothing', () => {
     const sessions = path.join(directory, 'sessions');
     mkdirSync(sessions, { recursive: true });
-    // What a newer build may write: a value this one does not know.
     const newer = path.join(sessions, 'session-newer.json');
     writeFileSync(newer, JSON.stringify({ ...session('newer'), name: 'Newer', permissionMode: 'from-a-newer-build' }));
-    // A file that is fine, and cannot be read just now.
     const locked = path.join(sessions, 'session-locked.json');
     writeFileSync(locked, JSON.stringify(session('locked')));
     chmodSync(locked, 0o000);
@@ -1490,7 +1418,6 @@ describe('session ownership', () => {
     }
     expect(loadSessionSnapshot('locked', directory)?.id).toBe('locked');
     expect(existsSync(path.join(directory, 'invalid'))).toBe(false);
-    // Deleting it needs nothing read from it.
     expect(deleteSessionSnapshot('newer', directory)).toBe(true);
     expect(existsSync(newer)).toBe(false);
     expect(loadSessionSnapshots(directory).damaged).toEqual([]);

@@ -1,19 +1,12 @@
 import stringWidth from 'string-width';
 import stripAnsi from 'strip-ansi';
 
-// Ink repaints by writing the whole frame to stdout. Our layout is always a
-// full-screen frame, one line per terminal row, so keeping the last frame
-// gives a cell-accurate picture of the screen. That is what mouse coordinates
-// get resolved against — Ink itself has no notion of which text is at (x, y).
-
 let frame: string[] = [];
 let plainCache: (string | undefined)[] = [];
 const listeners = new Set<() => void>();
-// Set while we write our own overlays, so those writes aren't taken for frames.
 let writingOverlay = false;
 
-// Cursor and erase sequences Ink wraps around a frame. SGR ('m') is
-// deliberately excluded: colour codes belong to the frame's text.
+// Strip Ink's cursor/erase escapes around frames while preserving SGR ('m') colors.
 const LEADING_CONTROL = /^(?:\x1b\[[0-9;?]*[A-HJKhl])+/;
 const TRAILING_CONTROL = /(?:\x1b\[[0-9;?]*[A-HJKhl])+$/;
 
@@ -41,7 +34,6 @@ export function installFrameCapture() {
   };
 }
 
-/** Called after every captured frame, once the frame is on the terminal. */
 export function onFrame(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
@@ -49,7 +41,6 @@ export function onFrame(listener: () => void): () => void {
   };
 }
 
-/** Write to the terminal without the chunk being mistaken for an Ink frame. */
 export function writeOverlay(data: string) {
   writingOverlay = true;
   try {
@@ -64,18 +55,14 @@ export function frameLines(): readonly string[] {
 }
 
 function rowOffset(): number {
-  // Frames are bottom-anchored: a frame shorter than the terminal sits at the
-  // bottom, one taller than it has scrolled its first lines away.
   const rows = process.stdout.rows ?? frame.length;
   return frame.length - rows;
 }
 
-/** 1-based terminal row to frame line index. May fall outside the frame. */
 export function rowToLine(row: number): number {
   return row - 1 + rowOffset();
 }
 
-/** Frame line index to 1-based terminal row. */
 export function lineToRow(line: number): number {
   return line + 1 - rowOffset();
 }
@@ -94,11 +81,6 @@ export function lineWidth(line: number): number {
 
 const segmenter = new Intl.Segmenter();
 
-/**
- * Slice plain text by display columns [from, to). A grapheme is included when
- * it starts inside the range, so a wide character straddling the boundary is
- * kept whole rather than split.
- */
 export function sliceColumns(plain: string, from: number, to: number): string {
   let column = 0;
   let out = '';

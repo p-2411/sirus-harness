@@ -1,7 +1,5 @@
 import Foundation
 
-// A small Sirus inside the app for review. It speaks the same frames as the
-// socket, using the screenshot stand-in's sessions, views and command shapes.
 @MainActor final class DemoSource {
     private let scene: String
     private let now = Date().timeIntervalSince1970 * 1000
@@ -13,8 +11,6 @@ import Foundation
     private var weatherWorking = true
     private var sequence = 0
     private var replyTask: Task<Void, Never>?
-    // A command's picker waiting on the user, asked as Sirus asks one: a
-    // question in the conversation it was opened in.
     private var asking: (session: String, participant: String, picker: Picker)?
 
     init(scene: String) { self.scene = scene }
@@ -175,7 +171,6 @@ import Foundation
 
     private func requests(_ session: String, _ participant: String) -> [[String: Any]] {
         if let asking, asking.session == session, asking.participant == participant {
-            // As Sirus asks a picker: one choice, titled by its command.
             let picker = asking.picker
             return [[
                 "id": Self.commandQuestion, "kind": "question", "requester": "@\(participant)", "message": picker.command,
@@ -208,7 +203,6 @@ import Foundation
         let before = String(decoding: text.utf16.prefix(max(0, cursor)), as: UTF16.self)
         let token = String(before.split(whereSeparator: \.isWhitespace).last ?? "")
         let start = max(0, cursor - token.utf16.count)
-        // Sirus's own commands, and a vendor's tagged with the vendor, as Sirus sends them.
         let commands: [(String, String, String?)] = [
             ("/model [name]", "Choose the model for this agent", nil),
             ("/thinking [level]", "Set how hard the agent thinks", nil),
@@ -227,7 +221,6 @@ import Foundation
         return []
     }
 
-    // What a command picker offers: what its items run.
     private struct Picker {
         struct Item { let command: String; let label: String; let description: String?; let current: Bool }
         let command: String
@@ -256,8 +249,6 @@ import Foundation
         }
     }
 
-    // Runs one of the commands the pickers offer, and says what it came to
-    // as Sirus does, in the conversation; false for any other text.
     private func run(_ text: String, participant: String, emit said: (String) -> Void) -> Bool {
         if text.hasPrefix("/model ") {
             let model = String(text.dropFirst(7))

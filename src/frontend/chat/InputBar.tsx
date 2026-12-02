@@ -44,8 +44,6 @@ import type { ContextUsage } from '../../agent_runtime/usage';
 import { errorMessage } from '../../abort';
 import type { NativeCommand } from '../../agent_runtime/runtime/commands';
 
-// What the input bar is collecting: a message, or one of the prompts that
-// take the bar over for a moment.
 export type InputMode = { type: 'text' } | PromptMode;
 
 export interface InputDraftState {
@@ -53,9 +51,6 @@ export interface InputDraftState {
   pasteNumber: number;
   cursor?: number;
   images: DraftImageState;
-  // Drafts taken out of the input unsent, by Esc or by a startup prompt put
-  // in their place, each kept for ↑ after the session's prompts sent before
-  // it: `after` is how many there were.
   cleared: { text: string; after: number }[];
 }
 
@@ -70,36 +65,23 @@ interface InputBarProps {
   disabled: boolean;
   feedback: Feedback | null;
   participants: readonly Participant[];
-  // the session's background workers, for the strip above the status row
   workers?: readonly SubagentRun[];
   directory?: string;
   mode?: InputMode;
   permissionMode?: PermissionMode;
-  // what the vendor made of that mode, when it could not honour it
   modeNotice?: string | null;
-  // shift+tab in text mode
   onCyclePermissionMode?: () => void;
-  // Told when the worker strip takes the keyboard and when it gives it back,
-  // so the chat's own Escape leaves a focused strip alone.
   onWorkerFocusChange?: (focused: boolean) => void;
   onOverlayChange?: (open: boolean) => void;
-  // images waiting to go with the next message, oldest first
   attachments?: readonly ImageBlock[];
-  // A paste shortcut forwarded by the terminal: text or image, one action.
   onPasteClipboard?: () => string | void | Promise<string | void>;
   onAttachImage?: (image: ImageBlock) => void;
-  // backspace over an image in the draft drops it
   onRemoveAttachment?: (image: ImageBlock) => void;
-  // the selected agent's model, shown under the input bar
   model?: string;
   thinkingLevel?: string;
-  // the session's earlier prompts, oldest first, for ↑/↓ recall
   history?: readonly string[];
-  // messages waiting to go out once the agents are free, oldest first
   queuedMessages?: readonly QueuedMessage[];
-  // Ctrl+Enter (or Ctrl+X Ctrl+S) delivers the waiting messages now.
   onSendNow?: (text?: string, images?: readonly ImageBlock[], content?: MessageBlock[]) => void;
-  // ↑ takes these messages out of the queue; returns the ones it removed.
   onTakeQueued?: (ids: readonly string[]) => readonly QueuedMessage[];
   onEscape?: () => void;
   onRewind?: () => void;
@@ -107,8 +89,6 @@ interface InputBarProps {
   onExit?: () => void;
   onExitHint?: () => void;
   contextUsage?: ContextUsage | null;
-  // The vendor's own commands `/name` reaches, read while a slash command is
-  // being typed.
   nativeCommands?: () => readonly NativeCommand[];
   tasksVisible?: boolean;
   recipient?: string;
@@ -166,7 +146,6 @@ export function InputBar({
   const [input, setLocalInput] = useState(externalInputContent);
   const setInputContent = (text: string) => {
     setLocalInput(text);
-    // Session snapshots always keep the full text, including while a paste is folded.
     setExternalInputContent(expandPastes(text));
   };
   useEffect(() => {
@@ -186,15 +165,12 @@ export function InputBar({
   const shortcutPageSize = Math.max(1, Math.min(12, Math.floor(((stdout.rows || 24) - 12) / 3)));
   const inputBox = useRef<DOMElement>(null);
   const { width: boxWidth } = useBoxMetrics(inputBox);
-  // A drag in the bar stays in the bar, and one that starts on the draft
-  // stays on the draft: the prompt mark, hint and border are not text.
   const draftColumn = useRef<DOMElement>(null);
   useSelectionRegion(inputBox);
   useSelectionRegion(draftColumn);
   const participantColors = participantColorMap(participants);
   const status: StatusRowProps = { permissionMode, modeNotice, model, thinkingLevel, contextUsage, tasksVisible };
 
-  // ── The draft ──────────────────────────────────────────────────────────
   const editHistory = useRef(createInputHistory());
   const lastEscape = useRef(0);
   const exitConfirmation = useExitConfirmation();
@@ -202,8 +178,6 @@ export function InputBar({
   useEffect(() => { memory.cursor = cursor; }, [cursor, memory]);
   const previousInputContent = useRef(input);
   useEffect(() => {
-    // A rejected attachment restores the cleared draft from Chat. Resume
-    // editing at its end, just as when recalling a previous prompt.
     if (!previousInputContent.current && input && cursor === 0) setCursor(input.length);
     previousInputContent.current = input;
   }, [input, cursor]);
@@ -213,7 +187,6 @@ export function InputBar({
     setCursor(next.cursor);
   }
 
-  // ── Attached images ────────────────────────────────────────────────────
   const { imageFor, isKnownPlaceholder, placedImages, trailingImages } = useDraftImages({
     state: memory.images,
     attachments,
@@ -227,16 +200,12 @@ export function InputBar({
     return { text, images: [...placedImages, ...trailingImages], content };
   };
 
-  // ── The menus the draft opens: /commands and @mentions ─────────────────
-  // Escape closes both until the draft changes again.
   const [menusDismissed, setMenusDismissed] = useState(false);
   useEffect(() => {
     setMenusDismissed(false);
   }, [input]);
   const nativeList = input.includes('/') ? nativeCommands?.() ?? NO_NATIVE_COMMANDS : NO_NATIVE_COMMANDS;
   const commands = useCommandMenu(input, mode.type === 'text' && !menusDismissed, nativeList, editor.cursor);
-  // The draft with the `/name` being typed completed to the highlighted
-  // command, wherever in the prompt it is typed.
   const completeCommand = (): InputState | null => {
     const token = commandTokenAt(input, editor.cursor);
     const match = commands.matches[commands.selected];
@@ -244,8 +213,6 @@ export function InputBar({
     const completed = `/${match.name} `;
     return { text: input.slice(0, token.start) + completed + input.slice(token.end), cursor: token.start + completed.length };
   };
-  // A Sirus command takes no @mentions; a vendor command's arguments are a
-  // prompt and do, once its name is complete.
   const sirusCommand = isSirusCommand(input, nativeList);
   const fileSuggestions = useFileSuggestions(
     mode.type === 'text' && !menusDismissed && !sirusCommand ? directory : undefined,
@@ -262,13 +229,6 @@ export function InputBar({
     files: fileSuggestions.files,
   });
 
-  // ── Earlier prompts ────────────────────────────────────────────────────
-  // Which one ↑ has brought back, and the draft it replaced so ↓ past the
-  // newest one restores it. Editing leaves the recall.
-  // The list ↑ walks back through, oldest first: the directory's saved
-  // prompts that are not the session's, then the session's prompts in the
-  // order they were sent, each cleared draft after the ones sent before it,
-  // as `after` counts.
   const sessionTexts = new Set([...history, ...memory.cleared.map(draft => draft.text)]);
   const recallHistory = savedHistory.filter(text => !sessionTexts.has(text));
   const clearedAt = (index: number) => memory.cleared
@@ -296,11 +256,6 @@ export function InputBar({
     setEditor({ text: recallHistory[index], cursor: recallHistory[index].length });
   };
 
-  // ── Queued messages ────────────────────────────────────────────────────
-  // ↑ from the draft's first line takes back everything queued for this
-  // agent: the messages leave the queue and open the draft, one per line
-  // ahead of what was typed. From there it is an ordinary draft, so Enter
-  // sends or queues it as one message and clearing it drops them.
   const takeBackQueued = (): boolean => {
     if (!onTakeQueued || queuedMessages.length === 0) return false;
     const taken = onTakeQueued(queuedMessages.map(message => message.id));
@@ -320,16 +275,10 @@ export function InputBar({
     }
     editHistory.current.undo = [];
     setEditor({ text: text && input ? `${text}\n${input}` : text + input, cursor: text.length });
-    // Attach the images for the reserved positions in the restored draft.
     for (const image of images) onAttachImage?.(image);
     return true;
   };
 
-  // ── The worker strip ───────────────────────────────────────────────────
-  // ↓ from the last line of the draft, where nothing else wants it, puts the
-  // keyboard on the strip. The list is frozen as focus arrives, so the runs
-  // cannot reorder or leave under the user while they walk it; ↑ past the
-  // first line, escape, or simply typing gives the draft the keyboard back.
   const [workerSelection, setWorkerSelection] = useState<WorkerSelection | null>(null);
   useEffect(() => {
     if (mode.type !== 'text') setWorkerSelection(null);
@@ -364,9 +313,6 @@ export function InputBar({
     setEditor(next);
   };
   const insertText = (text: string) => edit({ type: 'insert', text: normalizeNewlines(text) });
-  // What Enter does, or with messages queued how to reach them, sits at the
-  // right of the draft's first line, and the draft wraps short of it; a long
-  // draft's position shows on its last line.
   const enterHint = queuedMessages.length > 0 ? '↑ · ctrl+enter' : disabled ? '' : 'enter ↵';
   const hintWidth = Math.max(stringWidth(enterHint), stringWidth('copied ✓'), 11) + 1;
   const rows = draftRows(input, Math.max(1, (boxWidth || stdout.columns || 80) - 6 - hintWidth), character => {
@@ -397,9 +343,6 @@ export function InputBar({
     } finally { setEditingExternally(false); }
   };
 
-
-  // Drag-selecting text copies it automatically; acknowledge that briefly
-  // where the "enter" hint normally sits.
   const copiedAt = useSyncExternalStore(subscribeSelection, () => getSelectionSnapshot().copiedAt);
   const [showCopied, setShowCopied] = useState(false);
   useEffect(() => {
@@ -409,14 +352,11 @@ export function InputBar({
     return () => clearTimeout(timer);
   }, [copiedAt]);
 
-  // A paste lands whole, line breaks included, rather than as keystrokes.
   const pasteText = (text: string) => {
     if (mode.type !== 'text' || editingExternally || shortcuts !== null) return;
     if (search) { setSearch({ ...search, query: search.query + normalizeNewlines(text), index: 0 }); return; }
-    // Some terminals bracket an image-only paste without textual content.
     if (text.length === 0) { pasteClipboard(); return; }
     const normalized = normalizeNewlines(text);
-    // Terminals drop files as quoted or shell-escaped paths.
     const file = normalized.trim().replace(/^(['"])(.*)\1$/s, '$2').replace(/\\(.)/g, '$1');
     if (onAttachImage && /\.(png|jpe?g|gif|webp)$/i.test(file)) {
       try {
@@ -489,7 +429,6 @@ export function InputBar({
       return;
     }
     exitConfirmation.disarm();
-    // The prompt modes read their own Escape and editing keys.
     if (mode.type !== 'text') return;
     if (isForeignInput(enteredInput, key)) return;
 
@@ -508,13 +447,8 @@ export function InputBar({
     if (editorPrefix.current) return;
     if (enteredInput === '?' && !input && !key.ctrl && !key.meta) { setShortcuts(0); return; }
 
-    // Ink distinguishes the raw DEL backspace byte from forward Delete.
     const isBackspace = key.backspace;
 
-    // While the strip has the keyboard it answers first, and keys it has no
-    // use for do nothing. Enter opens the run's actions the way typing
-    // `/agents <id>` would; a printable character returns to the draft and
-    // lands in it, so a user who came here by accident simply carries on.
     if (workerSelection) {
       if (key.upArrow || key.downArrow) {
         moveWorkerSelection(key.upArrow ? -1 : 1);
@@ -536,8 +470,6 @@ export function InputBar({
       setWorkerSelection(null);
     }
 
-    // Escape closes the nearest thing open, a selection first, and cancels
-    // the turn only when nothing is.
     if (key.escape) {
       if (hasSelection()) {
         clearSelection();
@@ -581,29 +513,22 @@ export function InputBar({
         return;
       }
     }
-    // tab completes the highlighted command, so its arguments can follow
     const completion = key.tab && !key.shift ? completeCommand() : null;
     if (completion) {
       setRecall(null);
       setEditor(completion);
       return;
     }
-    // Cmd+V / Ctrl+V use the same clipboard handler when forwarded; native
-    // terminal paste actions arrive through usePaste above.
     if ((key.ctrl || key.super || key.meta) && enteredInput.toLowerCase() === 'v') {
       pasteClipboard();
       return;
     }
     if (key.upArrow || key.downArrow) {
-      // Modified arrows do not navigate the editor or prompt history.
       if (key.shift || key.ctrl || key.meta) return;
       if (commands.matches.length > 0) {
         commands.move(key.upArrow ? -1 : 1);
         return;
       }
-      // inside a long prompt the arrows move between its lines; past its
-      // first line ↑ takes back what is queued, and past its first or last
-      // line they walk the session's earlier prompts
       if (key.upArrow && cursorRow > 0) {
         setEditor(moveDraftRow(editor, rows, -1));
         return;
@@ -613,8 +538,6 @@ export function InputBar({
         return;
       }
       if (key.upArrow && !recall && takeBackQueued()) return;
-      // ↓ with no earlier prompt to walk forward to would do nothing; the
-      // strip takes it instead.
       if (key.downArrow && !recall && focusWorkers()) return;
       if (key.upArrow) recallPrevious();
       else recallNext();
@@ -629,20 +552,15 @@ export function InputBar({
     }
 
     if (key.return || sendImmediately) {
-      // shift+enter under the kitty protocol, option+enter elsewhere
       if (key.shift || key.meta) {
         insertText('\n');
         return;
       }
-      // a trailing backslash asks for a new line where the terminal cannot
-      // report either modifier
       if (!sendImmediately && editor.cursor === input.length && input.endsWith('\\')) {
         setRecall(null);
         setEditor({ text: `${input.slice(0, -1)}\n`, cursor: input.length });
         return;
       }
-      // A command picked from the menu goes as its full name, not as the
-      // prefix typed so far.
       const completion = sendImmediately ? null : completeCommand();
       const draft = draftMessage(completion?.text);
       const trimmed = draft.text.trim();
@@ -710,7 +628,6 @@ export function InputBar({
       <InputFeedback feedback={localFeedback ?? feedback} participantColors={participantColors} />
       <QueuedRow messages={queuedMessages.map(message => message.text)} participantColors={participantColors} />
       <Box ref={inputBox} borderStyle="round" borderColor={theme.accent} paddingX={1} marginX={1} flexShrink={0} flexDirection="column">
-        {/* columns rather than rows, so the draft is one box a selection can be held to */}
         <Box>
           <Box width={2} flexShrink={0} flexDirection="column">
             {shownRows.map((_, index) => <Text key={rowOffset + index} color={theme.accentSoft}>{rowOffset + index === 0 ? '› ' : '  '}</Text>)}

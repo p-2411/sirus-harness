@@ -1,10 +1,3 @@
-// A stand-in Sirus for screenshots of the phone app. It speaks remote
-// control protocol v1 on 127.0.0.1:47470 and serves the scene named by SCENE, filled with the
-// awkward data real sessions produce: long unbroken names and paths, many
-// agents, long tool titles and code lines, requests waiting on the user.
-// `shoot.sh` starts one per scene; run it by hand with
-// `SCENE=approval bun ios/Screenshots/mock-sirus.ts`.
-
 type Frame = Record<string, unknown>;
 
 const scene = process.env.SCENE ?? 'conversation';
@@ -32,16 +25,11 @@ const sessions = [
   })),
 ];
 
-// The session each scene opens on, through `focus`, as the terminal's own
-// focus would open it.
 const focusSession: Record<string, string> = {
   conversation: 's-main', loading: 's-main', gone: 's-main', offline: 's-main',
   approval: 's-approval', question: 's-question', crowded: 's-crowded', empty: 's-empty', long: 's-long',
   stress: 's-stress',
 };
-// The agent each scene opens on: the stress scene opens on its widest name.
-// The caption scenes open on codex, whose short model id leaves room for
-// the caption on one line on a large phone.
 const focusParticipant = scene === 'stress' ? 'コードレビュー担当エージェント' : scene.startsWith('caption') ? 'codex' : 'sirus';
 const focusId = focusSession[scene] ?? 's-main';
 
@@ -86,7 +74,6 @@ function header(participant: string): Frame {
     queued: scene === 'conversation' ? 2 : 0,
     permissionMode: 'ask for approval',
     modeNotice: scene === 'conversation' ? 'plan mode, edits need approval' : null,
-    // Before an agent has run, Sirus has no gauge for it.
     context: scene === 'caption-fresh' ? null
       : scene === 'caption' ? { text: 'ctx 184k (18%)', tone: 'subtle' }
       : { text: scene === 'empty' ? 'ctx 3k (1%)' : 'ctx 184k · 8% left · /compact', tone: scene === 'empty' ? 'subtle' : 'warning' },
@@ -209,8 +196,6 @@ function requests(participant: string): Frame[] {
   return [];
 }
 
-// The whole conversation, or on a change only what changed: here, never
-// a row, so only the header and requests.
 function view(participant: string, reset = true): Frame {
   return {
     type: 'view', sessionId: focusId, participant, reset,
@@ -227,8 +212,6 @@ function sessionsFrame(): Frame {
   };
 }
 
-// What a command opens instead of running, in the terminal's order: the
-// menu Sirus asks the user to choose from.
 type MenuEntry = { kind: 'heading' | 'info'; label: string } | { kind: 'item'; label: string; description?: string; command: string; current?: boolean };
 const pickers: Record<string, MenuEntry[]> = {
   '/model': [
@@ -252,13 +235,9 @@ const pickers: Record<string, MenuEntry[]> = {
   ],
 };
 
-// The picker a command has open, asked of whoever opened it, until it is
-// answered.
 let asking: { participant: string; command: string; entries: MenuEntry[] } | null = null;
 const COMMAND_QUESTION = 'q-command';
 
-// A picker as Sirus asks one (src/input.ts `choose`): a question with one
-// choice among its items, titled by its command.
 function commandQuestion(picker: NonNullable<typeof asking>): Frame {
   return {
     id: COMMAND_QUESTION, kind: 'question', requester: `@${picker.participant}`, message: picker.command,
@@ -273,14 +252,10 @@ function commandQuestion(picker: NonNullable<typeof asking>): Frame {
   };
 }
 
-// What a command says, as Sirus says it in the conversation it ran in.
 function feedback(participant: string, text: string, failed = false): Frame {
   return { type: 'feedback', sessionId: focusId, participant, text, failed };
 }
 
-// Text sent from the phone: a command with a picker asks it as a question
-// in the next view; any other command says what it came to, failures
-// included. Either way the send itself went.
 function send(text: string, participant: string, emit: (frame: Frame) => void): void {
   const command = text.trim().split(/\s+/)[0] ?? '';
   const picker = pickers[text.trim()];
@@ -296,7 +271,6 @@ function send(text: string, participant: string, emit: (frame: Frame) => void): 
   }
 }
 
-// An answer to the open picker runs what was chosen as if it were typed.
 function answer(requestId: string, given: Frame | undefined, emit: (frame: Frame) => void): void {
   if (requestId !== COMMAND_QUESTION || !asking) return;
   const { participant } = asking;
@@ -306,7 +280,6 @@ function answer(requestId: string, given: Frame | undefined, emit: (frame: Frame
   if (given?.action === 'accept' && typeof choice === 'string') send(choice, participant, emit);
 }
 
-// The menu for the `/` or `@` before the cursor, nearest match last.
 function complete(text: string, cursor: number): Frame[] {
   const token = text.slice(0, cursor).split(/\s/).pop() ?? '';
   const start = cursor - token.length;
@@ -346,21 +319,18 @@ Bun.serve({
   websocket: {
     open(socket) {
       socket.send(JSON.stringify(sessionsFrame()));
-      // The session stops being remote controlled while it is on screen.
       if (scene === 'gone') {
         setTimeout(() => socket.send(JSON.stringify({ type: 'sessions', focus: null, sessions: sessions.filter(session => session.id !== focusId) })), 3000);
       }
     },
     message(socket, raw) {
       const frame = JSON.parse(String(raw)) as Frame;
-      // One line per request, for the screenshot run's log.
       console.log(JSON.stringify({ type: frame.type, participant: frame.participant, text: frame.text, cursor: frame.cursor }));
       const reply = (extra: Frame) => socket.send(JSON.stringify({ type: 'result', id: frame.id, ...extra }));
       const emit = (sent: Frame) => socket.send(JSON.stringify(sent));
       switch (frame.type) {
         case 'subscribe':
           reply({ ok: true });
-          // Loading never gets its first view, so the app stays on it.
           if (scene !== 'loading') socket.send(JSON.stringify(view(String(frame.participant))));
           break;
         case 'send':

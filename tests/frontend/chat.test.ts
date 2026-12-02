@@ -27,9 +27,6 @@ import { questionText } from '../../src/frontend/chat/QuestionCard';
 import { asSignedIn, bindScriptedRuntime, signInToVendors, unbindRuntime } from '../support/runtime';
 import * as updater from '../../src/updater';
 
-// A Chat in a terminal the test types into. `frame` is the last frame drawn;
-// `press` waits out Ink's pause after a lone escape, which it holds briefly
-// in case a longer sequence follows.
 function mountChat(session: Session, { columns = 120, rows = 40 } = {}) {
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
   const stdout = Object.assign(new PassThrough(), { columns, rows });
@@ -116,7 +113,6 @@ test('Escape dismisses help, command suggestions, login stages and secret entry'
     expect(output).toContain('Codex');
     await type('\u001b');
     expect(output).not.toContain('› Claude');
-    // With no credentials the empty chat keeps its tagline and adds the hint.
     expect(output).toContain('What shall we build?');
     expect(output).toContain('Use /login to sign in to Claude or Codex, or add an API key.');
 
@@ -144,8 +140,6 @@ test('Escape dismisses help, command suggestions, login stages and secret entry'
   }
 });
 
-// A command has no device of its own: what it asks, the terminal shows
-// whoever typed it, and an answer there runs what was chosen.
 test('a picker a command typed on the phone opens is answered in the terminal', async () => {
   const session = new Session({ permissionMode: 'auto', messages: [{ role: 'user', content: [{ type: 'text', text: 'Earlier' }] }] });
   const chat = mountChat(session);
@@ -165,9 +159,6 @@ test('a picker a command typed on the phone opens is answered in the terminal', 
   }
 });
 
-// A picker the user just opened is not the agent asking for them: its tab,
-// the session's mark and the phone's keep showing the turn, and only a
-// question of the agent's own marks it as needing the user.
 test('a command picker opened mid-turn leaves the agent working, not asking', async () => {
   const model = 'test-chat-picker-attention';
   let release!: () => void;
@@ -189,7 +180,6 @@ test('a command picker opened mid-turn leaves the agent working, not asking', as
     expect(view.header.participants.find(agent => agent.name === 'sirus')!.needsYou).toBe(false);
     expect(view.header.status?.thought).not.toBe('waiting for your answer');
     expect(sessionEntry(session).needsYou).toBe(false);
-    // The agent's own question does mark it.
     void askAgentQuestion(session, 'peer', asked.signal);
     await chat.flush();
     expect(chat.frame().split('\n')[0]).toContain('peer!');
@@ -205,10 +195,6 @@ test('a command picker opened mid-turn leaves the agent working, not asking', as
   }
 });
 
-// A command's confirmation asked at once is in front of the user who typed
-// it. One a queued command asks when its turn comes may find them in another
-// session or away, while it holds the whole session: that marks the agent and
-// the session, as the agent's own question does, and notifies.
 test('a queued command asking once its turn comes marks the session as needing you', async () => {
   const model = 'test-chat-queued-confirm';
   let release!: () => void;
@@ -228,7 +214,6 @@ test('a queued command asking once its turn comes marks the session as needing y
   let turn: Promise<unknown> = Promise.resolve();
   try {
     await chat.flush();
-    // Asked at once: the user is looking at it.
     submit(session, 'sirus', { text: '/delete' }, { window });
     await chat.flush();
     expect(confirmation()).toBeDefined();
@@ -264,9 +249,6 @@ test('a queued command asking once its turn comes marks the session as needing y
   }
 });
 
-// The phone reads a command's question by its fields, as `questionText`
-// does: a confirmation says what it confirms, and a picker is the command's,
-// not its first section's.
 test('a command\'s question says what it asks where it is read by its fields', () => {
   const session = new Session({ permissionMode: 'auto' });
   try {
@@ -285,8 +267,6 @@ test('a command\'s question says what it asks where it is read by its fields', (
   }
 });
 
-// Ctrl+Enter stops the turn a command waits for and runs it there and then:
-// what it asks is in front of the user who pressed it, as when asked at once.
 test('a command sent with Ctrl+Enter mid-turn asks without marking the session', async () => {
   const model = 'test-chat-now-confirm';
   bindScriptedRuntime(model, async (_input, emit, _options, signal) => {
@@ -315,9 +295,6 @@ test('a command sent with Ctrl+Enter mid-turn asks without marking the session',
   }
 });
 
-// Of several commands on a line sent with Ctrl+Enter, each after the first
-// waits behind the one before it, so what it asks once its turn comes marks
-// the session, as a queued command's question does.
 test('a command sent with Ctrl+Enter behind another on its line marks the session when it asks', async () => {
   const model = 'test-chat-now-behind';
   bindScriptedRuntime(model, async (_input, emit, _options, signal) => {
@@ -344,16 +321,12 @@ test('a command sent with Ctrl+Enter behind another on its line marks the sessio
   }
 });
 
-// Stop on an agent (Esc, the phone's Stop) ends a command of its that waits
-// on the user's answer as well, so a confirmation left open does not go on
-// holding the session.
 test('stopping an agent puts away the confirmation its command is waiting on', async () => {
   const session = new Session({ permissionMode: 'auto' });
   try {
     submit(session, 'sirus', { text: '/delete' }, { window: { deleteSession: () => {} } });
     expect(pendingQuestions(session.getId())).toHaveLength(1);
     expect(session.canRun('session', 'sirus')).toBe(false);
-    // Nothing was running: the command was waiting on the user.
     expect(session.cancelParticipant('sirus')).toBe(false);
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(pendingQuestions(session.getId())).toEqual([]);
@@ -364,9 +337,6 @@ test('stopping an agent puts away the confirmation its command is waiting on', a
   }
 });
 
-// Nothing runs while a command waits on the user's answer, so ctrl+c there
-// does what it does with nothing running: it puts the question away and says
-// a second one quits.
 test('ctrl+c on a command\'s open question puts it away and arms quitting', async () => {
   const session = new Session({ permissionMode: 'auto' });
   const chat = mountChat(session);
@@ -385,9 +355,6 @@ test('ctrl+c on a command\'s open question puts it away and arms quitting', asyn
   }
 });
 
-// A command running for the user is the session at work, as a turn is: the
-// agent's tab, the sidebar's spinner and the phone's list all show it, and
-// the Mac is kept awake for it, until it waits on the user's answer.
 test('a command running with no turn shows the session working everywhere', async () => {
   const session = new Session({ permissionMode: 'auto' });
   let finish!: () => void;
@@ -420,7 +387,6 @@ test('a command running with no turn shows the session working everywhere', asyn
   }
 });
 
-// A question as an agent asks one: no command prompt of Sirus's.
 function askAgentQuestion(session: Session, participant: string, signal: AbortSignal) {
   return askQuestion({
     sessionId: session.getId(), requester: { participant }, message: 'Which file?',
@@ -429,7 +395,6 @@ function askAgentQuestion(session: Session, participant: string, signal: AbortSi
 }
 
 test('the status row shows the default model immediately and updates when changed', async () => {
-  // Signed in: an empty session is not left on a model of a vendor signed out.
   const signOut = signInToVendors();
   const session = new Session({ model: 'gpt-5.6-luna' });
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
@@ -456,7 +421,6 @@ test('the status row shows the default model immediately and updates when change
     expect(output).not.toContain('TypeSafe AI API key');
     session.changeParticipantModel('sirus', 'gpt-5.6-terra');
     await flush();
-    // No level was chosen, so none is claimed until the model's default is known.
     expect(output).toContain('gpt-5.6-terra');
     expect(output).not.toContain('gpt-5.6-terra · high');
   } finally {
@@ -470,8 +434,6 @@ test('the status row shows the default model immediately and updates when change
 });
 
 test('help and usage stay scrollable above the editor in an 80 by 24 terminal', async () => {
-  // The gauge is the runtime's own report, so the history comes from a turn
-  // rather than a seeded entry.
   const model = 'test-chat-scrolling';
   bindScriptedRuntime(model, (_input, emit) => {
     emit({ type: 'text', text: [
@@ -514,9 +476,6 @@ test('help and usage stay scrollable above the editor in an 80 by 24 terminal', 
     expect(output).toContain('ctx 120');
     expect(output).toContain('esc closes');
   };
-  // The command layer has separate provider tests, and /usage's own menu has
-  // usage_menu.test.tsx. Keep this rendering test offline, with /usage as a
-  // command whose short output arrives asynchronously.
   const usageMenu = spyOn(usageCommandSpec, 'menu').mockReturnValue(null);
   const usage = spyOn(usageCommandSpec, 'run').mockImplementation(() => Promise.resolve({
     kind: 'info' as const, showIcon: false,
@@ -538,7 +497,6 @@ test('help and usage stay scrollable above the editor in an 80 by 24 terminal', 
     await type('\u001b[5~');
     expect(output).toBe(firstPage);
     await type('\u001b[1;5F');
-    // The end of /help is its notes on the mouse and the vendors' commands.
     expect(output).toContain('checkpoint');
     expect(output).toContain('history.');
     expectEditor();
@@ -548,7 +506,6 @@ test('help and usage stay scrollable above the editor in an 80 by 24 terminal', 
     expect(output).toContain('Conversation remains available.');
     expect(output).not.toContain('esc closes');
 
-    // Short output stays pinned above the editor instead of taking the panel.
     await type('/usage');
     await type('\r');
     expect(usage).toHaveBeenCalledTimes(1);
@@ -557,7 +514,6 @@ test('help and usage stay scrollable above the editor in an 80 by 24 terminal', 
     expect(output).toContain('enter ↵');
     expect(output).not.toContain('esc closes');
     await type('\u001b[1;5F');
-    // End scrolls the history behind the pinned output.
     expect(output).toContain('Conversation row 23.');
     expect(output).toContain('session · 100 in · 20 out');
     await type('\u001b');
@@ -574,8 +530,6 @@ test('help and usage stay scrollable above the editor in an 80 by 24 terminal', 
   }
 });
 
-// A full chat with its real input handler, so pinned rows and their shortcuts
-// are exercised together with the draft and transcript.
 function renderChat(session: Session) {
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
   const stdout = Object.assign(new PassThrough(), { columns: 140, rows: 48 });
@@ -694,7 +648,6 @@ test('thinking runs immediately while other commands queue and can be taken back
     release();
     await turn;
     await chat.flush();
-    // The draft's command menu names /help; its panel has not opened.
     expect(chat.output()).not.toContain('pgup / pgdn · ctrl+home / end · esc closes');
     await chat.type('\r');
     await chat.flush();
@@ -709,8 +662,6 @@ test('thinking runs immediately while other commands queue and can be taken back
   }
 });
 
-// With /undo gone, Esc twice on an empty draft is the way back: it opens
-// /rewind's picker, whose newest entry is the last turn.
 test('Esc twice on an empty draft opens the rewind picker', async () => {
   const session = new Session();
   const checkpoints = spyOn(session, 'getCheckpoints').mockReturnValue([
@@ -732,8 +683,6 @@ test('Esc twice on an empty draft opens the rewind picker', async () => {
   }
 });
 
-// A picker only reads the session, so it opens whatever the agents are
-// doing; a rewind that is chosen waits for them, in the queue where it shows.
 test('Esc twice opens the rewind picker at once while a peer works', async () => {
   const peerModel = 'test-chat-rewind-peer';
   let release!: () => void;
@@ -768,7 +717,6 @@ test('Esc twice opens the rewind picker at once while a peer works', async () =>
 });
 
 test('brief command confirmations expire without clearing newer feedback', async () => {
-  // Thinking chosen in an empty session, and /notify, are saved settings.
   const previousDirectory = process.env.SIRUS_DATA_DIR;
   process.env.SIRUS_DATA_DIR = mkdtempSync(join(tmpdir(), 'sirus-chat-feedback-'));
   const session = new Session();
@@ -832,7 +780,6 @@ test.each(['\u001b[13;5u', '\u0018\u0013'])('Enter queues, Tab completes only, %
     expect(session.getQueuedMessages().map(message => message.text)).toEqual(['First follow-up']);
     await chat.type('Second follow-up');
     await chat.type('\r');
-    // ↑ takes both back as one draft, and Enter queues it again as one entry.
     await chat.type('\u001b[A');
     expect(session.getQueuedMessageCount()).toBe(0);
     expect(session.getInputContent()).toBe('First follow-up\nSecond follow-up');
@@ -840,7 +787,6 @@ test.each(['\u001b[13;5u', '\u0018\u0013'])('Enter queues, Tab completes only, %
     expect(session.getQueuedMessages().map(message => message.text)).toEqual(['First follow-up\nSecond follow-up']);
     expect(binding.runtimes[0].steers).toEqual([]);
     await chat.type('Draft sent now');
-    // The alternate chord must work across separate keyboard events.
     if (shortcut === '\u0018\u0013') {
       await chat.type('\u0018');
       await chat.type('\u0013');
@@ -864,9 +810,6 @@ test.each(['\u001b[13;5u', '\u0018\u0013'])('Enter queues, Tab completes only, %
   }
 });
 
-// A command holding the agent (`/login` waiting on the browser, say) is not
-// a turn, but Ctrl+Enter on text for that agent stops it as it would one,
-// and the text goes.
 test('Ctrl+Enter on text for an agent a running command holds stops the command and sends the text', async () => {
   const model = 'test-chat-send-now-task';
   const binding = bindScriptedRuntime(model, (_input, emit) => emit({ type: 'text', text: 'Hello back.' }));
@@ -891,8 +834,6 @@ test('Ctrl+Enter on text for an agent a running command holds stops the command 
   }
 });
 
-// A message for a working agent waits for its tool boundary, whether it is
-// typed on that agent's tab or mentions it from another one.
 test('a mention of a working agent typed on another tab waits as a message on its own tab does', async () => {
   const model = 'test-chat-mention-queue';
   let release!: () => void;
@@ -955,7 +896,6 @@ describe('pinned plans', () => {
       ] },
     ];
     expect(currentPlans(messages, [{ name: 'sirus' }, { name: 'reviewer' }])).toEqual([]);
-    // Rewinding to before the replacements makes those earlier lists current.
     expect(currentPlans(messages.slice(0, 2), [{ name: 'sirus' }, { name: 'reviewer' }])).toHaveLength(2);
   });
 
@@ -1093,8 +1033,6 @@ test('notices between turns appear as input feedback without adding transcript e
   }
 });
 
-// A worker's notice shows where its approvals do: on its owner's tab, under
-// the worker's own name, never on a participant's that it happens to share.
 test('a worker’s notice shows on its owner’s tab, not on a participant’s of the same name', async () => {
   const model = 'test-chat-worker-notice';
   const binding = bindScriptedRuntime(model, (_input, emit) => { emit({ type: 'text', text: 'Ready.' }); });
@@ -1137,8 +1075,6 @@ test('the approval prompt keeps the choice the arrows moved to while the chat re
     expect(chat.frame()).toContain('wants to edit notes.md');
     await chat.press('\u001b[B');
     expect(chat.frame()).toContain('› No');
-    // Any change to the session draws the chat again, as a streaming turn
-    // or a worker's progress does many times a second.
     session.setName('Renamed');
     await chat.flush();
     expect(chat.frame()).toContain('› No');
@@ -1152,17 +1088,13 @@ test('the approval prompt keeps the choice the arrows moved to while the chat re
 });
 
 test('escape closes what is open before it cancels the turn', async () => {
-  // The model menu opens only for a signed-in vendor, and offers only the
-  // models it has listed; both live in a data directory of the test's own.
   const previousDirectory = process.env.SIRUS_DATA_DIR;
   process.env.SIRUS_DATA_DIR = mkdtempSync(join(tmpdir(), 'sirus-chat-escape-'));
   openSettings().set({ providerSources: { gpt: [{ id: 'escape-test', type: 'api', key: 'sk-test-escape' }] } });
   rememberListedModels('gpt', [{ id: 'gpt-5.6-luna', description: 'Luna' }]);
   const model = 'test-chat-escape';
-  // A turn that runs until it is cancelled.
   bindScriptedRuntime(model, () => new Promise<void>(() => {}));
-  // The mention menu lists the session's directory beneath its agents, so an
-  // empty one keeps the checkout's folders from pushing @sirus out of view.
+  // Empty cwd keeps checkout folders from pushing @sirus out of the mention menu.
   const directory = mkdtempSync(join(tmpdir(), 'sirus-chat-escape-directory-'));
   const session = new Session({ model, directory });
   const chat = mountChat(session);
@@ -1180,8 +1112,6 @@ test('escape closes what is open before it cancels the turn', async () => {
   };
   try {
     await chat.flush();
-    // A menu of the chat's own, open when a turn starts on its own (a
-    // worker's report arriving, say).
     await chat.press('/model');
     await chat.press('\r');
     expect(chat.frame()).toContain('enter to select');
@@ -1190,7 +1120,6 @@ test('escape closes what is open before it cancels the turn', async () => {
     expect(chat.frame()).not.toContain('enter to select');
     expect(session.getStatus()).toBe('working');
 
-    // The command menu the draft opened.
     await chat.press('/mod');
     expect(chat.frame()).toContain('set an agent\'s model');
     await chat.press('\u001b');
@@ -1198,7 +1127,6 @@ test('escape closes what is open before it cancels the turn', async () => {
     expect(session.getStatus()).toBe('working');
     await chat.press('\u0015');
 
-    // The mention menu.
     await chat.press('@');
     expect(chat.frame()).toContain('@sirus');
     await chat.press('\u001b');
@@ -1206,9 +1134,6 @@ test('escape closes what is open before it cancels the turn', async () => {
     expect(session.getStatus()).toBe('working');
     await chat.press('\u0015');
 
-    // A message queued behind the turn has nothing open to close: ↑ takes
-    // it back into the draft, and clearing the draft drops it, so no turn
-    // follows the cancel below.
     await chat.press('later');
     await chat.press('\r');
     expect(session.getQueuedMessageCount()).toBe(1);
@@ -1217,7 +1142,6 @@ test('escape closes what is open before it cancels the turn', async () => {
     expect(session.getStatus()).toBe('working');
     await chat.press('\u0015');
 
-    // A text selection.
     beginSelection({ line: 4, col: 2 });
     extendSelection({ line: 5, col: 12 });
     expect(hasSelection()).toBe(true);
@@ -1225,10 +1149,8 @@ test('escape closes what is open before it cancels the turn', async () => {
     expect(hasSelection()).toBe(false);
     expect(session.getStatus()).toBe('working');
 
-    // With nothing left open, escape is the turn's cancel.
     await cancelsTurn();
 
-    // A command's panel, open when the next turn starts.
     await chat.press('/help');
     await chat.press('\r');
     expect(chat.frame()).toContain('esc closes');
@@ -1236,7 +1158,6 @@ test('escape closes what is open before it cancels the turn', async () => {
     await chat.press('\u001b');
     expect(chat.frame()).not.toContain('esc closes');
     expect(session.getStatus()).toBe('working');
-    // Past the window in which a second escape is the double press.
     await new Promise(resolve => setTimeout(resolve, 600));
     await cancelsTurn();
   } finally {
@@ -1293,7 +1214,6 @@ test('copying from the history copies the lines on screen after a row was opened
   const session = new Session({ model });
   await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Edit the notes.' }] });
   const chat = mountChat(session);
-  // Where a marker sits in the frame, as the mouse would report it.
   const cellOf = (marker: string) => {
     const lines = chat.frame().split('\n');
     const line = lines.findIndex(text => text.includes(marker));
@@ -1302,8 +1222,6 @@ test('copying from the history copies the lines on screen after a row was opened
   };
   try {
     await chat.flush();
-    // A finished edit stays closed; a click opens it, and the lines below
-    // move down by the diff's height.
     expect(chat.frame()).not.toContain('+ new line');
     const row = cellOf('● Edit notes.md');
     expect(pressAt(row)).toBe(true);
@@ -1331,8 +1249,6 @@ test('a message steered into a reply leaves the rows opened in it alone', async 
     type: 'tool_call' as const, id, kind: 'edit' as const, title: `${name}.md`, status: 'completed' as const,
     locations: [], content: [{ type: 'diff' as const, path: `${name}.md`, oldText: null, newText: `${name} line` }],
   });
-  // The reply edits one file, is steered, and then edits another, so the
-  // steered message lands between the two and splits the reply around it.
   bindScriptedRuntime(model, async (_input, emit) => {
     emit({ type: 'tool_call', call: edit('first-edit', 'first') });
     await gate;
@@ -1346,7 +1262,6 @@ test('a message steered into a reply leaves the rows opened in it alone', async 
       await new Promise(resolve => setTimeout(resolve, 10));
       await chat.flush();
     }
-    // A finished edit stays closed; the user opens the first one.
     expect(chat.frame()).not.toContain('+ first line');
     const lines = chat.frame().split('\n');
     const line = lines.findIndex(text => text.includes('● Edit first.md'));
@@ -1364,7 +1279,6 @@ test('a message steered into a reply leaves the rows opened in it alone', async 
     const frame = chat.frame();
     expect(frame.indexOf('● Edit first.md')).toBeLessThan(frame.indexOf('Also the second file.'));
     expect(frame.indexOf('Also the second file.')).toBeLessThan(frame.indexOf('● Edit second.md'));
-    // The first stays as the user left it, and the second stays closed.
     expect(frame).toContain('+ first line');
     expect(frame).not.toContain('+ second line');
   } finally {
@@ -1447,9 +1361,6 @@ describe('turn status', () => {
     expect(formatElapsed(125_000)).toBe('2m 5s');
   });
 
-  // The clock is frozen, so what each tab shows is exact: @sirus started five
-  // minutes before @peer, and @peer's line counts from its own start, in the
-  // TUI and on the phone, before and after @sirus finishes.
   test('times each agent’s turn from its own start, not the session’s first turn', async () => {
     const [first, second] = ['test-chat-clock-first', 'test-chat-clock-second'];
     const gates = new Map<string, () => void>();
@@ -1466,8 +1377,6 @@ describe('turn status', () => {
     setSystemTime(new Date(start));
     const session = new Session({ name: 'Turn clocks', model: first });
     session.addParticipant('peer', second);
-    // The status line reads the clock when it is drawn, so each look mounts
-    // a fresh Chat at the frozen time.
     const statusLine = async () => {
       const chat = renderChat(session);
       try {
@@ -1533,8 +1442,6 @@ test('slash paths and unknown commands are sent as messages', async () => {
 });
 
 
-// Quitting leaves every agent, so /quit waits for all of them: a peer at work
-// holds it as much as the agent it was typed to.
 test.each(['/quit', '/exit'])('%s typed while a peer works waits for the peer', async command => {
   const model = 'test-chat-quit-waits';
   let release!: () => void;
@@ -1562,9 +1469,6 @@ test.each(['/quit', '/exit'])('%s typed while a peer works waits for the peer', 
   }
 });
 
-// The phone shows what you sent as you typed it, as the terminal does: its
-// app reads a paragraph's inline Markdown, so nothing in your words may read
-// as any.
 test('the phone gets your own words as typed, not read as Markdown', async () => {
   const { marked } = await import('marked');
   const session = new Session({ name: 'Plain words' });
@@ -1577,8 +1481,6 @@ test('the phone gets your own words as typed, not read as Markdown', async () =>
   await session.dispose();
 });
 
-// The phone opens a read or a search on what it looked at, as the terminal
-// does, from the call as claude-agent-acp reports it to Sirus.
 test('the phone opens a read on its file and lines, as the terminal does', async () => {
   const { AcpToolCallRenderer } = await import('@agentclientprotocol/claude-agent-acp/dist/tool-calls/renderer.js');
   const renderer = AcpToolCallRenderer.for({ session: { compaction: {}, notices: {} }, elicitation: { form: {} },

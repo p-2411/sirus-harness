@@ -7,12 +7,6 @@ import { loginCodex, readCodexAccount, type CodexAccount } from './openai/codex-
 import { subscriptionEnvironment } from './profiles';
 import type { SourceStore } from './sources';
 
-// Sign-in runs through each vendor's own flow: Claude Code's `auth login`
-// command and Codex's `account/login/start`. Sirus only learns whether the
-// login succeeded; the credentials stay in the vendors' stores.
-
-// The first sign-in owns the vendor's default profile directory; every later
-// one gets an isolated profile of its own, so accounts never share a store.
 function nextProfile(sources: SourceStore): string {
   return sources.list().some(source => source.kind === 'subscription') ? randomUUID() : 'default';
 }
@@ -35,7 +29,6 @@ async function runClaude(
   profile = 'default',
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   throwIfAborted(signal);
-  // The Claude Code the runtimes run, so a login lands in the store they read.
   const claude = await resolveClaudeCode();
   throwIfAborted(signal);
   return new Promise((resolve, reject) => {
@@ -107,7 +100,6 @@ async function loginClaude(sources: SourceStore, notify: Notify, signal?: AbortS
   if (!(status.loggedIn && status.authMethod === 'claude.ai')) {
     notify('Opening the browser…');
     const { code, stderr } = await runClaude(['auth', 'login', '--claudeai'], line => {
-      // surface the login URL for terminals where the browser can't open
       if (line.includes('http')) notify(line);
     }, signal, profile);
     if (code !== 0) {
@@ -130,9 +122,7 @@ function describeGpt(account: CodexAccount): string {
   return `Signed in to ${VENDOR_INFO.gpt.accountName}${account.email ? ` as ${account.email}` : ''} (${gptPlan(account)}).`;
 }
 
-// How the platform opens a URL in the default browser. Windows goes through
-// rundll32 rather than `cmd /c start`: cmd reads the `&` between query
-// parameters as the end of the command and opens the URL cut short.
+// Windows uses rundll32 because cmd /c start splits URLs on '&'.
 export function browserCommand(url: string, platform: NodeJS.Platform = process.platform): { command: string; args: string[] } {
   if (platform === 'darwin') return { command: 'open', args: [url] };
   if (platform === 'win32') return { command: 'rundll32', args: ['url.dll,FileProtocolHandler', url] };
@@ -144,7 +134,6 @@ function openInBrowser(url: string): void {
   try {
     spawn(command, args, { stdio: 'ignore', detached: true }).on('error', () => void 0).unref();
   } catch {
-    // the URL is shown to the user anyway
   }
 }
 
@@ -176,7 +165,6 @@ export async function login(
   }
 }
 
-// Plan and account for a subscription profile, for /usage.
 export async function subscriptionDetail(vendor: Vendor, profile = 'default', signal?: AbortSignal): Promise<string> {
   switch (vendor) {
     case 'claude': {

@@ -47,7 +47,6 @@ function runCommand(
   });
 }
 
-// Both vendors signed in with API keys, so the model picker offers both.
 function signIn(): void {
   providerFor('claude').sources.addApiKey('sk-ant-model-menu-1234');
   providerFor('gpt').sources.addApiKey('sk-proj-model-menu-1234');
@@ -110,7 +109,6 @@ describe('matchCommands', () => {
       { name: 'status', description: 'Display session configuration', invocation: '/status', vendor: 'gpt' },
     ];
     expect(vendorCommandFor('/context', commands)).toMatchObject({ vendor: 'claude', reporting: true, args: '' });
-    // Sirus's /mcp and /agents win the bare names; the prefix reaches Claude's.
     expect(vendorCommandFor('/mcp', commands)).toBeNull();
     expect(vendorCommandFor('/claude:mcp', commands)).toMatchObject({ reporting: true });
     expect(vendorCommandFor('/claude:mcp reconnect github', commands)).toMatchObject({ reporting: false, args: 'reconnect github' });
@@ -135,8 +133,6 @@ describe('matchCommands', () => {
         { name: 'agents', description: 'Manage agents', invocation: '/agents' },
         { name: 'init', description: 'Initialize a new CLAUDE.md file with codebase documentation', invocation: '/init' },
       ]);
-      // Sirus has no /init or /review of its own: each is the vendor's, and a
-      // name the vendor does not offer reaches it as it was typed.
       expect(nativePrompt('/init keep it short', 'claude', directory)).toBe('/init keep it short');
       expect(nativePrompt('/init', 'gpt', directory)).toBe('/init');
       expect(nativePrompt('/review the parser', 'gpt', directory)).toBe('/review the parser');
@@ -151,8 +147,6 @@ describe('matchCommands', () => {
     }
   });
 
-  // Two windows share native-commands.json: a list another window's runtime
-  // reported is read here, and survives this window reporting its own.
   test('native command lists another window reports are read, and kept by this window\'s report', () => {
     const directory = mkdtempSync(join(tmpdir(), 'sirus-native-windows-'));
     const previousDirectory = process.env.SIRUS_DATA_DIR;
@@ -177,9 +171,6 @@ describe('matchCommands', () => {
     }
   });
 
-  // The owner removed these as never used. The vendors' commands of the same
-  // names, Claude's /init and Codex's /review, keep their bare names, and a
-  // name no vendor offers reaches the agent as a message.
   test('the removed commands are neither offered nor run by Sirus, in the terminal or on the phone', async () => {
     const removed = ['tasks', 'init', 'review', 'undo', 'export', 'image', 'copy', 'config'];
     const session = new Session();
@@ -227,7 +218,6 @@ describe('commands written in a prompt', () => {
     expect(split('fix /thinking max the bug /usage')).toEqual({
       commands: [['thinking', 'max'], ['usage']], prompt: 'fix the bug',
     });
-    // A grammar reads only the command's own line.
     expect(split('/model haiku\nhigh level plan')).toEqual({ commands: [['model', 'haiku']], prompt: 'high level plan' });
   });
 
@@ -346,9 +336,6 @@ describe('executeCommand', () => {
     expect(other.getModel()).toBe('gpt-5.6-luna');
   });
 
-  // The model's rule holds for the permission mode and the thinking level
-  // too: chosen before the first message, it is what new sessions start
-  // with; chosen later, it is that session's alone.
   test('permission mode and thinking chosen in an empty session are what new sessions start with', () => {
     signIn();
     const draft = new Session();
@@ -357,8 +344,6 @@ describe('executeCommand', () => {
     expect(draft.getPermissionMode()).toBe('auto');
     expect(draft.getThinkingLevel()).toBe('high');
     expect(loadSessionDefaults()).toEqual({ permissionMode: 'auto', thinkingLevel: 'high' });
-    // An agent added later starts at the saved level; its own level is not
-    // the default, as its model is not.
     draft.addParticipant('reviewer', 'claude-sonnet-5');
     expect(draft.getThinkingLevel('reviewer')).toBe('high');
     runCommand('thinking', ['@reviewer', 'low'], draft);
@@ -376,9 +361,6 @@ describe('executeCommand', () => {
     expect(begun.getThinkingLevel()).toBe('low');
     expect(loadSessionDefaults()).toEqual({ permissionMode: 'auto', thinkingLevel: 'medium' });
 
-    // Chosen in the empty session, they are defaults it goes on following:
-    // another window that saves new ones moves it when its window looks. A
-    // conversation keeps its own.
     expect(openSettings().set({ permissionMode: 'ask', thinkingLevel: 'low' })).toBe(true);
     draft.followSessionDefaults();
     begun.followSessionDefaults();
@@ -461,17 +443,12 @@ describe('executeCommand', () => {
       .toEqual(['opus[1m]']);
   });
 
-  // A model runs only on a credential of its vendor, so a vendor the user is
-  // not signed in to offers nothing anywhere a model is chosen: the /model
-  // menu, a typed name, a new @participant, the subagent pin, or the list
-  // SpawnAgent gives the agents. Each refusal says to sign in.
   test('a vendor that is not signed in offers no model to run anywhere', async () => {
     providerFor('claude').sources.addApiKey('sk-ant-model-menu-1234');
     const session = new Session();
     const signInToCodex = 'Codex is not signed in. Use /login codex to sign in, or add an API key.';
     expect(menuItems('model', []).map(item => item.key)).not.toContain('gpt-6-sol');
     expect(() => runCommand('model', ['gpt-6-sol'], session)).toThrow(signInToCodex);
-    // Part of a name as well, when only that vendor's models have it.
     expect(() => runCommand('model', ['sol'], session)).toThrow(signInToCodex);
     expect(() => runCommand('model', ['subagent', 'gpt-6-sol'], session)).toThrow(signInToCodex);
     expect(() => session.addParticipant('reviewer', 'gpt-6-sol')).toThrow(signInToCodex);
@@ -484,9 +461,6 @@ describe('executeCommand', () => {
     expect(session.getModel()).toBe('claude-opus-5-5');
   });
 
-  // Signing out does not take a model away from a session that already has
-  // it: the agent stays on it, is not called unavailable, and its turn says
-  // which vendor to sign in to.
   test('a restored agent whose vendor is signed out keeps its model and asks for a sign-in at its turn', async () => {
     providerFor('claude').sources.addApiKey('sk-ant-model-menu-1234');
     const saved = new Session({ model: 'gpt-6-sol' });
@@ -545,8 +519,6 @@ describe('executeCommand', () => {
   test('the model picker offers signed-in vendors only and marks the current model where the vendor lists it or not', () => {
     expect(() => syncCommandMenu('model', [], new Session())).toThrow(/No vendor is signed in/);
     providerFor('claude').sources.addApiKey('sk-ant-model-menu-1234');
-    // The vendor's own ids are what is offered. A session from before them,
-    // on a catalog id, still finds its own model under its vendor.
     rememberListedModels('claude', [
       { id: 'opus', description: 'Opus 5.5 · Best for everyday, complex tasks' },
       { id: 'claude-fable-5-1[1m]', description: 'Fable 5.1 with 1M context' },
@@ -558,7 +530,6 @@ describe('executeCommand', () => {
     const items = menu.filter((entry): entry is CommandMenuItem => entry.type === 'item');
     expect(items.map(item => item.key)).toEqual(['claude-haiku-4-5', 'opus', 'claude-fable-5-1[1m]', 'haiku']);
     expect(items.filter(item => item.current).map(item => item.key)).toEqual(['claude-haiku-4-5']);
-    // On a listed model, that row is the one marked, and nothing is added.
     session.changeParticipantModel('sirus', 'opus');
     const onAlias = syncCommandMenu('model', [], session)!.filter((entry): entry is CommandMenuItem => entry.type === 'item');
     expect(onAlias.map(item => item.key)).toEqual(['opus', 'claude-fable-5-1[1m]', 'haiku']);
@@ -575,13 +546,11 @@ describe('executeCommand', () => {
     });
     expect(fresh).toBe(2);
     expect(session.getMessages()).toHaveLength(1);
-    // A command that takes no arguments turns them away instead of running.
     expect(() => executeCommand('clear', ['junk'], {
       confirm: async () => false,
       session, signal: new AbortController().signal, notify() {}, newSession() { fresh++; },
     })).toThrow('Usage: /clear');
     expect(fresh).toBe(2);
-    // Where a session cannot be opened, the phone for one, each says which command it was.
     for (const command of ['clear', 'new']) {
       expect(() => executeCommand(command, [], { confirm: async () => false, session, signal: new AbortController().signal, notify() {} }))
         .toThrow(`/${command} is not available here.`);
@@ -696,7 +665,6 @@ describe('executeCommand', () => {
 
   test('thinking offers only the levels the model offers and records the level it runs at', () => {
     signIn();
-    // What runtimes on these models listed for their effort option.
     rememberModelFacts('gpt-5.6-terra', { efforts: ['minimal', 'low', 'medium', 'high'], defaultEffort: 'medium' });
     rememberModelFacts('claude-haiku-4-5', { efforts: [] });
     const session = new Session({ model: 'gpt-5.6-luna' });
@@ -704,7 +672,6 @@ describe('executeCommand', () => {
     const items = (syncCommandMenu('thinking', [], session) ?? []).filter((entry): entry is CommandMenuItem => entry.type === 'item');
     expect(items.map(item => item.key)).toEqual(['default', ...THINKING_LEVELS]);
 
-    // A model without xhigh runs at high, and the switch says so.
     expect(runCommand('model', ['gpt-5.6-terra'], session)).toEqual({
       kind: 'warning',
       text: '@sirus model set to gpt-5.6-terra. gpt-5.6-terra does not offer xhigh thinking, so @sirus thinks at high.',
@@ -715,14 +682,12 @@ describe('executeCommand', () => {
     expect(offered.find(item => item.current)?.key).toBe('high');
     expect(() => runCommand('thinking', ['max'], session)).toThrow(/does not offer max thinking. Try: low, medium, high/);
 
-    // Back to the model's default, which a runtime on it has shown.
     expect(runCommand('thinking', ['default'], session)).toEqual({
       kind: 'success', text: '@sirus thinking set to its model\'s default (medium).',
     });
     const reset = (syncCommandMenu('thinking', [], session) ?? []).filter((entry): entry is CommandMenuItem => entry.type === 'item');
     expect(reset.find(item => item.current)).toMatchObject({ key: 'default', description: 'whatever the model picks, medium' });
 
-    // A model with no effort option has no levels to choose from.
     runCommand('model', ['claude-haiku-4-5'], session);
     expect(() => syncCommandMenu('thinking', [], session)).toThrow('claude-haiku-4-5 has no thinking levels to choose from.');
   });
@@ -758,8 +723,6 @@ describe('executeCommand', () => {
 
   test('memory command lists what this directory can recall and forgets one by name', async () => {
     const project = join(settingsDirectory, 'project');
-    // Saving embeds, which the command never does; a stand-in embedder seeds
-    // the store the command then opens.
     const seeding = openMemoryStore({
       databasePath: join(settingsDirectory, 'sirus.db'),
       embedder: { model: 'test-embedding', dimensions: 2, embed: async () => new Float32Array([1, 0]) },
@@ -829,7 +792,6 @@ describe('credential commands', () => {
   });
 
   test('/login <provider> offers subscription or API key instead of choosing for the user', () => {
-    // The stored key still names Codex, for older habits and scripts.
     expect(loginMenuItems(['gpt'])).toEqual(loginMenuItems(['codex']));
     const items = loginMenuItems(['codex'])!;
     expect(items.map(item => item.label)).toEqual(['Subscription', 'API key']);
@@ -865,12 +827,6 @@ describe('credential commands', () => {
   });
 
   test('a secret containing a space reaches the command intact', () => {
-    // Regression test for the old string re-entry bug: Chat.tsx used to put a
-    // chosen secret back through the input as text and re-split it on spaces,
-    // so a key containing a space broke into extra arguments. It now parses
-    // the menu item's command once with parseCommandLine and appends the
-    // secret as a single trailing argument — reproduce that composition here
-    // rather than calling executeCommand directly with a pre-split array.
     const item = loginMenuItems(['codex'])!.find(entry => entry.secret)!;
     const { name, args } = parseCommandLine(item.command);
     expect(name).toBe('login');
@@ -928,7 +884,6 @@ describe('credential commands', () => {
       emit({ type: 'text', text: 'First.' });
       emit({ type: 'usage', usage: { totalTokens: 1_500, inputTokens: 1_000, outputTokens: 500, costUsd: 0.02 } });
     });
-    // A Codex turn of several model calls reports a total and no breakdown.
     let reviewerTurns = 0;
     bindScriptedRuntime(models.reviewer, (_input, emit) => {
       emit({ type: 'context', usage: { tokens: 8_000, window: 400_000 } });
@@ -944,8 +899,6 @@ describe('credential commands', () => {
       await session.sendMessage({ role: 'user', content: [{ type: 'text', text: '@reviewer again' }] });
       await session.sendMessage({ role: 'user', content: [{ type: 'text', text: 'again' }] });
       const result = await runCommand('usage', [], session);
-      // Usage is summed over the participant's turns, a figure of the
-      // breakdown only when every turn reported it.
       expect((result as Feedback).text).toContain(
         'session · @sirus 3k tokens (2k in, 1k out) · $0.04, ctx 12k (6% of 200k) · @reviewer 1k tokens, ctx 8k (2% of 400k)');
       expect(session.getTurnUsage('reviewer')).toEqual({ totalTokens: 1_000 });
@@ -991,9 +944,6 @@ describe('credential commands', () => {
     });
   });
 
-  // The saved default is always a model the user can run, or none: signing
-  // out of its vendor forgets it, and new sessions start on a model of a
-  // vendor still signed in. Signing out of another vendor leaves it.
   test('/logout forgets a saved default of the vendor signed out of', () => {
     rememberListedModels('claude', [{ id: 'opus[1m]', description: 'Opus' }]);
     rememberListedModels('gpt', [{ id: 'gpt-6-sol', description: 'Sol' }]);
@@ -1036,11 +986,9 @@ describe('compact command', () => {
         kind: 'success',
         text: 'Compacted @sirus\'s context.',
       });
-      // The vendors take /compact as a prompt; nothing else asks for it.
       expect(binding.runtimes[0].prompts[0].text).toEndWith('/compact');
       expect(session.getMessages().at(-1)?.content).toEqual([{ type: 'compaction', summary: 'Summary.' }]);
 
-      // What follows /compact tells the vendor what the summary should keep.
       await runCommand('compact', ['keep', 'the', 'API', 'notes'], session);
       expect(binding.runtimes[0].prompts[1].text).toEndWith('/compact keep the API notes');
       expect(matchCommands('/comp').map(command => command.name)).toEqual(['compact']);
@@ -1054,8 +1002,6 @@ describe('compact command', () => {
 });
 
 describe('subagent model command', () => {
-  // Models resolve against what the vendors last listed, which lives in the
-  // data directory; seed the vendor response for these command tests.
   let directory: string;
   let previousDirectory: string | undefined;
   beforeEach(() => {
@@ -1090,8 +1036,6 @@ describe('subagent model command', () => {
 });
 
 describe('/agents', () => {
-  // A worker record with only the fields each case is about spelled out, and
-  // a conversation the panel can render.
   function worker(run: Partial<SubagentRun> & { id: string }): SubagentRun {
     return {
       callId: null, sessionId: 'session', owner: 'sirus', worker: null,
@@ -1104,7 +1048,6 @@ describe('/agents', () => {
     };
   }
 
-  // The session as `/agents` sees it, recording what it was asked to do.
   function workerSession(workers: readonly SubagentRun[]) {
     const asked: string[] = [];
     const session = {
@@ -1136,7 +1079,6 @@ describe('/agents', () => {
       'Rewrite the loader', 'Rewrite the loader',
     ]);
     expect(items([], session).map(item => item.command)).toEqual(['/agents sub-live', '/agents sub-done']);
-    // Run rather than opened as a menu, it says the same as one panel of text.
     expect((runCommand('agents', [], session) as Feedback).text)
       .toContain('sub-live · @sirus · gpt-5.6-terra · working 2m10s · Rewrite the loader');
   });
@@ -1156,11 +1098,9 @@ describe('/agents', () => {
       .toEqual(['/agents show sub-live', '/agents message sub-live', '/agents cancel sub-live']);
     expect(items(['sub-done'], session).map(item => item.command))
       .toEqual(['/agents show sub-done', '/agents message sub-done', '/agents dismiss sub-done']);
-    // The message action asks for the text in the input bar, in the open.
     const message = items(['sub-live'], session).find(item => item.key === 'message')!;
     expect(message.input?.prompt).toBe('Message for sub-live (@sirus)');
     expect(message.secret).toBeUndefined();
-    // An action already chosen runs instead of opening another menu.
     expect(syncCommandMenu('agents', ['show', 'sub-live'], session)).toBeNull();
     expect(() => syncCommandMenu('agents', ['sub-nope'], session)).toThrow(/no worker "sub-nope"/i);
   });
@@ -1273,18 +1213,14 @@ describe('/agents', () => {
       confirm: async () => false,
       session, participant, notify: () => {}, signal: new AbortController().signal,
     });
-    // Each tab's `review` is its own, whichever is older, and the reply says whose.
     expect(await typed('peer', ['cancel', 'review'])).toEqual({ kind: 'success', text: 'Cancelled review (@peer).' });
     expect(await typed('sirus', ['cancel', 'review'])).toEqual({ kind: 'success', text: 'Cancelled review (@sirus).' });
     expect(syncCommandMenu('agents', ['review'], session, undefined, 'peer')?.[0])
       .toMatchObject({ label: 'review (sub-peer-review) · @peer · working' });
-    // A name only another agent has is still that worker, as the list shows it.
     expect(await typed('peer', ['cancel', 'scout'])).toEqual({ kind: 'success', text: 'Cancelled scout (@sirus).' });
-    // With no worker of its own to prefer, a name both agents use is refused, not guessed.
     const ambiguous = 'is the name of more than one worker: sub-sirus-review (@sirus), sub-peer-review (@peer). Use an id.';
     expect(() => typed('third', ['cancel', 'review'])).toThrow(ambiguous);
     expect(() => syncCommandMenu('agents', ['review'], session, undefined, 'third')).toThrow(ambiguous);
-    // An id is one worker whoever types it.
     expect(await typed('third', ['cancel', 'sub-peer-review'])).toEqual({ kind: 'success', text: 'Cancelled review (@peer).' });
     expect(asked).toEqual(['cancel sub-peer-review', 'cancel sub-sirus-review', 'cancel sub-sirus-scout', 'cancel sub-peer-review']);
   });

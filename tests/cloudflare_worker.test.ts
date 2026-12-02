@@ -1,8 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import worker from '../cloudflare/src/index';
 
-// The shape the worker's `D1Statement` expects, plus what the tests read
-// back: the SQL and the values bound to it.
 interface Statement {
   sql: string;
   values: unknown[];

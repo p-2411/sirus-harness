@@ -24,8 +24,6 @@ function sliceContent(content: readonly MessageBlock[], from: Position, to: Posi
   return result;
 }
 
-// Split only the display. The vendor transcript and checkpoints still own
-// whole messages, while each continuation follows the user's injection.
 export function historyParts(messages: readonly Message[]): HistoryPart[] {
   const replies = new Set(messages.filter(message => message.role === 'assistant').map(message => message.seq));
   const injected = new Map<number, Message[]>();

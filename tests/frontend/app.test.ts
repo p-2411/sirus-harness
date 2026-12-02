@@ -36,8 +36,6 @@ import type { CliOptions } from '../../src/cli';
 import type { SessionSnapshot } from '../../src/agent_runtime/session';
 import { claimFromAnotherWindow, crash, deleteFrom, letGoFrom, otherWindow, quit, renameFrom } from '../support/window';
 
-// The model the sessions these tests build are saved with, and run on where a
-// scripted runtime is bound to it.
 const SESSION_MODEL = 'gpt-5.6-luna';
 
 describe('app workspace startup', () => {
@@ -80,12 +78,10 @@ describe('app workspace startup', () => {
       await new Promise(resolve => setImmediate(resolve));
       await app.waitUntilRenderFlush();
     };
-    // The second press counts only within a second of the first; the clock
-    // stands still so a busy machine can't spread the presses further apart.
+    // Freeze clock so the 1s double-Ctrl+C window cannot expire on a slow run.
     setSystemTime(new Date(2026, 8, 30, 12));
     try {
       await flush();
-      // Plain typing, other shortcuts, and releasing Ctrl+C must not quit.
       for (const input of ['c', '\u001b[99u', '\u0015', '\u001b[99;5:3u']) {
         stdin.write(input);
         await flush();
@@ -133,11 +129,6 @@ describe('app workspace startup', () => {
     }
   });
 
-  // There is no built-in model. A new session starts on the saved default
-  // when it can run; else on the first model a vendor the user is signed in
-  // to lists, Claude's before Codex's and each in the vendor's own order,
-  // which puts its recommended model first; and on no model at all while no
-  // vendor is signed in.
   test('a new session starts on what the user can run, and on no model without a sign-in', () => {
     rememberListedModels('gpt', [{ id: 'gpt-6-sol', description: 'Sol' }, { id: 'gpt-6-luna', description: 'Luna' }]);
     rememberListedModels('claude', [{ id: 'opus[1m]', description: 'Opus' }, { id: 'claude-haiku-4-5', description: 'Haiku' }]);
@@ -160,15 +151,12 @@ describe('app workspace startup', () => {
     expect(starting('gpt-6-luna')).toBe('opus[1m]');
   });
 
-  // An empty session with no model to run says to sign in when prompted, and
-  // takes the model a new session would start on once there is one to run.
   test('an empty session without a model asks for a sign-in, and follows the first sign-in', async () => {
     rememberListedModels('claude', [{ id: 'opus[1m]', description: 'Opus' }]);
     const binding = bindScriptedRuntime('opus[1m]', textTurn('Ready'));
     const { draftSession } = createWorkspace([], settingsDirectory);
     try {
       expect(draftSession.getModel()).toBe('');
-      // The phone shows no model, as the terminal does.
       expect(viewOf(draftSession, 'sirus').header.participants[0]).not.toHaveProperty('model');
       await expect(draftSession.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Hello' }] }))
         .rejects.toThrow('No vendor is signed in yet. Use /login to sign in to Claude or Codex, or add an API key.');
@@ -184,19 +172,13 @@ describe('app workspace startup', () => {
     }
   });
 
-  // An empty session runs on the model a new session would start on until
-  // one is chosen on it, so how the window got to a state does not change
-  // what it runs: signing out of the last vendor leaves an open draft with no
-  // model, as a fresh start in that state has none, and nothing to send.
   test('signing out of the last vendor leaves an open draft with no model', async () => {
     rememberListedModels('claude', [{ id: 'opus[1m]', description: 'Opus' }, { id: 'sonnet', description: 'Sonnet' }]);
     const claude = providerFor('claude').sources.addApiKey('test-anthropic-key');
     expect(openSettings().set({ sirusModel: 'opus[1m]' })).toBe(true);
     const { draftSession } = createWorkspace([], settingsDirectory);
-    // The terminal and the phone redraw a session when it changes.
     let changes = 0;
     const stopWatching = draftSession.subscribe(() => { changes++; });
-    // What /new opens from the draft is a draft as well.
     const next = draftSession.successor('Session 2');
     try {
       expect(draftSession.getModel()).toBe('opus[1m]');
@@ -219,11 +201,6 @@ describe('app workspace startup', () => {
     }
   });
 
-  // On an empty draft, choosing @sirus's model is saving the default, so the
-  // draft goes on following the default: signing out of its vendor forgets
-  // it, and the draft moves to a model of a vendor still signed in, or to none
-  // once none is. A model given for one run (`--model`) saves no default, and
-  // moves on as well: an empty session is never left on a vendor signed out.
   test('a model chosen on a draft is the default, and signing out of its vendor moves the draft on', async () => {
     rememberListedModels('claude', [{ id: 'opus[1m]', description: 'Opus' }, { id: 'sonnet', description: 'Sonnet' }]);
     const claude = providerFor('claude').sources.addApiKey('test-anthropic-key');
@@ -256,14 +233,6 @@ describe('app workspace startup', () => {
     }
   });
 
-  // An empty session never sits on a model of a vendor the user is signed out
-  // of, however it came by its model: /new and /clear from a conversation
-  // keep the conversation's, and a rewind to before the first prompt leaves
-  // it too. Signing out of that vendor moves each to the model a new session
-  // would start on, and to none once no vendor is signed in, as a fresh start
-  // in that state is; signing back in before a prompt gives it back, to a
-  // session /new opened from one that had moved too. Its first prompt keeps
-  // the model it ran on, and a conversation stays on it.
   test('an empty session holding a model moves off it when its vendor is signed out', async () => {
     const name = spyOn(naming, 'generateSessionName').mockResolvedValue(null);
     rememberListedModels('claude', [{ id: 'opus[1m]', description: 'Opus' }, { id: 'sonnet', description: 'Sonnet' }]);
@@ -291,7 +260,6 @@ describe('app workspace startup', () => {
       }
       moved = next.successor('Session 4');
       expect(moved.getModel()).toBe('gpt-6-sol');
-      // The conversation itself stays on its model, and says to sign in.
       expect(conversation.getModel()).toBe('sonnet');
       await later.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Hi' }] });
       expect(answering.starts.map(start => start.model)).toEqual(['gpt-6-sol']);
@@ -317,8 +285,6 @@ describe('app workspace startup', () => {
     }
   });
 
-  // A deleted session is told nothing more, though whoever watched it has
-  // not said they have stopped.
   test('a deleted session stops watching sign-ins', async () => {
     const claude = providerFor('claude').sources.addApiKey('test-anthropic-key');
     const session = new Session();
@@ -330,10 +296,6 @@ describe('app workspace startup', () => {
     expect(changes).toBe(0);
   });
 
-  // A saved default no list names yet, while a vendor that could list it has
-  // still to, is waited for rather than called gone: the draft says nothing
-  // of it, and moves to it once it is listed, while it is still empty. A
-  // restored session on such a model is not told it has gone either.
   test('a saved default whose vendor has not listed yet is waited for, not called gone', () => {
     rememberListedModels('claude', []);
     providerFor('claude').sources.addApiKey('test-anthropic-key');
@@ -346,14 +308,12 @@ describe('app workspace startup', () => {
     expect(draftSession.getModel()).toBe('gpt-6-sol');
     rememberListedModels('claude', [{ id: 'opus[1m]', description: 'Opus' }]);
     expect(draftSession.getModel()).toBe('opus[1m]');
-    // Once every vendor signed in has listed, one that none lists is gone.
     rememberListedModels('claude', [{ id: 'sonnet', description: 'Sonnet' }]);
     expect(createWorkspace([], settingsDirectory).draftSession.getNotice()?.notice.title)
       .toBe('Your default model opus[1m] is no longer available, so this session starts on sonnet. /model sets a new default.');
   });
 
   test('menus keep pane widths fixed and Ctrl+B leaves the dots in place', async () => {
-    // The model picker offers only vendors the user is signed in to.
     providerFor('claude').sources.addApiKey('test-anthropic-key');
     const sessions = ['First', 'Second'].map(name => {
       const session = new Session({ name, directory: `/projects/${name}`, autoNamePending: true });
@@ -404,7 +364,6 @@ describe('app workspace startup', () => {
     try {
       await flush();
       expectPanes(26);
-      // The sidebar header shows the update in the clock's place; nothing sits above the chat.
       expect(output).toMatch(/^ sirus +\/update │/m);
       expect(output).not.toMatch(/\d{1,2}:\d{2} (?:AM|PM)/);
       expect(output).not.toContain('available');
@@ -420,15 +379,13 @@ describe('app workspace startup', () => {
       }
       await type('/model');
       await type('\r');
-      await type('\u0002'); // Ctrl+B, including while a menu is open.
+      await type('\u0002');
       expectPanes(4);
-      // Collapsed, the sidebar has no header, so the notice is not shown.
       expect(output).not.toContain('/update');
       expect(dots()).toEqual(originalDots);
       for (const { row } of originalDots) {
         expect(output.split('\n')[row]!.slice(0, 4)).toBe(' ○ │');
       }
-      // Signed in to Claude alone: Codex is not offered.
       expect(output).toMatch(/^ {3}│ {3}Claude/m);
       expect(output).not.toContain('Codex');
       expect(output).not.toContain('First');
@@ -447,14 +404,14 @@ describe('app workspace startup', () => {
       await type('\u0002');
       expectPanes(4);
       expect(dots()).toEqual(originalDots);
-      await type('\u0006'); // Ctrl+F expands the sidebar and opens management.
+      await type('\u0006');
       expect(output).toContain('search: ▌__');
       expect(output).toContain('Manage sessions in the sidebar');
       expect(output).not.toContain('manage session');
       await type('Second');
       expect(output).not.toContain('First');
       expect(output).toContain('Second');
-      await type('\u0012'); // Start renaming the highlighted session.
+      await type('\u0012');
       await type('Discarded rename');
       expect(output).toContain('Discarded rename');
       await type('\u001b');
@@ -473,11 +430,10 @@ describe('app workspace startup', () => {
       expect(dots()).toEqual(originalDots);
       await type('\u0002');
       expectPanes(4);
-      // The sidebar remains interactive when collapsed.
-      await type('\u001b[1;3B'); // Option+Down switches to a saved session.
+      await type('\u001b[1;3B');
       expect(output).toContain('Existing history');
       expectPanes(4);
-      await type('\u000e'); // Ctrl+N focuses the existing draft.
+      await type('\u000e');
       expect(dots()).toHaveLength(2);
       await type('\u000e');
       expect(dots()).toHaveLength(2);
@@ -488,9 +444,7 @@ describe('app workspace startup', () => {
       stdout.destroy();
       update.mockRestore();
     }
-  // Some thirty keys, each drawing the whole window, and six pauses for Ink to
-  // take a lone Escape as a key: over a second on an idle machine, several
-  // times that on a busy one, so the default five would not do.
+  // Extra timeout for ~30 full renders plus Ink's bare-Escape delays.
   }, 15_000);
   test('reloads inactive sessions, preserves other files, and never resurrects an external deletion', async () => {
     const first = new Session({ id: 'external-first', name: 'Original title', directory: settingsDirectory, model: SESSION_MODEL,
@@ -530,7 +484,6 @@ describe('app workspace startup', () => {
       expect(output).toContain('External title');
       expect(output).not.toContain('Original title');
       expect(loadSessionRevision(second.id)).toBe(revision);
-      // Switch before another poll, which also exercises the direct disk read.
       saveSessionSnapshot({ ...first, name: 'Newest title', inputContent: 'Newest draft' });
       stdin.write('\u001b[1;3B');
       await flush();
@@ -587,24 +540,19 @@ describe('app workspace startup', () => {
     });
     try {
       await flush();
-      // On screen, marked in the sidebar, with a note where the input would be.
       expect(output).toContain('Owner history');
       expect(output).toContain('◐ Owned');
       expect(output).toContain('Open in another Sirus window');
       expect(output).not.toContain('message sirus');
       expect(holdsSession(owned.id)).toBe(false);
-      // Nothing typed reaches it, and this window writes nothing.
       for (const key of 'abc') { stdin.write(key); await flush(); }
       await new Promise(resolve => setTimeout(resolve, 700));
       expect(output).not.toContain('abc');
       expect(loadSessionRevision(owned.id)).toBe(revision);
-      // Its owner saves, and this window follows it on the next look.
       writeFileSync(join(settingsDirectory, 'sessions', 'session-owned-elsewhere.json'),
         JSON.stringify({ ...owned, name: 'Renamed by owner' }));
       await untilOutput(() => output.includes('Renamed by owner'), 'the owner\'s save to show');
       expect(holdsSession(owned.id)).toBe(false);
-      // Its owner goes without letting go: the session is free and on screen,
-      // so this window takes it over, and it is this window's to write.
       await crash(owner);
       await untilOutput(() => output.includes('message sirus'), 'the input bar to come back');
       expect(holdsSession(owned.id)).toBe(true);
@@ -666,15 +614,12 @@ describe('app workspace startup', () => {
       const deadline = Date.now() + 2000;
       while (!started && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
       expect(started).toBe(true);
-      // Leave it for the other session: it is still running, so it is still this window's.
       stdin.write('\u001b[1;3B');
       await flush();
       expect(output).toContain('Other history');
       expect(holdsSession(second.id)).toBe(true);
       expect(holdsSession(first.id)).toBe(true);
       expect(claimFromAnotherWindow(first.id, settingsDirectory)).toMatchObject({ pid: process.pid });
-      // Its turn ends: what it holds is saved, the whole reply and not what
-      // had arrived when the window last looked, and it stays this window's.
       release();
       await turn;
       await until(() => JSON.stringify(loadSessionSnapshot(first.id)?.messages.at(-1)).includes('Answer and the end'),
@@ -692,9 +637,6 @@ describe('app workspace startup', () => {
     }
   }, 12_000);
 
-  // /fork and /new typed while the session works wait for its turn to end, by
-  // when the user may be in another session. They do not take the user from
-  // there: the fork is kept in the sidebar, and /new says why it opened none.
   test('a fork, new session or quit queued in a session left for another does not change the screen', async () => {
     const first = new Session({ id: 'queued-first', name: 'Busy', directory: settingsDirectory, model: SESSION_MODEL,
       messages: [{ role: 'user', content: [{ type: 'text', text: 'Busy history' }] }] }).toSnapshot();
@@ -789,14 +731,11 @@ describe('app workspace startup', () => {
       await left.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Work in it' }] });
       const gauge = left.getContextUsage();
       expect(gauge).not.toBeNull();
-      // Let the save land, then switch to the other session and let two polls pass.
       await new Promise(resolve => setTimeout(resolve, 700));
       stdin.write('\u001b[1;3B');
       await flush();
       expect(output).toContain('Other history');
       await new Promise(resolve => setTimeout(resolve, 3_200));
-      // Its own save is not another window's change: the same object, still
-      // running, is what the workspace holds.
       expect(restored).toHaveLength(1);
       expect(restored[0]).toBe(left);
       expect(binding.runtimes.every(runtime => !runtime.disposed)).toBe(true);
@@ -835,7 +774,6 @@ describe('app workspace startup', () => {
     const stdout = Object.assign(new PassThrough(), { columns: 100, rows: 30 });
     stdout.resume();
     const previousExitListeners = new Set(process.listeners('exit'));
-    // The window owns, and so saves, the session it has open.
     const startup = {
       directory: settingsDirectory, help: false, version: false, continueSession: false, resume: first.id,
       prompt: null, print: false, model: null, permissionMode: null,
@@ -857,7 +795,6 @@ describe('app workspace startup', () => {
       expect(emitChunk).toBeDefined();
       emitChunk!('Saved chunk');
       await new Promise(resolve => setTimeout(resolve, 75));
-      // Force a notification now, then append a chunk inside the 50 ms window.
       restored.setInputContent('draft');
       const version = restored.getVersion();
       emitChunk!(' and final chunk');
@@ -900,7 +837,6 @@ describe('app workspace startup', () => {
     });
     const stdout = Object.assign(new PassThrough(), { columns: 100, rows: 30 });
     stdout.resume();
-    // Continue the saved session, so what is typed is a change to it.
     const startup = {
       directory: settingsDirectory, help: false, version: false, continueSession: true, resume: null,
       prompt: null, print: false, model: null, permissionMode: null,
@@ -917,7 +853,6 @@ describe('app workspace startup', () => {
     try {
       await flush();
       const mounted = save.mock.calls.length;
-      // Every key changes the draft, and every change notifies.
       for (const key of 'draft') {
         stdin.write(key);
         await flush();
@@ -932,7 +867,6 @@ describe('app workspace startup', () => {
       app.unmount();
       expect(save.mock.calls.length).toBe(mounted + 2);
       expect(loadSessionSnapshot(saved.id)?.inputContent).toBe('draft!');
-      // Nothing was left waiting to be saved again.
       gathered.due();
       expect(save.mock.calls.length).toBe(mounted + 2);
     } finally {
@@ -994,8 +928,6 @@ describe('app workspace startup', () => {
   });
 
   test('an empty-session choice supplies future defaults while populated-session choices survive restart', () => {
-    // A saved default is a model the user can run, so both vendors are
-    // signed in throughout.
     const signOut = signInToVendors();
     try {
       const workspace = createWorkspace([], '/projects/current');
@@ -1019,8 +951,6 @@ describe('app workspace startup', () => {
   });
 });
 
-// The window as a person at the terminal sees it, with the sessions in the
-// data directory as they are when it starts.
 function mountApp(directory: string, resume: string | null = null, prompt: string | null = null, options: Partial<CliOptions> = {}) {
   const stdin = Object.assign(new PassThrough(), { isTTY: true, setRawMode() {}, ref() {}, unref() {} });
   const stdout = Object.assign(new PassThrough(), { columns: 120, rows: 40 });
@@ -1046,8 +976,6 @@ function mountApp(directory: string, resume: string | null = null, prompt: strin
   };
 }
 
-// Waits for something another window, a timer or the disk does, as long as it
-// takes up to a limit, where a fixed pause would be too short on a slow run.
 async function until(check: () => boolean, description: string, timeoutMs = 5_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!check()) {
@@ -1056,16 +984,12 @@ async function until(check: () => boolean, description: string, timeoutMs = 5_00
   }
 }
 
-// The window's look at the data directory, run when the test says instead of
-// on its timer: what it makes of a session depends on what happened since the
-// last look, and a timer would leave that to chance.
 function holdRefresh() {
   const timers = globalThis.setInterval;
   const looks: (() => Promise<void>)[] = [];
   const spy = spyOn(globalThis, 'setInterval').mockImplementation(((handler: () => Promise<void>, delay?: number, ...rest: unknown[]) => {
     if (delay !== REFRESH_MS) return (timers as (...args: unknown[]) => unknown)(handler, delay, ...rest);
     looks.push(handler);
-    // Something for the window to clear when it goes.
     const placeholder = timers(() => {}, 60_000);
     placeholder.unref?.();
     return placeholder;
@@ -1076,16 +1000,12 @@ function holdRefresh() {
   };
 }
 
-// The window's gathered saves, run when the test says the half second is up
-// instead of on their timer: a busy machine can take longer than that over a
-// burst of keys, and the save would land in the middle of it.
 function holdGatheredSaves() {
   const timers = globalThis.setTimeout;
   const waiting: (() => void)[] = [];
   const spy = spyOn(globalThis, 'setTimeout').mockImplementation(((handler: () => void, delay?: number, ...rest: unknown[]) => {
     if (delay !== PERSIST_DELAY_MS) return (timers as (...args: unknown[]) => unknown)(handler, delay, ...rest);
     waiting.push(handler);
-    // Something for the window to clear when it goes.
     const placeholder = timers(() => {}, 60_000);
     placeholder.unref?.();
     return placeholder;
@@ -1096,8 +1016,6 @@ function holdGatheredSaves() {
   };
 }
 
-// The `caffeinate` a window starts to keep the Mac awake, counted instead of
-// run: how often it was started, and how often stopped.
 function countCaffeinate() {
   const spawn = childProcess.spawn;
   const counts = { started: 0, stopped: 0 };
@@ -1116,10 +1034,7 @@ describe('session ownership in a window', () => {
   const snapshotOf = (id: string, name: string, extra: ConstructorParameters<typeof Session>[0] = {}): SessionSnapshot =>
     new Session({ id, name, directory, model: SESSION_MODEL, ...extra,
       messages: extra.messages ?? [{ role: 'user', content: [{ type: 'text', text: `${name} history` }] }] }).toSnapshot();
-  // These wait on other processes and on the window's own timers, and say what
-  // they waited for when it does not happen, well before the test would time out.
   const scenario = (name: string, run: () => Promise<void>) => test(name, run, 30_000);
-  // Every Session the window builds from a file, by session id, oldest first.
   let built: Map<string, Session[]>;
   let restore: ReturnType<typeof spyOn>;
 
@@ -1146,8 +1061,6 @@ describe('session ownership in a window', () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
-  // --resume reads a query as --print does: an id by its start, not by any
-  // run of its characters. What matches no one session opens the picker.
   scenario('resumes by the start of an id, as --print does, and asks when the query only falls inside one', async () => {
     const first = snapshotOf('resume-abc-1', 'First');
     saveSessionSnapshots([first], null);
@@ -1170,8 +1083,6 @@ describe('session ownership in a window', () => {
     }
   });
 
-  // The prompt given on the command line is read as a typed one is: its
-  // commands run, and only what is left goes to the agents.
   scenario('runs the commands in a startup prompt the way a typed prompt runs them', async () => {
     const refresh = holdRefresh();
     const window = mountApp(directory, null, '/rename Named at start');
@@ -1184,8 +1095,6 @@ describe('session ownership in a window', () => {
     }
   });
 
-  // A startup prompt whose command fails is kept, as a typed one is: in the
-  // input, ready to be corrected and sent again.
   scenario('keeps a startup prompt in the input when one of its commands fails', async () => {
     const refresh = holdRefresh();
     const window = mountApp(directory, null, '/thinking @nobody high fix the parser');
@@ -1199,8 +1108,6 @@ describe('session ownership in a window', () => {
     }
   });
 
-  // A resumed session's unsent draft outlives a startup prompt: it is back in
-  // the input once the prompt is taken.
   scenario('keeps a resumed session\'s saved draft once its startup prompt is taken', async () => {
     const mine = snapshotOf('mine', 'Mine', { inputContent: 'half typed note' });
     saveSessionSnapshots([mine], null);
@@ -1217,9 +1124,6 @@ describe('session ownership in a window', () => {
     }
   });
 
-  // A turn refused puts the prompt back only into an empty input, so the
-  // saved draft, back in the input, is not written over; the prompt is then
-  // one ↑ away.
   scenario('keeps a resumed session\'s saved draft when the turn its startup prompt starts is refused', async () => {
     const mine = snapshotOf('mine', 'Mine', { inputContent: 'half typed note' });
     const other = snapshotOf('other', 'Other');
@@ -1246,9 +1150,6 @@ describe('session ownership in a window', () => {
     }
   });
 
-  // A startup prompt left in the input to be corrected pushes the saved
-  // draft out of it the way Esc does: one ↑ away, and in the prompt history,
-  // since the session file now keeps the prompt in its place.
   scenario('keeps a resumed session\'s saved draft one ↑ away when its startup prompt stays in the input', async () => {
     const mine = snapshotOf('mine', 'Mine', { inputContent: 'half typed note' });
     saveSessionSnapshots([mine], null);
@@ -1278,20 +1179,17 @@ describe('session ownership in a window', () => {
       await window.flush();
       expect(holdsSession(first.id)).toBe(true);
       expect(holdsSession(second.id)).toBe(false);
-      await window.press('\u0006'); // Ctrl+F: manage sessions
+      await window.press('\u0006');
       await window.press('Second');
-      await window.press('\u0012'); // Ctrl+R: rename the highlighted one
+      await window.press('\u0012');
       await window.press('Renamed');
       await window.press('\r');
       await until(() => loadSessionSnapshot(second.id)?.name === 'Renamed', 'the rename to reach the disk');
-      // Renaming it did not open it: no claim is left, so any window may take
-      // it, and nothing was built from its file that this window could change.
       expect(holdsSession(second.id)).toBe(false);
       expect(claimFromAnotherWindow(second.id, directory)).toBeNull();
       expect(built.get(second.id)).toBeUndefined();
       expect(loadSessionSnapshot(first.id)?.name).toBe('First');
-      // The list shows the new name at once, not at the next look.
-      await window.press('\u0015'); // clear the search
+      await window.press('\u0015');
       expect(window.screen()).toContain('Renamed');
     } finally {
       window.close();
@@ -1307,7 +1205,6 @@ describe('session ownership in a window', () => {
     const window = mountApp(directory, mine.id);
     try {
       await window.flush();
-      // Another window had it, saved it and let go of it; this one has not looked yet.
       expect(saveSessionSnapshot({ ...shared, inputContent: 'Their draft' })).toHaveProperty('revision');
       await renameInSidebar(window, 'Shared', 'Renamed here');
       await until(() => loadSessionSnapshot(shared.id)?.name === 'Renamed here', 'the rename to reach the disk');
@@ -1325,7 +1222,6 @@ describe('session ownership in a window', () => {
     saveSessionSnapshots([mine], null);
     const revision = loadSessionRevision(mine.id);
     const window = mountApp(directory, mine.id);
-    // A running window that took the session because it judged this one dead.
     const other = await otherWindow('unrelated', directory);
     try {
       await window.flush();
@@ -1374,7 +1270,6 @@ describe('session ownership in a window', () => {
     const callOf = (session: Session) => session.getMessages()[1]!.content[0] as { status: string };
     try {
       await window.flush();
-      // Its owner is running the call, so the copy shows it going.
       expect(callOf(built.get(crashed.id)![0]!).status).toBe('in_progress');
       await crash(owner);
       await until(() => holdsSession(crashed.id), 'the window to take the session over');
@@ -1387,7 +1282,6 @@ describe('session ownership in a window', () => {
   });
 
   scenario('a message that goes after a moment does not take the place of one that stays', async () => {
-    // An older build's sessions this build cannot migrate are said so at startup, and it stays said.
     writeFileSync(join(directory, 'sessions.json'), '{ not json');
     const mine = snapshotOf('mine', 'Mine');
     const theirs = snapshotOf('theirs', 'Theirs');
@@ -1399,7 +1293,7 @@ describe('session ownership in a window', () => {
       expect(window.screen()).toContain('Could not migrate');
       await window.press('\u0006');
       await window.press('Theirs');
-      await window.press('\u0012'); // rename, which another window's session refuses
+      await window.press('\u0012');
       expect(window.screen()).toContain('Theirs is open in another Sirus window, so it cannot be renamed here.');
       expect(window.screen()).toContain('Could not migrate');
     } finally {
@@ -1416,13 +1310,11 @@ describe('session ownership in a window', () => {
     try {
       await window.flush();
       expect(window.screen()).toContain('Open in another Sirus window');
-      // Two presses count only within a second of each other; the clock
-      // stands still so a busy machine can't spread them further apart.
+      // Freeze clock so the 1s double-Ctrl+C window cannot expire on a slow run.
       setSystemTime(new Date(2026, 8, 30, 12));
       await window.press('\u0003');
       expect(window.screen()).toContain('ctrl+c again to exit');
       expect(window.exited()).toBe(false);
-      // Anything else in between starts the count again.
       await window.press('\u001b[C');
       await window.press('\u0003');
       expect(window.exited()).toBe(false);
@@ -1436,9 +1328,6 @@ describe('session ownership in a window', () => {
     }
   });
 
-  // A session serving /rc that no window has open is the phone's to reach
-  // through a window that is running, which opens it when the phone does;
-  // nothing claims it at startup.
   scenario('hands the phone the sessions it owns, and lists the ones serving /rc that nobody has open', async () => {
     const plain = snapshotOf('plain', 'Plain');
     const free = snapshotOf('free', 'Free');
@@ -1454,18 +1343,12 @@ describe('session ownership in a window', () => {
     const listedIds = () => (serve.mock.calls.at(-1)![2] as remote.UnheldSessions).listed.map(session => session.getId());
     try {
       await window.flush();
-      // Its own: the one on screen, and its draft. Not a free session it has
-      // no reason to run, nor one left serving /rc, nor one another window
-      // serves.
       expect(idsOf(serve)).toContain('plain');
       expect(idsOf(serve)).toHaveLength(2);
       for (const id of ['free', 'left', 'theirs']) expect(idsOf(serve)).not.toContain(id);
       expect(holdsSession(left.id)).toBe(false);
-      // The one left serving /rc is listed for the phone; the one another
-      // window serves is that window's to list.
       expect(listedIds()).toEqual(['left']);
       expect(idsOf(watch)).toEqual(idsOf(serve));
-      // Opened for the phone, it is this window's, and the screen stays.
       const open = (serve.mock.calls.at(-1)![2] as remote.UnheldSessions).open;
       const opened = await open(left.id);
       expect(opened?.getId()).toBe(left.id);
@@ -1482,9 +1365,6 @@ describe('session ownership in a window', () => {
     }
   });
 
-  // However many windows run, one serves the phone the sessions nobody has
-  // open, so it lists each once and only one window listens for it: the one
-  // with the phone's claim, until it has gone and another takes it over.
   scenario('lists the sessions serving /rc that nobody has open only while no other running window serves the phone', async () => {
     const mine = snapshotOf('mine', 'Mine');
     const left = snapshotOf('left', 'Left serving', { remote: true });
@@ -1498,7 +1378,6 @@ describe('session ownership in a window', () => {
       await window.flush();
       expect(listedIds()).toEqual([]);
       expect(holdsSession(PHONE_SERVER)).toBe(false);
-      // The window serving the phone is gone: this one takes over.
       await crash(server);
       await refresh.look();
       await window.flush();
@@ -1512,9 +1391,6 @@ describe('session ownership in a window', () => {
     }
   });
 
-  // What the phone is handed is handed again only when it changes: another
-  // window's save of a session it works on is no reason to set remote control
-  // up again, and a Tailscale that is down is not asked again at every look.
   scenario('hands the phone the sessions nobody has open again only when they change, not at another window\'s save', async () => {
     const mine = snapshotOf('mine', 'Mine');
     const left = snapshotOf('left', 'Left serving', { remote: true });
@@ -1544,9 +1420,6 @@ describe('session ownership in a window', () => {
     }
   });
 
-  // The phone's claim is this window's only while it serves the phone a
-  // session nobody has open: once the phone has opened the last of them here,
-  // another window is free to serve the next one left serving /rc.
   scenario('lets go of the phone\'s claim once it serves the phone no session that nobody has open', async () => {
     const mine = snapshotOf('mine', 'Mine');
     const left = snapshotOf('left', 'Left serving', { remote: true });
@@ -1566,9 +1439,6 @@ describe('session ownership in a window', () => {
     }
   });
 
-  // Where the disk will not keep claims, every window would hold the phone's
-  // claim in its own memory, and each would open its own copy of a session
-  // for the phone: none serves the sessions nobody has open.
   scenario('serves the phone no session that nobody has open where the data directory will not keep its claim', async () => {
     const mine = snapshotOf('mine', 'Mine');
     const left = snapshotOf('left', 'Left serving', { remote: true });
@@ -1591,8 +1461,6 @@ describe('session ownership in a window', () => {
     }
   });
 
-  // The phone reaches a session nobody has open through this window, so the
-  // Mac stays awake for it as it does for one this window holds.
   scenario('keeps the Mac awake while it serves the phone a session nobody has open', async () => {
     const mine = snapshotOf('mine', 'Mine');
     const left = snapshotOf('left', 'Left serving', { remote: true });
@@ -1603,8 +1471,6 @@ describe('session ownership in a window', () => {
     try {
       await window.flush();
       expect(awake.counts).toEqual({ started: 1, stopped: 0 });
-      // Opened for the phone, it is held here, and the Mac stays awake for it
-      // without a restart in between.
       const { open } = serve.mock.calls.at(-1)![2] as remote.UnheldSessions;
       await open(left.id);
       await until(() => holdsSession(left.id), 'the opened session to be held');
@@ -1617,8 +1483,6 @@ describe('session ownership in a window', () => {
     }
   });
 
-  // A listing can be out of date: the phone opening a session that another
-  // window has opened since reads and builds nothing of it here.
   scenario('a phone open of a session another window has opened since reads and builds nothing here', async () => {
     const mine = snapshotOf('mine', 'Mine');
     const left = snapshotOf('left', 'Left serving', { remote: true });
@@ -1648,8 +1512,6 @@ describe('session ownership in a window', () => {
     }
   });
 
-  // A change to which sessions the window holds saves those that changed, and
-  // does not serialise again every session it holds to find that out.
   scenario('opening a session saves nothing of the sessions it holds that did not change', async () => {
     const mine = snapshotOf('mine', 'Mine');
     const free = snapshotOf('free', 'Free');
@@ -1673,8 +1535,6 @@ describe('session ownership in a window', () => {
     }
   });
 
-  // Quitting saves the session it was typed in without the command left in
-  // its input.
   scenario('/exit quits and saves the session it was typed in without the command in its input', async () => {
     const mine = snapshotOf('mine', 'Mine');
     saveSessionSnapshots([mine], null);
@@ -1700,12 +1560,11 @@ describe('session ownership in a window', () => {
     const window = mountApp(directory, mine.id);
     try {
       await window.flush();
-      // The window has not seen the other one arrive yet.
       const owner = await otherWindow(free.id, directory);
       try {
         await window.press('\u0006');
         await window.press('Free');
-        await window.press('\u0004'); // Ctrl+D
+        await window.press('\u0004');
         await window.press('y');
         await until(() => window.screen().includes('Free is open in another Sirus window, so it cannot be deleted here.'),
           'the refusal to be said');
@@ -1726,15 +1585,12 @@ describe('session ownership in a window', () => {
     const window = mountApp(directory, first.id);
     try {
       await window.flush();
-      // First is held off screen once Second is opened.
       await window.press('\u0006');
       await window.press('Second');
       await window.press('\r');
       await until(() => holdsSession(second.id), 'Second to open');
       const sessions = join(directory, 'sessions');
-      // It can be listed but nothing in it can be looked at: each session is
-      // left as it was, and there is nothing to say.
-      // Files can be opened in it but it cannot be listed: that is said.
+      // 0o400: listable but entries unreadable; 0o300: openable but un-listable.
       for (const mode of [0o400, 0o300]) {
         chmodSync(sessions, mode);
         try {
@@ -1763,7 +1619,6 @@ describe('session ownership in a window', () => {
     saveSessionSnapshots([mine], null);
     const refresh = holdRefresh();
     const window = mountApp(directory, mine.id);
-    // Each save looks at the file first: counting the looks tells when one was made.
     const looks = spyOn(sessionFile, 'loadSessionRevision');
     const saved = async (input: string) => {
       const before = looks.mock.calls.length;
@@ -1776,7 +1631,6 @@ describe('session ownership in a window', () => {
       rmSync(join(directory, 'sessions', 'session-mine.json'));
       await saved('x');
       expect(window.screen()).toContain('Mine was removed by another window');
-      // Something else is said after it, and the session changes again.
       const sessions = join(directory, 'sessions');
       chmodSync(sessions, 0o300);
       try {
@@ -1797,8 +1651,6 @@ describe('session ownership in a window', () => {
     }
   });
 
-  // What the chat column shows, as one line: the sidebar left out and wrapped
-  // lines joined, so that a long path can be found whole.
   const chatText = (screen: string) =>
     screen.split('\n').map(line => line.split('│').slice(1).join('│').trim()).join('');
 
@@ -1822,12 +1674,10 @@ describe('session ownership in a window', () => {
       expect(shown).toContain(file);
       expect(shown).toContain('not a session this Sirus can read');
       expect(shown).toContain('delete it');
-      // There is nothing to type into.
       expect(window.screen()).not.toContain('message sirus');
       expect(holdsSession(broken.id)).toBe(false);
       expect(readFileSync(file, 'utf8')).toBe('{ not json');
       expect(existsSync(join(directory, 'invalid'))).toBe(false);
-      // Mended by hand, it opens at the next look.
       writeFileSync(file, JSON.stringify(broken));
       await refresh.look();
       await window.flush();
@@ -1874,7 +1724,7 @@ describe('session ownership in a window', () => {
     try {
       await window.flush();
       expect(window.screen()).toContain('Looped');
-      // A link to itself: looking at it fails, with ELOOP.
+      // Self-symlink triggers ELOOP on stat.
       const file = join(directory, 'sessions', 'session-looped.json');
       rmSync(file);
       symlinkSync(file, file);
@@ -1893,10 +1743,8 @@ describe('session ownership in a window', () => {
   scenario('--continue goes on with the latest session it can open, passing over one it cannot', async () => {
     const mine = snapshotOf('mine', 'Mine');
     saveSessionSnapshots([mine], null);
-    // Newer, in this project, and written by a build this one cannot read.
     writeFileSync(join(directory, 'sessions', 'session-newer.json'),
       JSON.stringify({ ...snapshotOf('newer', 'Newer'), permissionMode: 'from-a-newer-build', updatedAt: Date.now() + 60_000 }));
-    // Nothing says where this one was.
     writeFileSync(join(directory, 'sessions', 'session-broken.json'), '{ not json');
     const refresh = holdRefresh();
     const window = mountApp(directory, null, null, { continueSession: true });
@@ -1913,7 +1761,6 @@ describe('session ownership in a window', () => {
     const mine = snapshotOf('mine', 'Mine');
     saveSessionSnapshots([mine], null);
     writeFileSync(join(directory, 'sessions', 'session-broken.json'), '{ not json');
-    // Signed in, so the draft has a model to begin a conversation on.
     rememberListedModels('gpt', [{ id: SESSION_MODEL, description: '' }]);
     providerFor('gpt').sources.addApiKey('test-openai-key');
     const serve = spyOn(remote, 'syncRemoteSessions').mockImplementation(() => () => {});
@@ -1921,7 +1768,6 @@ describe('session ownership in a window', () => {
     const window = mountApp(directory, 'broken');
     try {
       await until(() => window.screen().includes('can\'t be opened'), 'why the session cannot be opened to show');
-      // The window runs its own sessions and the draft, the draft last.
       const draft = (serve.mock.calls.at(-1)![0] as Session[]).at(-1)!;
       draft.setRemote(true);
       draft.append({ role: 'user', content: [{ type: 'text', text: 'From the phone' }] });
@@ -1964,8 +1810,6 @@ describe('session ownership in a window', () => {
     }
   });
 
-  // A listed session whose file is gone by the time it is opened is said to
-  // have been deleted in the words used of one on screen.
   scenario('says a listed session deleted before it was opened was deleted outside this window', async () => {
     const mine = snapshotOf('mine', 'Mine');
     const other = snapshotOf('other', 'Other');
@@ -1985,9 +1829,6 @@ describe('session ownership in a window', () => {
     }
   });
 
-  // A startup prompt is aimed at the session the window opens on. When that
-  // one cannot be opened the prompt is dropped, and said so, rather than
-  // waiting to go to whichever session is opened next.
   scenario('drops a startup prompt aimed at a session it cannot open, and says so', async () => {
     const mine = snapshotOf('mine', 'Mine');
     const broken = snapshotOf('broken', 'Broken');
@@ -2023,7 +1864,7 @@ describe('session ownership in a window', () => {
       expect(window.screen()).toContain('✕ Newer build');
       await window.press('\u0006');
       await window.press('newer');
-      await window.press('\u0004'); // Ctrl+D: delete the highlighted one
+      await window.press('\u0004');
       await window.press('y');
       await until(() => !existsSync(file), 'the file to be deleted');
       await window.flush();
@@ -2045,7 +1886,6 @@ describe('session ownership in a window', () => {
     const window = mountApp(directory, mine.id);
     try {
       await window.flush();
-      // Both were listed, and then something wrote them over with what this build cannot read.
       writeFileSync(join(directory, 'sessions', 'session-opened.json'), '{ not json');
       writeFileSync(join(directory, 'sessions', 'session-renamed.json'), '{ not json');
       await window.press('\u0006');
@@ -2073,23 +1913,21 @@ describe('session ownership in a window', () => {
     saveSessionSnapshots([mine, free], null);
     const refresh = holdRefresh();
     const window = mountApp(directory, mine.id);
-    // A running window that took Mine because it judged this one dead.
     const other = await otherWindow('unrelated', directory);
     const owners = join(directory, 'owners');
     try {
       await window.flush();
       const revisions = [loadSessionRevision(mine.id), loadSessionRevision(free.id)];
       writeFileSync(join(owners, 'mine.2'), readFileSync(join(owners, 'unrelated.1')));
-      // Claims can still be made in it, but it cannot be listed.
       chmodSync(owners, 0o300);
       try {
         await renameInSidebar(window, 'Free', 'Renamed');
         await until(() => window.screen().includes('Sirus could not read which window has Free open, so it was not renamed.'),
           'the rename to be refused');
-        await window.press('\u0004'); // Ctrl+D
+        await window.press('\u0004');
         await window.press('y');
         await until(() => window.screen().includes('so it was not deleted'), 'the delete to be refused');
-        await window.press('\u001b'); // back to the conversation
+        await window.press('\u001b');
         await until(() => !window.screen().includes('Manage sessions'), 'the sidebar to let go of the keys');
         await window.press('x');
         await until(() => window.screen().includes('Could not save Mine'), 'the save to wait');
@@ -2113,8 +1951,6 @@ describe('session ownership in a window', () => {
     try {
       await window.flush();
       expect(window.screen()).toContain('Open in another Sirus window');
-      // The view takes a while to go, and the open that takes the session
-      // over waits for it.
       let viewGone!: () => void;
       spyOn(built.get(theirs.id)![0]!, 'dispose').mockImplementation(() => new Promise<void>(resolve => { viewGone = resolve; }));
       await crash(owner);
@@ -2122,12 +1958,12 @@ describe('session ownership in a window', () => {
       await until(() => holdsSession(theirs.id), 'the open to claim the session');
       await window.press('\u0006');
       await window.press('Theirs');
-      await window.press('\u0004'); // Ctrl+D
+      await window.press('\u0004');
       await window.press('y');
       viewGone();
       await look;
       await until(() => loadSessionSnapshot(theirs.id) === null, 'the session to be deleted');
-      await window.press('\u0015'); // clear the search
+      await window.press('\u0015');
       await window.press('\u001b');
       await until(() => !window.screen().includes('Manage sessions'), 'the sidebar to close');
       expect(window.screen()).not.toContain('Theirs');
@@ -2147,7 +1983,6 @@ describe('session ownership in a window', () => {
     const sessions = join(directory, 'sessions');
     try {
       await window.flush();
-      // Nothing new can be written in it.
       chmodSync(sessions, 0o500);
       try {
         await window.press('x');
@@ -2162,7 +1997,6 @@ describe('session ownership in a window', () => {
     }
   });
 
-  // Shared by the scenarios below.
   const withReviewer = (id: string, name: string): SessionSnapshot => {
     const session = new Session({ id, name, directory, model: SESSION_MODEL,
       messages: [{ role: 'user', content: [{ type: 'text', text: `${name} history` }] }] });
@@ -2170,9 +2004,6 @@ describe('session ownership in a window', () => {
     return session.toSnapshot();
   };
   const fileOf = (id: string) => join(directory, 'sessions', `session-${id}.json`);
-  // Changes are gathered for half a second before they are saved, and one
-  // more session changed now goes out in the same go: once it is on the disk,
-  // the save has looked at everything that was waiting before it.
   let renames = 0;
   async function letWaitingSavesRun(window: ReturnType<typeof mountApp>, id: string) {
     const name = `Renamed ${++renames}`;
@@ -2180,7 +2011,6 @@ describe('session ownership in a window', () => {
     await until(() => loadSessionSnapshot(id)?.name === name, 'the gathered save to run');
     await window.flush();
   }
-  // Renames a session in the sidebar, as a person does.
   async function renameInSidebar(window: ReturnType<typeof mountApp>, current: string, name: string) {
     await window.press('\u0006');
     await window.press(current);
@@ -2206,8 +2036,6 @@ describe('session ownership in a window', () => {
       await window.press('\u001b[C');
       expect(built.get(theirs.id)![0]!.getSelectedParticipant()).toBe('reviewer');
       await letWaitingSavesRun(window, other.id);
-      // Where this window is reading is not something the owner's session
-      // holds: nothing to save, nothing to claim, nothing to say.
       expect(window.screen()).not.toContain('dropped');
       await refresh.look();
       await window.flush();
@@ -2236,13 +2064,11 @@ describe('session ownership in a window', () => {
       await window.press('Theirs');
       await window.press('\r');
       await until(() => window.screen().includes('Open in another Sirus window'), 'Theirs to show read-only');
-      // The owner saves for the last time and goes; this window has not looked yet.
       writeFileSync(fileOf(theirs.id), JSON.stringify({ ...theirs, name: 'Theirs at its last save' }));
       await crash(owner);
       await window.press('\u001b[C');
       await letWaitingSavesRun(window, other.id);
       expect(window.screen()).not.toContain('dropped');
-      // The look that takes the session over shows what the owner saved, on the agent this window was reading.
       await refresh.look();
       await window.flush();
       expect(holdsSession(theirs.id)).toBe(true);
@@ -2279,7 +2105,6 @@ describe('session ownership in a window', () => {
       await window.flush();
       await renameInSidebar(window, 'Crashed', 'Renamed');
       await until(() => loadSessionSnapshot(crashed.id)?.name === 'Renamed', 'the rename to reach the disk');
-      // Read once it was claimed, as nobody's running session, and let go of.
       expect(savedCall()).toBe('failed');
       expect(holdsSession(crashed.id)).toBe(false);
       expect(built.get(crashed.id)).toBeUndefined();
@@ -2295,7 +2120,6 @@ describe('session ownership in a window', () => {
     const bravo = snapshotOf('bravo', 'Bravo');
     saveSessionSnapshots([alpha, bravo], null);
     const refresh = holdRefresh();
-    // This window read Alpha before another window came to own it.
     const window = mountApp(directory, bravo.id);
     const owner = await otherWindow(alpha.id, directory);
     try {
@@ -2305,8 +2129,6 @@ describe('session ownership in a window', () => {
       await window.press('\r');
       await until(() => window.screen().includes('Open in another Sirus window'), 'Alpha to show read-only');
       expect(holdsSession(alpha.id)).toBe(false);
-      // Its owner renames it and leaves it for another session: the rename is
-      // saved and the claim let go of in the same moment.
       expect(await renameFrom(owner, alpha.id, 'Renamed')).toBe(true);
       await letGoFrom(owner, alpha.id);
       await refresh.look();
@@ -2314,7 +2136,6 @@ describe('session ownership in a window', () => {
       expect(holdsSession(alpha.id)).toBe(true);
       expect(built.get(alpha.id)!.at(-1)!.getName()).toBe('Renamed');
       expect(window.screen()).not.toContain('Open in another Sirus window');
-      // What this window saves next goes on from the owner's save.
       await window.press('x');
       await until(() => loadSessionSnapshot(alpha.id)?.inputContent === 'x', 'the change made here to be saved');
       expect(loadSessionSnapshot(alpha.id)?.name).toBe('Renamed');
@@ -2332,7 +2153,6 @@ describe('session ownership in a window', () => {
     const refresh = holdRefresh();
     const window = mountApp(directory, mine.id);
     let owner: Awaited<ReturnType<typeof otherWindow>> | undefined;
-    // The look's `ps` answers only when the test says, as a slow one would.
     const describeProcesses = processStart.describeProcessesInBackground;
     let answer!: () => void;
     const answered = new Promise<void>(resolve => { answer = resolve; });
@@ -2342,11 +2162,9 @@ describe('session ownership in a window', () => {
     });
     try {
       await window.flush();
-      // A window this one has not seen before has Theirs, so the look asks ps about it.
       owner = await otherWindow(theirs.id, directory);
       const look = refresh.look();
       await window.flush();
-      // While ps runs, that window lets go, and Theirs is opened here and typed into.
       await letGoFrom(owner, theirs.id);
       await window.press('\u0006');
       await window.press('Theirs');
@@ -2358,7 +2176,6 @@ describe('session ownership in a window', () => {
       await look;
       await window.flush();
       expect(window.screen()).not.toContain('taken over');
-      // Nor is it marked as another window's: this window knows it has it.
       expect(window.screen()).not.toContain('◐ Theirs');
       expect(holdsSession(theirs.id)).toBe(true);
       expect(built.get(theirs.id)).toHaveLength(1);
@@ -2411,7 +2228,6 @@ describe('session ownership in a window', () => {
     try {
       await window.flush();
       expect(served_()).not.toContain(served.id);
-      // Its window is gone and nobody serves it: the sidebar lets it be renamed.
       await crash(owner);
       await refresh.look();
       await window.flush();
@@ -2422,7 +2238,6 @@ describe('session ownership in a window', () => {
       await window.flush();
       expect(served_()).not.toContain(served.id);
       expect((serve.mock.calls.at(-1)![2] as remote.UnheldSessions).listed.map(session => session.getName())).toEqual(['Renamed']);
-      // /rc stays on in its file for whichever window opens it next.
       expect(loadSessionSnapshot(served.id)?.remote).toBe(true);
     } finally {
       owner.kill();
@@ -2441,11 +2256,8 @@ describe('session ownership in a window', () => {
     const window = mountApp(directory, mine.id);
     try {
       await window.flush();
-      // The one it resumed serves /rc, and is kept awake for.
       expect(holdsSession(mine.id)).toBe(true);
       expect(awake.counts).toEqual({ started: 1, stopped: 0 });
-      // Another session opened and on screen, and the Mac is still not let go
-      // of in between.
       await window.press('\u0006');
       await window.press('Free');
       await window.press('\r');
@@ -2467,11 +2279,9 @@ describe('session ownership in a window', () => {
     const window = mountApp(directory, mine.id);
     try {
       await window.flush();
-      // Its file is damaged where this window cannot tell what is in it.
       writeFileSync(fileOf(theirs.id), '{ not json');
       await window.press('\u001b[1;3B');
       await until(() => window.screen().includes('can\'t be opened'), 'why the session cannot be opened to show');
-      // It is no more free for that than the window running it is.
       expect(foreignOwner(theirs.id)).toMatchObject({ pid: owner.pid });
     } finally {
       owner.kill();
@@ -2488,16 +2298,13 @@ describe('session ownership in a window', () => {
     try {
       await window.flush();
       expect(holdsSession(first.id)).toBe(true);
-      await window.press('\u001b[1;3B'); // Option+Down: the other session
+      await window.press('\u001b[1;3B');
       await until(() => window.screen().includes('Second history'), 'the other session to show');
-      // Nothing runs in the first one, its last change is saved, and the
-      // window has looked at the data directory since.
       await letWaitingSavesRun(window, second.id);
       await refresh.look();
       await window.flush();
       expect(holdsSession(first.id)).toBe(true);
       expect(holdsSession(second.id)).toBe(true);
-      // Another window would be told it is this one's.
       expect(claimFromAnotherWindow(first.id, directory)).toMatchObject({ pid: process.pid });
     } finally {
       window.close();
@@ -2519,7 +2326,6 @@ describe('session ownership in a window', () => {
     const window = mountApp(directory, mine.id);
     try {
       await window.flush();
-      // Listed from its file, with the mark, and nothing built for it.
       expect(window.screen()).toContain('◐ Theirs');
       expect(built.get(theirs.id)).toBeUndefined();
       await window.press('\u0006');
@@ -2528,12 +2334,9 @@ describe('session ownership in a window', () => {
       await until(() => window.screen().includes('Open in another Sirus window'), 'Theirs to show read-only');
       expect(window.screen()).toContain('Theirs history');
       expect(holdsSession(theirs.id)).toBe(false);
-      // One view, built from its file, that is neither run nor served.
       expect(built.get(theirs.id)).toHaveLength(1);
       expect(idsOf(serve)).not.toContain(theirs.id);
       expect(idsOf(watch)).not.toContain(theirs.id);
-      // A change to the view, as a late event could make, is not this
-      // window's to save: nothing is claimed, written or said.
       built.get(theirs.id)![0]!.setName('Changed in the view');
       await letWaitingSavesRun(window, mine.id);
       await refresh.look();
@@ -2560,21 +2363,18 @@ describe('session ownership in a window', () => {
     const window = mountApp(directory, bravo.id);
     try {
       await window.flush();
-      // Only listed until it is selected, and then only read.
       expect(built.get(alpha.id)).toBeUndefined();
       await window.press('\u0006');
       await window.press('Alpha');
       await window.press('\r');
       await until(() => window.screen().includes('Open in another Sirus window'), 'Alpha to show read-only');
       expect(built.get(alpha.id)).toHaveLength(1);
-      // Its owner renames it, saves, and is closed.
       expect(await renameFrom(owner, alpha.id, 'Renamed')).toBe(true);
       await quit(owner);
       await refresh.look();
       await window.flush();
       expect(holdsSession(alpha.id)).toBe(true);
       expect(window.screen()).not.toContain('Open in another Sirus window');
-      // Read again once it was claimed: the owner's last save, not the view.
       expect(built.get(alpha.id)).toHaveLength(2);
       expect(built.get(alpha.id)!.at(-1)!.getName()).toBe('Renamed');
       await window.press('x');
@@ -2604,14 +2404,12 @@ describe('session ownership in a window', () => {
     try {
       await window.flush();
       expect(window.screen()).toContain('◐ Crashed');
-      // Its owner saves once more and dies mid-turn.
       expect(await renameFrom(owner, crashed.id, 'Last save')).toBe(true);
       await crash(owner);
       await refresh.look();
       await window.flush();
       expect(window.screen()).toContain('Last save');
       expect(window.screen()).not.toContain('◐');
-      // Free, but nobody has opened it: nothing is claimed or built for it.
       expect(holdsSession(crashed.id)).toBe(false);
       expect(built.get(crashed.id)).toBeUndefined();
       await window.press('\u0006');
@@ -2622,7 +2420,6 @@ describe('session ownership in a window', () => {
       expect(built.get(crashed.id)).toHaveLength(1);
       const taken = built.get(crashed.id)![0]!;
       expect(taken.getName()).toBe('Last save');
-      // Nobody runs its call any more, and it is not shown as if somebody did.
       expect(callOf(taken).status).toBe('failed');
       expect(window.screen()).not.toContain('Open in another Sirus window');
       await window.press('x');
@@ -2648,8 +2445,6 @@ describe('session ownership in a window', () => {
       await window.press('Alpha');
       await window.press('\r');
       await until(() => window.screen().includes('Open in another Sirus window'), 'Alpha to show read-only');
-      // The view is slow to go, and the open that takes the session over
-      // waits for it.
       const view = built.get(alpha.id)![0]!;
       const dispose = view.dispose.bind(view);
       let letGo: (() => void) | null = null;
@@ -2678,13 +2473,11 @@ describe('session ownership in a window', () => {
     try {
       await window.flush();
       expect(holdsSession(mine.id)).toBe(true);
-      // Something other than this window writes the file.
       expect(saveSessionSnapshot({ ...mine, inputContent: 'Written outside' })).toHaveProperty('revision');
       await window.press('x');
       await until(() => built.get(mine.id)!.length === 2 && holdsSession(mine.id), 'the session to be read again');
       await until(() => window.screen().includes('Mine was read again'), 'the notice to say so');
       expect(window.screen()).not.toContain('stopped saving');
-      // And this window goes on saving it, from what was written outside.
       await window.press('y');
       await until(() => loadSessionSnapshot(mine.id)?.inputContent?.includes('y') === true, 'the change made here to be saved');
       expect(loadSessionSnapshot(mine.id)?.inputContent?.replace('y', '')).toBe('Written outside');
@@ -2715,7 +2508,6 @@ describe('session ownership in a window', () => {
         const [before, after] = built.get(theirs.id)!.slice(-2);
         expect(after!.getName()).toBe('Theirs renamed');
         expect(window.screen()).toContain('THEIRS RENAMED');
-        // The message the owner did not change is the very one shown before.
         expect(after!.getMessages()[0]).toBe(before!.getMessages()[0]!);
         expect(claims).not.toHaveBeenCalled();
         expect(metadata).not.toHaveBeenCalled();
@@ -2743,7 +2535,6 @@ describe('session ownership in a window', () => {
       await window.flush();
       for (let look = 0; look < 3; look++) await refresh.look();
       expect(readsOfBroken()).toBe(0);
-      // Mended, it is read again and listed.
       writeFileSync(broken, JSON.stringify(snapshotOf('broken', 'Mended')));
       await refresh.look();
       await window.flush();
@@ -2803,13 +2594,9 @@ describe('session ownership in a window', () => {
     }
   });
 
-  // The draft follows the permission mode and thinking level new sessions
-  // start with, as it follows their model, until its first prompt: another
-  // window that saves new ones moves it too. One given for the run is its own.
   scenario('an empty draft takes up a permission mode and thinking level saved in another window, and keeps one given for the run', async () => {
     const serve = spyOn(remote, 'syncRemoteSessions').mockImplementation(() => () => {});
     const refresh = holdRefresh();
-    // The window runs its own sessions and the draft, the draft last.
     const draftOf = () => (serve.mock.calls.at(-1)![0] as Session[]).at(-1)!;
     const window = mountApp(directory);
     try {

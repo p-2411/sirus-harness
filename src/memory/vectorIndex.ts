@@ -1,10 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { MEMORY_COLUMNS, createVectorTable, writeEmbeddingSettings, type MemoryRow, type SchemaEmbedder } from './schema';
 
-// The sqlite-vec index over memory embeddings: nearest-neighbour lookup, the
-// per-row writes the store performs inside its own transactions, and the lazy
-// rebuild that runs when the embedding configuration or the table layout changed.
-
 export interface SearchRow extends MemoryRow {
   distance: number;
 }
@@ -19,7 +15,6 @@ export interface VectorIndexOptions {
   database: Database;
   embedder: SchemaEmbedder;
   needsReindex: boolean;
-  // Everything that must be re-embedded when the index is rebuilt.
   memories: () => IndexableMemory[];
   embed: (text: string) => Promise<Float32Array>;
 }
@@ -86,9 +81,6 @@ export class VectorIndex {
       const insertVector = this.database.query(
         'INSERT INTO memory_vectors(rowid, embedding, scope_id) VALUES (?, ?, ?)',
       );
-      // A delete does not wait for the rebuild, so a memory may be gone by
-      // now. A vector put back for it would take a place among the nearest
-      // results with no memory behind it.
       const remaining = new Set(
         this.database.query<{ id: number }, []>('SELECT id FROM memories').all().map(row => row.id),
       );

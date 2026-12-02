@@ -1,5 +1,3 @@
-// The single lines that sit around the input box: the last command's feedback,
-// the messages waiting to go out, and the prompt for a value a command needs.
 import { Box, Text } from 'ink';
 import { theme } from '../styles/theme';
 import { singleLine, terminalText } from '../terminal/text';
@@ -8,7 +6,6 @@ import { Markdown } from '../markdown/Markdown';
 import { characterCount } from './editor';
 import type { Feedback } from '../../commands/feedback';
 
-// An information line reads as plain text; the others are marked.
 const FEEDBACK_ICONS: Partial<Record<Feedback['kind'], string>> = {
   success: '✓',
   warning: '!',
@@ -25,8 +22,6 @@ export function InputFeedback({ feedback, participantColors }: {
     : feedback.kind === 'error' ? theme.danger
       : feedback.kind === 'warning' ? theme.pending : theme.accentSoft;
   const icon = feedback.showIcon === false ? undefined : FEEDBACK_ICONS[feedback.kind];
-  // A vendor's report, such as Claude's /context table, reads as it would in
-  // the chat.
   if (feedback.markdown) {
     return (
       <Box paddingX={3} flexShrink={0} flexDirection="column">
@@ -44,7 +39,6 @@ export function InputFeedback({ feedback, participantColors }: {
   );
 }
 
-// Waiting messages, oldest first, one line each.
 export function QueuedRow({ messages, participantColors }: {
   messages: readonly string[];
   participantColors?: ParticipantColors;
@@ -64,14 +58,10 @@ export function QueuedRow({ messages, participantColors }: {
   );
 }
 
-// What has been typed into a prompt. A secret echoes one dot per character,
-// so the user can see the paste landed without the value ever reaching the
-// screen (or a copied selection); ordinary text is shown as it is typed.
 function EntryText({ value, masked }: { value: string; masked: boolean }) {
   return <Text color={theme.text}>{masked ? '•'.repeat(characterCount(value)) : value}</Text>;
 }
 
-// One value a command asked for.
 export function EntryInput({ prompt, value, masked }: {
   prompt: string;
   value: string;

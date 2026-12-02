@@ -2,10 +2,6 @@ import { useEffect, useRef } from 'react';
 import type { ImageBlock, MessageBlock } from '../../agent_runtime/types';
 import { applyInputEdit, type InputState } from './editor';
 
-// An attached image sits in the draft as one private-use character, so the
-// text can refer to it where the user put it and editing moves or removes it
-// like any other character. The character means something only to the input
-// bar that allocated it; unknown private-use characters remain ordinary text.
 const FIRST_PLACEHOLDER = 0xE000;
 const LAST_PLACEHOLDER = 0xF8FF;
 
@@ -22,13 +18,11 @@ function imagePlaceholders(text: string): string[] {
   return [...text].filter(isImagePlaceholder);
 }
 
-// The placeholders an edit deleted; each is unique within a draft.
 export function removedPlaceholders(before: string, after: string): string[] {
   const remaining = new Set(imagePlaceholders(after));
   return imagePlaceholders(before).filter(placeholder => !remaining.has(placeholder));
 }
 
-// Drops the placeholders `keep` rejects, moving the cursor with the text.
 export function stripPlaceholders(state: InputState, keep: (placeholder: string) => boolean): InputState {
   let text = '';
   let cursor = state.cursor;
@@ -43,8 +37,6 @@ export function stripPlaceholders(state: InputState, keep: (placeholder: string)
   return { text, cursor };
 }
 
-// Message content in draft order: text around each marked image, then any
-// images the draft no longer mentions so none are lost.
 export function composeContent(
   text: string,
   imageFor: (placeholder: string) => ImageBlock | undefined,
@@ -70,11 +62,6 @@ export function composeContent(
   return content;
 }
 
-// The images attached to the draft, and the placeholders holding their place
-// in its text. New attachments are inserted at the cursor; placeholders whose
-// image has gone are stripped. `getDraft`/`setDraft` reach the draft itself,
-// which is not always what the input bar is showing — a queued message being
-// edited sits in front of it.
 export interface DraftImageState {
   paths: Map<string, string>;
   allocated: number;
@@ -85,8 +72,6 @@ export function createDraftImageState(): DraftImageState {
   return { paths: new Map(), allocated: 0, seen: null };
 }
 
-// Reserve a draft position before a queued image is reattached. Its later
-// attachment update can then reuse this position instead of appending it.
 export function reserveImagePlaceholder(state: DraftImageState, image: ImageBlock, text: string): string {
   let placeholder = imagePlaceholder(state.allocated++);
   while (state.paths.has(placeholder) || text.includes(placeholder)) {

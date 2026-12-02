@@ -6,17 +6,6 @@ import { osc } from './osc';
 import { writeOverlay } from './screen';
 import { terminalFocused } from './window-focus';
 
-// Desktop notifications for things that finish while the user is looking
-// elsewhere. The terminal shows them where it can (iTerm2, kitty, WezTerm,
-// Ghostty, VTE terminals each have an escape sequence for it, and the
-// sequence also works over SSH); otherwise the platform's notifier runs.
-// A bell goes with every notification, for terminals that badge or bounce.
-//
-// Terminal sequences and osascript can only show the terminal's own icon.
-// On a local Mac with terminal-notifier installed, that runs first instead,
-// so the notification carries the Sirus logo.
-
-// Shipped inside src/ so the published package ("files": ["src"]) has it.
 const LOGO_PATH = fileURLToPath(new URL('../../assets/sirus-icon.png', import.meta.url));
 
 export const NOTIFICATION_MODE_DESCRIPTIONS: Record<NotificationPreference, string> = {
@@ -29,8 +18,6 @@ export function parseNotificationMode(value: unknown): NotificationPreference | 
   return NOTIFICATION_PREFERENCES.includes(value as NotificationPreference) ? value as NotificationPreference : null;
 }
 
-// Read from the settings file each time, as every setting is, so `/notify`
-// in another window counts in this one too.
 export function notificationMode(): NotificationPreference {
   return openSettings().get('notifications');
 }
@@ -39,9 +26,6 @@ export function setNotificationMode(next: NotificationPreference): void {
   if (!openSettings().set({ notifications: next })) throw new Error('Could not save notification settings.');
 }
 
-// Whether a notification would be shown right now. In background mode a
-// terminal that never reports focus counts as focused, so the user is not
-// pestered while looking straight at it.
 export function shouldNotify(): boolean {
   switch (notificationMode()) {
     case 'off': return false;
@@ -50,14 +34,10 @@ export function shouldNotify(): boolean {
   }
 }
 
-// Control characters would end or corrupt the sequence; a notification is
-// one line of plain text.
 function plain(text: string): string {
   return text.replace(/[\x00-\x1f\x7f-\x9f]+/g, ' ').trim();
 }
 
-// The escape sequence this terminal understands, or null when it has none
-// that we know of.
 export function terminalNotificationSequence(
   title: string,
   body: string,
@@ -85,22 +65,18 @@ function spawnDetached(command: string[]): void {
     child.on('error', () => {});
     child.unref();
   } catch {
-    // no notifier on this machine; the bell still rang
   }
 }
 
 let terminalNotifier: string | null | undefined;
 
-// terminal-notifier posts from its own app, so it needs the local desktop:
-// over SSH the notification would land on the remote Mac.
 function logoNotifier(): string | null {
   if (process.platform !== 'darwin' || process.env.SSH_CONNECTION || process.env.SSH_TTY) return null;
   if (terminalNotifier === undefined) terminalNotifier = Bun.which('terminal-notifier');
   return terminalNotifier;
 }
 
-// terminal-notifier reads its arguments as user defaults, which parse a
-// leading bracket as a property list; its README escapes it with a backslash.
+// terminal-notifier parses a leading '[' as a plist unless escaped.
 function notifierText(text: string): string {
   return plain(text).replace(/^\[/, '\\[');
 }
@@ -110,7 +86,6 @@ function logoNotify(notifier: string, title: string, body: string): void {
     notifier, '-title', notifierText(title), '-message', notifierText(body),
     '-appIcon', LOGO_PATH, '-contentImage', LOGO_PATH,
   ];
-  // Clicking the notification brings back the terminal Sirus runs in.
   const terminal = process.env.__CFBundleIdentifier;
   if (terminal) command.push('-activate', terminal);
   spawnDetached(command);

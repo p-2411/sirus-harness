@@ -126,7 +126,7 @@ test.skipIf(process.platform === 'win32').each(['idle', 'adapter startup', 'hear
       await child.exited;
       child.terminal?.close();
       if (existsSync(pidFile)) {
-        try { process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL'); } catch { /* Already stopped. */ }
+        try { process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL'); } catch {}
       }
       server?.stop(true);
       rmSync(directory, { recursive: true, force: true });

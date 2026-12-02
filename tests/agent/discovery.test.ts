@@ -14,8 +14,6 @@ let directory: string;
 let previous: Record<string, string | undefined>;
 
 beforeEach(() => {
-  // Discovery leaves a vendor with a runtime in the process to that runtime,
-  // so a runtime another test file left running must not decide these.
   disposeAllRuntimes();
   directory = mkdtempSync(join(tmpdir(), 'sirus-model-discovery-'));
   previous = {
@@ -103,9 +101,6 @@ test('disconnected and failing vendors never contribute built-in choices', async
   }
 });
 
-// A vendor signed in with no list yet leaves a new session with no model. A
-// prompt is refused before it enters the conversation, saying the list is
-// awaited, and once asking for it has failed, why.
 test('a session with no model says its vendor has not listed, and why asking failed', async () => {
   providerFor('claude').sources.addApiKey('test-claude');
   const spec = spyOn(launch, 'launchFor').mockImplementation(() => {
@@ -186,9 +181,6 @@ test('concurrent discovery shares an in-flight credential probe', async () => {
   }
 });
 
-// A vendor's list is only as current as the last runtime that reported it,
-// and a vendor nobody runs never reports again. A list older than its
-// refresh age is looked up again; a fresh one is left alone.
 test('a list older than a day is discovered again, and a fresh one is not', async () => {
   process.env.ANTHROPIC_API = 'one-key';
   const spec = spyOn(launch, 'launchFor').mockImplementation(async options => ({
@@ -224,23 +216,16 @@ test('a list older than a day is discovered again, and a fresh one is not', asyn
   }
 });
 
-// Refreshing a list the picker already has is worth one probe a day, and a
-// probe that fails (offline, an expired subscription, a missing adapter)
-// spends that day as surely as one that answers. The warm-up that asks runs
-// on every session change, and every window runs its own, so the attempt is
-// kept beside the list, where every window reads it.
 test('a stale list whose refresh fails is asked for at most once a day, by any window', async () => {
   process.env.ANTHROPIC_API = 'one-key';
   const spec = spyOn(launch, 'launchFor').mockImplementation(() => { throw new Error('offline'); });
   const day = 24 * 60 * 60 * 1000;
   const start = 1_000_000_000;
   const now = spyOn(Date, 'now').mockReturnValue(start);
-  // Another window: the same data directory, with its own copy of discovery.
   const otherWindow: typeof import('../../src/agent_runtime/providers/discovery') =
     await import(`${require.resolve('../../src/agent_runtime/providers/discovery')}?other-window`);
   try {
     rememberListedModels('claude', [{ id: 'older-model', description: 'Older model' }]);
-    // A warm-up every minute for most of a day, in both windows.
     for (let minute = 0; minute < 23 * 60; minute++) {
       now.mockReturnValue(start + day + minute * 60_000);
       expect(await discoverModels(directory)).toBe(false);
@@ -257,9 +242,6 @@ test('a stale list whose refresh fails is asked for at most once a day, by any w
   }
 });
 
-// A runtime of the vendor that is starting or running in this process
-// reports the vendor's list as its session opens, so discovery leaves the
-// vendor to it rather than starting a second adapter beside it.
 test('discovery leaves a vendor whose runtime is starting or running to report its list', async () => {
   process.env.ANTHROPIC_API = 'one-key';
   const spec = spyOn(launch, 'launchFor').mockImplementation(() => { throw new Error('offline'); });
@@ -293,9 +275,6 @@ test('discovery leaves a vendor whose runtime is starting or running to report i
   }
 });
 
-// A new session opens its agent's runtime and asks for the lists together.
-// The runtime's own report refreshes its vendor's list, so the warm-up does
-// not probe that vendor as well.
 test('warming a session does not probe the vendor its agent is opening a runtime of', async () => {
   process.env.ANTHROPIC_API = 'one-key';
   const spec = spyOn(launch, 'launchFor').mockImplementation(() => { throw new Error('offline'); });

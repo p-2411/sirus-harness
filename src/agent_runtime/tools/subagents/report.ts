@@ -3,25 +3,16 @@ import type { MessageBlock, ToolCallBlock } from '../../types';
 import { sirusToolCall } from '../calls';
 import type { SubagentRun } from './index';
 
-// Everything a worker says about itself: to the model that asked after it,
-// and as the report that reaches its owner when it ends.
-
 const PROGRESS_TAIL_CHARS = 2_000;
 const RESULT_PREVIEW_CHARS = 120;
 const COMMAND_PREVIEW_CHARS = 100;
 
-// What a run that was working when Sirus quit says instead of a final message.
 export const INTERRUPTED_REASON = 'Sirus quit while it was working';
 
-// Whole seconds, cut the way the strip and the SpawnAgent row cut them, so
-// the report beside the row never says a second more.
 function elapsedSeconds(run: SubagentRun): number {
   return Math.floor(((run.finishedAt ?? Date.now()) - run.startedAt) / 1000);
 }
 
-// What a worker is called wherever it appears: the name its owner gave it,
-// or its id when it was given none. The id is the secondary handle, shown
-// beside a name where there is room for both.
 export function workerName(run: Pick<SubagentRun, 'id' | 'name'>): string {
   return run.name ?? run.id;
 }
@@ -30,11 +21,6 @@ export function workerTitle(run: Pick<SubagentRun, 'id' | 'name'>): string {
   return run.name ? `${run.name} (${run.id})` : run.id;
 }
 
-// A worker as the user is told of it where the agents are mixed: `review
-// (@peer)`. Names are unique only among one owner's workers, so two agents
-// can each have a `review`, and the name alone would not say which one a
-// prompt, a list row or a confirmation is about. What an owner is told of its
-// own workers, the reports below, leaves the owner out.
 export function workerLabel(run: Pick<SubagentRun, 'id' | 'name' | 'owner'>): string {
   return `${workerName(run)} (@${run.owner})`;
 }
@@ -54,9 +40,6 @@ export function describeSubagents(subagents: readonly SubagentRun[]): Record<str
   }));
 }
 
-// The run as it stands right now. A working run shows the tail of what it has
-// produced; a finished one shows what it ended with, which its owner has also
-// received as a result or notification.
 export function describeRun(run: SubagentRun): Record<string, unknown> {
   const base = {
     id: run.id,
@@ -86,14 +69,6 @@ export function describeRun(run: SubagentRun): Record<string, unknown> {
   return { ...base, ...ended };
 }
 
-// The message the owner receives when a worker ends: who it was, where its
-// work is, what it touched and what it said. This is the whole of what the
-// owner is told, so it names the branch rather than assuming the owner still
-// remembers there was one. How to continue a worker is the tools' to say, not
-// the report's: an owner told at the end of every report to send a follow-up
-// sent one to workers that had finished their task. The user reads the same
-// text under the SpawnAgent row, as Markdown, so its sections are paragraphs
-// and lists of their own and the final message keeps its own formatting.
 export function workerReport(run: SubagentRun): string {
   const sections = [
     `Subagent ${workerTitle(run)} ${run.status} after ${elapsedSeconds(run)}s on ${run.model}${run.thinkingLevel ? ` (${run.thinkingLevel})` : ''}.\nTask: ${truncate(run.prompt, COMMAND_PREVIEW_CHARS)}`,
@@ -113,10 +88,6 @@ export function workerReport(run: SubagentRun): string {
   return sections.join('\n\n');
 }
 
-// The calls of a turn that did not go through, each with the reason its
-// vendor gave. A call the user declined fails like any other, so a run that
-// ends "done" still says what it could not do. Claude wraps the reason in a
-// code fence and a tool_use_error tag; the reason is the words inside.
 export function failedCalls(content: readonly MessageBlock[]): string[] {
   return content.flatMap(block => {
     if (block.type !== 'tool_call' || block.status !== 'failed') return [];
@@ -126,9 +97,6 @@ export function failedCalls(content: readonly MessageBlock[]): string[] {
   });
 }
 
-// The subagent's closing words: whatever text follows its last tool call.
-// A run that never used a tool, or only spoke before doing so, hands back all
-// of its text instead.
 export function finalMessageOf(content: readonly MessageBlock[]): string {
   let lastToolIndex = -1;
   content.forEach((block, index) => {
@@ -144,17 +112,12 @@ export function finalMessageOf(content: readonly MessageBlock[]): string {
     || '(the subagent finished without a final message)';
 }
 
-// The paths a tool call touched: what the runtime listed, or the diffs it
-// carried when it listed nothing.
 function touchedPaths(call: ToolCallBlock): string[] {
   const paths = call.locations.map(location => location.path);
   if (paths.length > 0) return paths;
   return call.content.flatMap(block => block.type === 'diff' ? [block.path] : []);
 }
 
-// What the subagent did to the world, read off its completed tool calls
-// rather than asked of the model, so it is complete and never invented. The
-// vendor ran the tools; the kind and the locations say what they touched.
 export function summarizeChanges(content: readonly MessageBlock[], directory: string): string[] {
   const files = new Map<string, Set<string>>();
   const commands: string[] = [];
@@ -171,7 +134,6 @@ export function summarizeChanges(content: readonly MessageBlock[], directory: st
 
   for (const block of content) {
     if (block.type !== 'tool_call' || block.status !== 'completed') continue;
-    // Sirus's own memory tools, whatever kind the vendor gave the call.
     const own = sirusToolCall(block);
     if (own?.tool === 'SaveMemory' || own?.tool === 'DeleteMemory') {
       const verb = own.tool === 'SaveMemory' ? 'Saved' : 'Deleted';
@@ -212,8 +174,6 @@ function truncate(text: string, limit: number): string {
   return single.length > limit ? `${single.slice(0, limit - 1)}…` : single;
 }
 
-// The subagent's record as plain text: what it said, what it called, and
-// how each call ended.
 export function renderTranscript(content: readonly MessageBlock[]): string {
   const lines: string[] = [];
   for (const block of content) {

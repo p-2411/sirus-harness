@@ -28,8 +28,6 @@ import {
   type SubagentRun,
 } from '../../src/agent_runtime/tools/subagents';
 
-// A worker record as the notifications read it, with only the fields each
-// case is about spelled out.
 function workerRun(run: Partial<SubagentRun> & { id: string }): SubagentRun {
   return {
     callId: null, sessionId: 'session', owner: 'sirus', worker: null,
@@ -80,8 +78,6 @@ describe('notification settings and delivery', () => {
     expect(shouldNotify()).toBe(false);
   });
 
-  // Every window reads one settings file, so `/notify` in another window
-  // counts here from then on.
   test('follows a mode another window sets', () => {
     recordFocusEvent('out');
     expect(shouldNotify()).toBe(true);
@@ -209,8 +205,6 @@ describe('notification event subscriptions', () => {
     session.append({ role: 'user', to: ['reviewer'], content: [{ type: 'text', text: 'New request.' }] });
     expect(turnSummary(session, 'reviewer')).toBe('@reviewer finished.');
     session.append({ role: 'assistant', participant: 'reviewer', content: [{ type: 'text', text: 'Current progress.' }] });
-    // An entry that is nothing but tool activity has no closing words of its
-    // own, so the summary keeps walking back through this turn.
     session.append({ role: 'assistant', participant: 'reviewer', content: [{
       type: 'tool_call', id: 'call-1', kind: 'read', title: 'notes.md',
       status: 'completed', locations: [], content: [],
@@ -223,8 +217,6 @@ describe('notification event subscriptions', () => {
     asSignedIn(() => session.addParticipant('reviewer', session.getModel()));
     session.append({ role: 'user', to: ['reviewer'], content: [{ type: 'text', text: 'Delegate it.' }] });
     session.append({ role: 'assistant', participant: 'reviewer', content: [{ type: 'text', text: 'Spawned a worker.' }] });
-    // A worker's report is in the record for the runtimes alone: the user
-    // reads it under the SpawnAgent row, so it closes nobody's turn.
     session.append({
       role: 'assistant',
       participant: 'reviewer',
@@ -268,8 +260,6 @@ describe('notification event subscriptions', () => {
 
   test('announces a worker that finishes while nothing on screen waits for it', () => {
     const session = new Session({ id: 'worker-owner', name: 'Background work' });
-    // The record a restart brings back is already terminal before anything
-    // subscribes, so reopening the app never announces last session's work.
     const restored = workerRun({ id: 'sub-restored', sessionId: session.getId(), status: 'interrupted' });
     const finishing = workerRun({ id: 'sub-finishing', sessionId: session.getId() });
     const stopped = workerRun({ id: 'sub-stopped', sessionId: session.getId() });
@@ -282,7 +272,6 @@ describe('notification event subscriptions', () => {
       expect(sent).toEqual([]);
       finishing.status = 'done';
       finishing.finalMessage = 'Rewrote the loader.\nIt is on its branch.';
-      // The user stopped this one themselves and needs no telling.
       stopped.status = 'cancelled';
       notifySubagents();
       expect(lines('sub-finishing')).toEqual([

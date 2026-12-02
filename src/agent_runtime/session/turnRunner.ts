@@ -6,26 +6,13 @@ import { DEFAULT_PARTICIPANT, textOf, withoutCreationModels, type ImageBlock, ty
 import { keyOf, type Mention, type ParticipantRoster } from './roster';
 import type { Timeline } from './timeline';
 
-// One agent to run in a round, and what woke it: the user's prompt entry on
-// the first round, the peers' entries that mentioned it on later ones.
 export interface Invocation {
   participant: SessionAgent;
-  // The entries this turn's prompt carries. They are already in the
-  // participant's transcript; the runtime hears them through the prompt.
   entries: Message[];
-  // The participants these messages added to the session.
   introduced?: readonly Mention[];
-  // The participant's cancel count when this was accepted (see
-  // SessionAgent.cancelCount). It does not start once the count is another:
-  // the user stopped the participant meanwhile.
   cancelCount: number;
 }
 
-// A message as a participant reads it, told who the message added to
-// the session. The model that created a participant is taken out of the
-// prompt, and with it the only sign that the name is a participant now, so a
-// peer addressed in the same prompt would otherwise take it for a stranger.
-// A slash command stays the prompt's own text, for the vendor to read it.
 export function withIntroductions(text: string, introduced: readonly Mention[], reader: string): string {
   const others = introduced.filter(mention => keyOf(mention.name) !== keyOf(reader));
   if (others.length === 0 || text.startsWith('/')) return text;
@@ -39,15 +26,9 @@ export function withIntroductions(text: string, introduced: readonly Mention[], 
 export interface TurnRunnerOptions {
   timeline: Timeline;
   roster: ParticipantRoster;
-  // The exchange stopped short; the agents whose turns it held back.
   onPause(held: readonly SessionAgent[]): void;
 }
 
-// What a participant is prompted with: the user's own words on the first
-// round, with a `/command` the user typed put in the participant's vendor's
-// words, and the whole message of each peer that mentioned it afterwards,
-// attributed. Only the mentioning paragraph would save tokens but drop
-// context the sender assumed was shared.
 function promptFor(invocation: Invocation): TurnInput {
   const [first] = invocation.entries;
   if (first?.role === 'user' && invocation.entries.length === 1) {
@@ -68,8 +49,6 @@ function promptFor(invocation: Invocation): TurnInput {
   };
 }
 
-// The round loop: run every invocation of a round in parallel, deliver what
-// they produced to whoever they mentioned, then run those in the next round.
 export class TurnRunner {
   private rounds = 0;
   private generation = 0;
@@ -78,17 +57,11 @@ export class TurnRunner {
 
   constructor(private readonly options: TurnRunnerOptions) {}
 
-  // A user message gives the participants another eight rounds. Handoffs
-  // paused at the limit are delivered with the next prompt, not lost, unless
-  // the participant they were for has been stopped since.
   userMessage(): Invocation[] {
     this.rounds = 0;
     return this.paused.splice(0).filter(({ participant, cancelCount }) => participant.cancelCount === cancelCount);
   }
 
-  // Ends the exchange for every participant: the session was stopped. One
-  // participant is stopped with `SessionAgent.cancel`, which leaves the
-  // exchange to its peers.
   cancel(): void {
     this.generation++;
     this.paused = [];
@@ -126,13 +99,8 @@ export class TurnRunner {
     let pending = [...combined.values()];
     let firstFailure: unknown;
     let hasFailure = false;
-    // Set when a round ended with every participant in it stopped: nothing
-    // finished, so the user's stop is what ended the exchange.
     let cutShort: unknown;
 
-    // Several agents mentioning the same peer in one round are coalesced into
-    // one invocation carrying all their messages. Participants remain free to
-    // invoke one another again in later rounds for a back-and-forth exchange.
     while (pending.length > 0) {
       if (generation !== this.generation) throw new TurnCancelledError();
       if (this.rounds >= 8) {
@@ -162,15 +130,10 @@ export class TurnRunner {
           round.discardIfEmpty(index);
           throw error;
         } finally {
-          // Repaint as each participant finishes, even if a peer is still
-          // streaming, so its transient thought disappears immediately.
           round.flush();
         }
       }));
 
-      // A cancelled session ends the exchange: a peer that finished first
-      // must not start the next round of mentions. A participant stopped on
-      // its own ends only its own turn, and its peers carry on.
       const stopped = settled.filter(
         (result): result is PromiseRejectedResult => result.status === 'rejected' && isAbortError(result.reason),
       );
@@ -182,7 +145,6 @@ export class TurnRunner {
         const result = settled[index];
         const source = pending[index].participant;
         if (result.status === 'rejected') {
-          // What a stopped participant said before the stop is not handed on.
           if (isAbortError(result.reason)) continue;
           if (!hasFailure) {
             hasFailure = true;
@@ -192,7 +154,6 @@ export class TurnRunner {
         }
         try {
           const { recipients, introduced } = roster.routeAgentMessage(result.value, source);
-          // Kept as the agent wrote it; the runtimes read it without the models.
           const creationModels = introduced.flatMap(mention => mention.modelSpan ? [mention.modelSpan] : []);
           if (creationModels.length > 0) result.value.creationModels = creationModels;
           timeline.deliver(result.value, recipients.map(participant => ({ name: participant.name, transcript: participant.transcript })));
@@ -205,7 +166,6 @@ export class TurnRunner {
             } else next.set(key, { participant, entries: [result.value], introduced, cancelCount: participant.cancelCount });
           }
         } catch (error) {
-          // An invalid introduction must not discard other agents' handoffs.
           if (!hasFailure) { firstFailure = error; hasFailure = true; }
         }
       }

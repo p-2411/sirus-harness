@@ -1,10 +1,5 @@
 import SwiftUI
 
-// The input bar, drawn on the glass the conversation gives it. While the
-// agent works, an empty draft turns send into stop, and stop is never held
-// back: Sirus takes a message at once and runs what it starts on its own. A
-// message typed then is queued or steers, as in the terminal. The
-// conversation sends what it is given and shows the notes.
 struct Composer: View {
     let client: RemoteClient
     let sessionId: String
@@ -12,11 +7,8 @@ struct Composer: View {
     let working: Bool
     @Binding var draft: String
     @Binding var selection: TextSelection?
-    // Whether the composer has the keyboard, owned by the conversation,
-    // which shows the `/` and `@` menu while it does.
     let focus: FocusState<Bool>.Binding
     let send: (String) async throws -> Void
-    // Shows a note, or with nil puts the last one away.
     let notify: (Note?) -> Void
     @State private var sending = false
     @State private var sent = 0
@@ -24,8 +16,6 @@ struct Composer: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if DEBUG
-    // Where the composer is on screen, for the screenshot hook to find its
-    // text view by.
     @State private var place: CGRect = .zero
     #endif
 
@@ -38,11 +28,6 @@ struct Composer: View {
             TextField("", text: $draft, selection: $selection,
                       prompt: Text("Message \(participant)").foregroundStyle(Palette.subtle), axis: .vertical)
                 .font(.body)
-                // The draft grows with the text size up to the first
-                // accessibility size, then stays, and takes fewer lines at
-                // those sizes: at the largest, six lines of it filled all the
-                // room the keyboard left on a small phone, and the
-                // conversation above went. The transcript keeps growing.
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .lineLimit(1...(typeSize.isAccessibilitySize ? 3 : 6))
                 .foregroundStyle(Palette.white)
@@ -55,8 +40,6 @@ struct Composer: View {
             .accessibilityLabel(stops ? "Stop" : sending ? "Sending" : "Send")
             .padding(.trailing, 1)
         }
-        // Send turning into stop springs; lighting up, and turning to the
-        // spinner and back once a message has gone, fade.
         .animation(Motion(reduced: reduceMotion).snap, value: stops)
         .animation(Motion.fade, value: empty)
         .animation(Motion.fade, value: sending)
@@ -65,15 +48,10 @@ struct Composer: View {
         #if DEBUG
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { place = $0 }
         .task {
-            // Screenshot hooks: -composerDraft <text> and -composerFocused YES.
-            // The field takes the keyboard as a tap gives it: its own text
-            // view becomes first responder, and the focus state hears of it
-            // from there. While the screen is still settling after launch
-            // the state can miss it, which no tap would meet, so it asks
-            // again until the state has it.
             let preset = UserDefaults.standard.string(forKey: "composerDraft")
             if let preset { draft = preset }
             if UserDefaults.standard.bool(forKey: "composerFocused") {
+                // Retry UIKit first-responder until SwiftUI's FocusState picks it up.
                 for _ in 0..<6 {
                     try? await Task.sleep(for: .milliseconds(700))
                     if focus.wrappedValue { break }
@@ -90,8 +68,6 @@ struct Composer: View {
         #endif
     }
 
-    // Send, turning into a stop while the agent works; faint while there is
-    // nothing to send, and turning while a message is on its way.
     private var trailing: some View {
         let lit = stops || !empty || sending
         return Group {
@@ -115,7 +91,7 @@ struct Composer: View {
         guard !message.isEmpty, !sending else { return }
         sending = true
         sent += 1
-        // A selection kept from the sent text would point past the new one.
+        // Clear selection when resetting draft so indices stay valid.
         draft = ""
         selection = nil
         notify(nil)
@@ -143,8 +119,6 @@ struct Composer: View {
 }
 
 #if DEBUG
-// The text view whose middle lies within a place on screen: the composer's
-// own, given the composer's place, whatever other fields the screen has.
 @MainActor private func textInput(within place: CGRect) -> UIView? {
     let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
     var inputs: [UIView] = []

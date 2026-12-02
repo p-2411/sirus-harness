@@ -14,10 +14,6 @@ import { approvalDetail } from '../frontend/chat/ApprovalPrompt';
 import { contextGauge, shownThinkingLevel } from '../frontend/chat/StatusRow';
 import { editPreview, failureDetail, lookedAt, outputText, planText, stopLabel, toolLine, type DiffLine } from '../frontend/chat/toolCalls';
 
-// The frames the phone draws, protocol v1 as the remote control spec has it.
-// Sirus shapes everything here, in the TUI's own words, so the app only
-// draws what it is given.
-
 export interface Block {
   kind: 'paragraph' | 'heading' | 'code' | 'quote' | 'list' | 'rule';
   text?: string;
@@ -43,14 +39,10 @@ export interface ViewFrame {
   participant: string;
   reset: boolean;
   header: {
-    // No model while no vendor is signed in, which the phone shows as the
-    // terminal does: without a model at all.
     participants: { name: string; model?: string; vendor?: string; working: boolean; needsYou: boolean }[];
     status: { participant: string; thought: string; startedAt: number | null } | null;
     queued: number;
     permissionMode: string;
-    // The rest of the TUI's status row for the participant on view: what
-    // the vendor made of the mode, the context gauge, the thinking level.
     modeNotice: string | null;
     context: ReturnType<typeof contextGauge> | null;
     thinking: string | null;
@@ -60,18 +52,12 @@ export interface ViewFrame {
   requests: Record<string, unknown>[];
 }
 
-// The conversation the phone gets is the end of it.
 const ROW_LIMIT = 200;
-// A tool row's detail is a glance, not the output.
 const DETAIL_LINES = 12;
 
-// Streaming re-renders the same text every frame; lexing it once is enough.
 const lexed = new Map<string, Block[]>();
 const LEXED_LIMIT = 1000;
 
-// Markdown split into blocks by marked's lexer, each holding inline markdown
-// only, which is all the app renders itself. A table keeps its columns as
-// code; anything else the lexer knows is a paragraph of its source.
 export function markdownBlocks(text: string): Block[] {
   const cached = lexed.get(text);
   if (cached) return cached;
@@ -93,9 +79,6 @@ export function markdownBlocks(text: string): Block[] {
   return blocks;
 }
 
-// What you sent, as you typed it, as the terminal prints it. The app reads a
-// paragraph's inline Markdown, so every character that could start some is
-// escaped, as CommonMark lets any ASCII punctuation be.
 function typedBlocks(text: string): Block[] {
   return text ? [{ kind: 'paragraph', text: text.replace(/[!-/:-@[-`{-~]/g, '\\$&') }] : [];
 }
@@ -104,7 +87,6 @@ function codeBlock(lines: readonly string[]): Block[] {
   return lines.length ? [{ kind: 'code', text: lines.join('\n') }] : [];
 }
 
-// Lines of a change or a failure, marked the way the approval card marks them.
 function diffLines(lines: readonly DiffLine[]): string[] {
   return lines.map(line => line.sign === ' ' ? line.text : `${line.sign} ${line.text}`);
 }
@@ -113,9 +95,6 @@ function toolState(call: ToolCallBlock): NonNullable<Row['tool']>['state'] {
   return stopLabel(call) ?? (call.status === 'completed' ? 'done' : 'running');
 }
 
-// What a tool row shows under its title: why it failed, the change it made,
-// the plan it set, what a read or search looked at, or the end of what a
-// command printed.
 function toolDetail(call: ToolCallBlock, directory: string): Block[] {
   if (call.status === 'failed' && !call.outcome) return codeBlock(diffLines(failureDetail(call)));
   const diff = editPreview(call, DETAIL_LINES, directory);
@@ -127,11 +106,6 @@ function toolDetail(call: ToolCallBlock, directory: string): Block[] {
   return codeBlock(output ? output.split('\n').slice(-DETAIL_LINES) : []);
 }
 
-// One entry of the history as rows: a tool row per call, and a row for each
-// run of prose between them. A row's id is its entry's key and its place in
-// the entry, which stays put while the entry streams, since blocks only ever
-// arrive at the end. Thoughts, images and the files a prompt mentioned are
-// left out, as the TUI leaves them out of the conversation.
 function rowsOf(message: Message, key: string, directory: string): Row[] {
   const author = message.role === 'user' ? 'you' : message.participant ?? DEFAULT_PARTICIPANT;
   const time = message.startedAt ?? message.finishedAt;
@@ -165,8 +139,6 @@ function rowsOf(message: Message, key: string, directory: string): Row[] {
   return rows;
 }
 
-// The participant a request is waiting on: its own, or for a worker's, the
-// participant that spawned the worker.
 export function requestOwner(session: Session, requester: Requester): string | undefined {
   return 'participant' in requester ? requester.participant
     : session.getWorkers().find(worker => worker.id === requester.subagent)?.owner;
@@ -186,15 +158,11 @@ function requestsOf(session: Session): Record<string, unknown>[] {
   return [...approvals, ...questions];
 }
 
-// Whether something that needs the user (`requestsNeedingUser`: an approval,
-// or a question other than a picker or confirmation typed just now) is
-// waiting on this participant or its workers.
 function needsYou(session: Session, participant: string): boolean {
   return requestsNeedingUser(session.getId())
     .some(request => requestOwner(session, request.requester) === participant);
 }
 
-// What the TUI's status line says while the participant works.
 function statusOf(session: Session, participant: string, messages: readonly Message[]): ViewFrame['header']['status'] {
   if (!session.isParticipantWorking(participant)) return null;
   const waiting = (requests: readonly { requester: Requester }[]) =>
@@ -209,8 +177,6 @@ function statusOf(session: Session, participant: string, messages: readonly Mess
   return { participant, thought, startedAt: session.getTurnStartedAt(participant) };
 }
 
-// The whole view of one participant's conversation. The listener sends the
-// difference from what the phone already has.
 export function viewOf(session: Session, participant: string): ViewFrame {
   const messages = session.getMessages(participant).filter(message => !message.hidden);
   const directory = session.getDirectory();
@@ -238,21 +204,16 @@ export function viewOf(session: Session, participant: string): ViewFrame {
   };
 }
 
-// A directory under the home directory as `~/…`; only a leading match counts.
 function homeRelative(directory: string): string {
   const home = homedir();
   return directory === home || directory.startsWith(`${home}/`) ? `~${directory.slice(home.length)}` : directory;
 }
 
-// A session as the sessions list shows it. `status` and `assistantVersion`
-// are what the TUI's sidebar marks come from: the phone applies the same
-// rules, unread included, for the session it has open.
 export function sessionEntry(session: Session) {
   return {
     id: session.getId(), name: session.getName(),
     directory: homeRelative(session.getDirectory()),
     status: session.getStatus(),
-    // A running worker counts, as in the TUI's sidebar and header.
     working: session.isActive(),
     needsYou: requestsNeedingUser(session.getId()).length > 0,
     lastActivity: session.getLastActivity(),
@@ -260,8 +221,6 @@ export function sessionEntry(session: Session) {
   };
 }
 
-// A session serving /rc that no window has open, as its file lists it:
-// nothing runs in it until the phone opens it.
 export function listedEntry(session: SavedSession): ReturnType<typeof sessionEntry> {
   return {
     id: session.getId(), name: session.getName(),

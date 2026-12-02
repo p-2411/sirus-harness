@@ -23,7 +23,6 @@ export const modelCommand: CommandSpec = {
     if (args[0] === 'subagent') {
       return subagentModelCommand(args.slice(1), context.session);
     }
-    // Two words are an agent and its model unless the second is a level.
     const named = args.length === 3 || (args.length === 2 && !isThinkingArgument(args[1]));
     const [participant, model, level] = named ? args : [DEFAULT_PARTICIPANT, ...args];
     if (!model || args.length > 3 || (level !== undefined && !isThinkingArgument(level))) {

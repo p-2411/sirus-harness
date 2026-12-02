@@ -9,9 +9,6 @@ import { moveInWindow } from './SelectMenu';
 const COMMAND_MENU_VISIBLE_ITEMS = 6;
 const LABEL_COLUMN_MAX = 36;
 
-// The commands the `/…` at the cursor matches, and where the menu sits in
-// them. The selection belongs to the input that produced it: typing anything
-// moves it back to the first match.
 export function useCommandMenu(input: string, active: boolean, nativeCommands: readonly NativeCommand[] = [], cursor: number = input.length) {
   const [navigation, setNavigation] = useState({ input: '', selected: 0, offset: 0 });
   const matches = active ? matchCommands(input, nativeCommands, cursor) : [];
@@ -37,7 +34,6 @@ export function useCommandMenu(input: string, active: boolean, nativeCommands: r
   };
 }
 
-// The matches useCommandMenu found, a window of them at a time.
 export function CommandMenu({
   matches,
   selected = 0,
@@ -50,8 +46,6 @@ export function CommandMenu({
   if (matches.length === 0) return null;
 
   const labels = matches.map(commandUsage);
-  // Capped: a vendor's argument hint can run to half a line and would push
-  // every description out of view.
   const column = Math.min(Math.max(...labels.map(label => label.length)), LABEL_COLUMN_MAX) + 2;
   const visibleMatches = matches.slice(offset, offset + COMMAND_MENU_VISIBLE_ITEMS);
 

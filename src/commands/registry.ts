@@ -38,8 +38,6 @@ export type {
   CommandSpec,
 } from './types';
 
-// The input menu and executor share this registry. Definitions are assembled
-// explicitly to keep the user-visible order independent of domain grouping.
 export const commandRegistry: readonly CommandSpec[] = [
   modelCommand,
   clearCommand,
@@ -70,52 +68,28 @@ export const commandRegistry: readonly CommandSpec[] = [
   quitCommand,
 ];
 
-// Typed (or menu-composed) command text into its name and arguments:
-// '/login gpt api' → { name: 'login', args: ['gpt', 'api'] }. The one place
-// that splits command text, so the input bar and the secret-menu path can't
-// drift apart in how they parse it. Words are split on any run of
-// whitespace.
 export function parseCommandLine(text: string): { name: string; args: string[] } {
   const words = text.trim().split(/\s+/);
   return { name: words[0].slice(1), args: words.slice(1).filter(Boolean) };
 }
 
-// A command of Sirus's written in a prompt, with the arguments it took.
 export interface PromptCommand {
   name: string;
   args: string[];
-  // `/name args` as typed, and where it sits in the prompt.
   text: string;
   start: number;
   end: number;
 }
 
 export interface PromptParts {
-  // Sirus's commands, in the order they were written.
   commands: PromptCommand[];
-  // What goes to the agents: the prompt without those commands, and with a
-  // vendor command called after its start moved to its front.
   prompt: string;
-  // What was taken out of the text, in order, and the vendor command put
-  // before the rest, so promptContent can make the same cut in a draft's
-  // blocks.
   cuts: { start: number; end: number }[];
   lead: string;
 }
 
-// `/name` at the start of the text or after whitespace, and followed by
-// whitespace or the end, so /tmp/x, and/or and `/usage.` stay prose.
 const COMMAND_WORD = /(?<!\S)\/([^\s/]+)(?=\s|$)/g;
 
-// The one reading of a prompt's commands, wherever they are written. A Sirus
-// command takes the words its grammar reads (CommandSpec.takes) and is
-// applied; the rest is the prompt. Past the prompt's start a command counts
-// only in prose, not in code, quotes or other markdown examples, the places
-// @mentions do not route from either, and a standalone command not at all.
-// Claude Code and Codex read a command only at a prompt's start, so the
-// prompt's first vendor command, written later, is moved there, the rest
-// becoming its arguments: `tidy the parser /simplify` is sent as
-// `/simplify tidy the parser`. Unknown names are prose.
 export function splitPrompt(
   text: string,
   nativeCommands: readonly NativeCommand[],
@@ -133,8 +107,6 @@ export function splitPrompt(
     if (start < scanned || (!leading && !inProse(start))) continue;
     const spec = commandRegistry.find(candidate => candidate.name === match[1]);
     if (!spec) {
-      // Only the prompt's first vendor command is one; one at the start
-      // stays where it is.
       if (!vendorSeen && vendorCommandFor(match[0], nativeCommands)) {
         vendorSeen = true;
         if (!leading) vendor = { start, end: start + match[0].length };
@@ -143,7 +115,6 @@ export function splitPrompt(
     }
     if (spec.standalone && !leading) continue;
     const nameEnd = start + match[0].length;
-    // The words on the command's line, for its grammar to read.
     const line = text.slice(nameEnd).split('\n')[0];
     const words = [...line.matchAll(/\S+/g)].map(word => ({ text: word[0], end: nameEnd + word.index + word[0].length }));
     const taken = spec.takes ? spec.takes(words.map(word => word.text), session) : spec.args ? undefined : 0;
@@ -152,7 +123,6 @@ export function splitPrompt(
     commands.push({ name: spec.name, args, text: text.slice(start, end), start, end });
     scanned = end;
   }
-  // Sirus's commands inside the vendor command's arguments are still Sirus's.
   const cuts = [...commands, ...(vendor ? [vendor] : [])]
     .map(({ start, end }) => ({ start, end }))
     .sort((left, right) => left.start - right.start);
@@ -161,9 +131,6 @@ export function splitPrompt(
   return { ...parts, prompt: block?.type === 'text' ? block.text : '' };
 }
 
-// A draft's blocks with the cut splitPrompt made in their text, the text
-// blocks read as one string: the commands go, each with the spaces after it,
-// and the moved vendor command leads.
 export function promptContent(content: readonly MessageBlock[], parts: Pick<PromptParts, 'cuts' | 'lead'>): MessageBlock[] {
   let offset = 0;
   const blocks = content.flatMap((block): MessageBlock[] => {
@@ -176,13 +143,11 @@ export function promptContent(content: readonly MessageBlock[], parts: Pick<Prom
       if (cut.end <= start || cut.start >= offset) continue;
       text += block.text.slice(from, Math.max(cut.start - start, from));
       from = Math.max(cut.end - start, from);
-      // The spaces after a command go with it, unless it ended a word.
       if (text === '' || /\s$/.test(text)) while (block.text[from] === ' ' || block.text[from] === '\t') from++;
     }
     text += block.text.slice(from);
     return text ? [{ ...block, text }] : [];
   });
-  // A cut at either end of the prompt leaves the space before or after it.
   const texts = blocks.flatMap((block, index) => block.type === 'text' ? [index] : []);
   const trimText = (index: number | undefined, trim: (text: string) => string) => {
     const block = index === undefined ? undefined : blocks[index];
@@ -198,20 +163,13 @@ export function promptContent(content: readonly MessageBlock[], parts: Pick<Prom
     : [{ type: 'text', text: parts.lead }, ...trimmed];
 }
 
-// One line of the `/` menu: a Sirus command, or one of the vendors' own
-// commands, tagged with the vendor.
 export interface CommandMatch {
   name: string;
   args?: string;
   description: string;
-  // The vendor's name as typed, for the tag: "(claude)", "(codex)".
   vendor?: string;
 }
 
-// The name `/name` reaches each vendor command by: its own, unless a Sirus
-// command or an earlier vendor's command has it, in which case the vendor's
-// prefix, `/claude:agents` or `/codex:status`. The session lists the vendor
-// of the default participant first, so its commands keep their bare names.
 export function vendorCommandNames(commands: readonly NativeCommand[]): { name: string; command: NativeCommand }[] {
   const taken = new Set(commandRegistry.map(spec => spec.name));
   return commands.flatMap(command => {
@@ -223,9 +181,6 @@ export function vendorCommandNames(commands: readonly NativeCommand[]): { name: 
   });
 }
 
-// A vendor command the text calls, as `/name` or `/vendor:name`, with what
-// follows it, and whether it only reports and runs aside; null for any
-// other text. A prefixed name reaches any of that vendor's commands.
 export function vendorCommandFor(text: string, commands: readonly NativeCommand[]): {
   command: NativeCommand;
   vendor?: Vendor;
@@ -248,53 +203,36 @@ export function vendorCommandFor(text: string, commands: readonly NativeCommand[
   };
 }
 
-// Text that calls one of those commands: sent to the agent as a prompt, or
-// run aside, rather than run here.
 export function isNativeCommand(text: string, commands: readonly NativeCommand[]): boolean {
   return vendorCommandFor(text, commands) !== null;
 }
 
-// Text Sirus runs as one of its own commands: a `/name` line, as the queue
-// tells one from a message (a path such as /usr/bin is a message), unless it
-// calls a vendor command. The terminal's input bar and the phone's menus
-// (`remote/menus.ts`) both go by this one test, to offer no @mentions in it.
 export function isSirusCommand(text: string, nativeCommands: readonly NativeCommand[]): boolean {
   return isCommandLine(text) && !isNativeCommand(text, nativeCommands);
 }
 
-// The vendors' own commands that go to an agent whatever it is doing, as
-// Sirus's that wait for nothing do.
 const IMMEDIATE_VENDOR_COMMANDS = new Set(['effort', 'fast']);
 
-// What a command waits for before it runs (`CommandSpec.waitsFor`).
 export function commandScope(name: string): TaskScope {
   const spec = commandRegistry.find(candidate => candidate.name === name);
   return spec ? spec.waitsFor ?? 'agent' : IMMEDIATE_VENDOR_COMMANDS.has(name) ? 'nothing' : 'agent';
 }
 
-// A command line that runs whatever the agents are doing.
 export function isImmediateCommand(text: string): boolean {
   const name = /^\/(\S+)/.exec(text)?.[1];
   return name !== undefined && commandScope(name) === 'nothing';
 }
 
-// The `/name` being typed where the cursor is: at the start of the draft or
-// after whitespace, as splitPrompt reads a command, and running up to the
-// cursor. Null anywhere else.
 export function commandTokenAt(input: string, cursor: number = input.length): { start: number; end: number; typed: string } | null {
   if (/\S/.test(input[cursor] ?? ' ')) return null;
   const match = /(?<!\S)\/([^\s/]*)$/.exec(input.slice(0, cursor));
   return match ? { start: match.index, end: cursor, typed: match[1] } : null;
 }
 
-// Prefix matches while a command name is being typed ('/' alone matches
-// everything); none once args have begun or the text isn't a command at all.
-// Sirus's commands come first, then the vendors'.
 export function matchCommands(input: string, commands: readonly NativeCommand[] = [], cursor: number = input.length): CommandMatch[] {
   const token = commandTokenAt(input, cursor);
   if (!token) return [];
   const typed = token.typed;
-  // Past the start of a prompt a standalone command is prose.
   const offered = token.start === 0 ? commandRegistry : commandRegistry.filter(spec => !spec.standalone);
   return [
     ...offered.filter(spec => spec.name.startsWith(typed)),
@@ -327,8 +265,6 @@ export function executeCommand(
 ): CommandResult {
   const spec = commandRegistry.find(spec => spec.name === command);
   if (!spec) throw new Error(`Unknown command: /${command}`);
-  // A command that declares no arguments takes none, so `/clear now` is a
-  // mistake to point out rather than a /clear.
   if (!spec.args && args.length > 0) throw new Error(`Usage: ${commandUsage(spec)}`);
   return spec.run(args, context);
 }

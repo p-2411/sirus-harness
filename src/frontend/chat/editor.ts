@@ -1,6 +1,3 @@
-// The text the input bar and the prompts collect: a string, a cursor, the
-// edits that move through them, and which keys are typing at all. Nothing
-// here draws.
 import type { Key } from 'ink';
 import stringWidth from 'string-width';
 import { isMouseInput } from '../interaction/mouse';
@@ -27,17 +24,11 @@ export function createInputHistory(): InputHistory {
   return { undo: [], killed: '', killing: false };
 }
 
-// Ghostty and other Kitty-compatible terminals answer Ink's startup query
-// with CSI ? flags u. Ink can also deliver that reply to useInput, with ESC
-// stripped. It is terminal state, not text or a key; paste uses its own path.
+// Kitty-protocol terminals reply to Ink's startup query with CSI ? <flags> u (ESC stripped).
 export function isKeyboardProtocolReport(input: string): boolean {
   return /^(?:\x1b)?\[\?\d+u$/.test(input);
 }
 
-// What the terminal sends the app that no one typed: a keyboard-protocol
-// report, the release of a key, the mouse and the window gaining or losing
-// focus. Every place that reads keys as typing skips them first; one that
-// reads the mouse wheel looks for it before.
 export function isTerminalReport(input: string, key: Key): boolean {
   return isKeyboardProtocolReport(input) || key.eventType === 'release' || isMouseInput(input) || isFocusInput(input);
 }
@@ -54,8 +45,7 @@ interface InputKey {
   delete?: boolean;
 }
 
-// Ink versions differ on DEL. Its raw byte means backspace; CSI 3~ means
-// forward delete. Current Ink also distinguishes these in the key flags.
+// Older Ink reports DEL (0x7f) as key.delete instead of key.backspace.
 export function inputEditForKey(input: string, key: InputKey, raw?: string): InputEdit | null {
   if (input === '\u001f' || (key.ctrl && (input === '_' || input === '/'))) return { type: 'undo' };
   const backspace = key.backspace || (key.delete && (raw === '\u007f' || raw === '\u001b\u007f'));
@@ -91,12 +81,10 @@ export function inputEditForKey(input: string, key: InputKey, raw?: string): Inp
   return null;
 }
 
-// Pasted text and typed text alike: one newline per line break.
 export function normalizeNewlines(text: string): string {
   return text.replace(/\r\n?/g, '\n');
 }
 
-// Readline word movement skips punctuation; Ctrl+W uses whitespace instead.
 function wordLeft(text: string, cursor: number): number {
   const before = text.slice(0, cursor);
   return before.replace(/[\p{L}\p{N}_]*[^\p{L}\p{N}_]*$/u, '').length;
@@ -107,12 +95,8 @@ function wordRight(text: string, cursor: number): number {
   return cursor + (word?.[0].length ?? 0);
 }
 
-// A character is what the user sees as one: an emoji with its skin tone, a
-// flag, a family joined by ZWJs, each several code points. The cursor steps
-// over it and backspace takes it whole.
 const graphemes = new Intl.Segmenter();
 
-// How many characters the text shows, which is how many dots a secret gets.
 export function characterCount(text: string): number {
   return [...graphemes.segment(text)].length;
 }
@@ -128,8 +112,6 @@ function nextCharacter(text: string, cursor: number): number {
   return index + segment.length;
 }
 
-// The cursor one line up or down, keeping its character column where the
-// line allows.
 function lineMove(text: string, cursor: number, delta: -1 | 1): number {
   const lineStart = cursor === 0 ? 0 : text.lastIndexOf('\n', cursor - 1) + 1;
   const column = characterCount(text.slice(lineStart, cursor));
@@ -161,8 +143,6 @@ export function onLastLine(state: InputState): boolean {
   return !state.text.slice(state.cursor).includes('\n');
 }
 
-// Backspace for the prompts that take one value and keep no cursor of
-// their own: the last character goes, whole.
 export function backspaceAtEnd(text: string): string {
   return applyInputEdit({ text, cursor: text.length }, { type: 'backspace' }).text;
 }
@@ -183,8 +163,6 @@ export function applyInputEdit(state: InputState, edit: InputEdit, history?: Inp
   let backwardKill = false;
   switch (edit.type) {
     case 'insert': {
-      // Preserve pasted line breaks and tabs, but never send terminal control
-      // bytes (including Ctrl+_) to the agent as part of the prompt.
       const text = normalizeNewlines(edit.text).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, '');
       next = { text: before + text + after, cursor: cursor + text.length };
       break;
@@ -269,7 +247,6 @@ export interface DraftCell {
   chip: boolean;
 }
 
-// Rendering and vertical movement share exactly the same terminal columns.
 export function draftRows(text: string, width: number, label: (character: string) => string | undefined = () => undefined): DraftCell[][] {
   const rows: DraftCell[][] = [[]];
   const columns = Math.max(1, width);
@@ -309,14 +286,10 @@ export function moveDraftRow(state: InputState, rows: DraftCell[][], delta: -1 |
   return { ...state, cursor };
 }
 
-// Input no prompt acts on: a mouse or window-focus report, which is not
-// typing, and option+↑/↓, which switches session from the sidebar in every
-// input mode.
 export function isForeignInput(input: string, key: Key): boolean {
   return isMouseInput(input) || isFocusInput(input) || (key.meta && (key.upArrow || key.downArrow));
 }
 
-// A key that types its text rather than editing, moving or answering.
 export function isTypedText(key: Key): boolean {
   return !key.ctrl && !key.meta && !key.escape && !key.tab && !key.return
     && !key.backspace && !key.delete

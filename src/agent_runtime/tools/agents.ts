@@ -8,22 +8,11 @@ import { agentDefinitions } from './subagents/definitions';
 import { TOOL_WAIT_LIMIT_MS } from './subagents';
 import type { SpawnOptions, SubagentHost, Tool, ToolContext } from './types';
 
-// Delegation: starting, watching, steering and stopping subagents. Only a
-// participant with a subagent host can use these, which is why the server
-// hides them from a worker — a subagent cannot spawn a subagent of its own.
-
 function host(ctx: ToolContext, toolName: string): SubagentHost {
   if (!ctx.subagents) throw new Error(`${toolName} needs the calling agent`);
   return ctx.subagents;
 }
 
-// Computed when tools/list is served, which a runtime asks for once, when it
-// starts: one started later sees new vendor models and project agent
-// definitions without restarting Sirus. One already running keeps the text it
-// read, and the call itself checks the model, naming the runnable ones when
-// it refuses.
-// Only models the user can run are offered: a vendor they are not signed in
-// to lists none, and a worker on one of its models could only fail.
 export function spawnDescription(directory: string): string {
   const lines = VENDORS.flatMap(vendor => [
     `${VENDOR_INFO[vendor].displayName}:`,
@@ -88,8 +77,6 @@ export const agentTools: Tool[] = [
       context: { type: 'string', enum: WORKER_CONTEXTS, default: 'fresh', description: 'Owner carries your conversation. A cross-vendor choice starts fresh with your record as context.' },
     },
     audience: { subagent: false },
-    // "Start subagent scout: review the loader", or without a name,
-    // "Start subagent: review the loader".
     label: args => {
       const name = labelText(args, 'name');
       const task = labelText(args, 'description', 'prompt');
@@ -140,7 +127,6 @@ export const agentTools: Tool[] = [
       if (!Array.isArray(args.ids) || !args.ids.length || args.ids.some(id => typeof id !== 'string' || !id.trim())) {
         throw new TypeError('WaitAgent requires a nonempty array of ids or names');
       }
-      // A longer wait is cut to the limit rather than refused.
       const timeout = args.timeoutMs ?? 30000;
       if (typeof timeout !== 'number' || !Number.isInteger(timeout) || timeout < 0) {
         throw new TypeError('timeoutMs must be a non-negative integer');

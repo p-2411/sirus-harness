@@ -22,10 +22,7 @@ export interface SubagentSpawnOptions extends SpawnOptions {
 const WORKER_IDLE_MS = 15 * 60_000;
 const IDLE_CHECK_MS = 30_000;
 
-// What each working run is still doing, so cancelling one can wait for it to
-// wind down. A run leaves it as it ends, and its status says so from then on.
 const completions = new Map<string, Promise<void>>();
-// Messages to the same worker are ordered, including two simultaneous resumes.
 const messages = new Map<string, Promise<unknown>>();
 const interrupted = new Set<string>();
 
@@ -112,10 +109,6 @@ export async function waitSubagents(runs: SubagentRun[], timeoutMs: number, sign
   }
 }
 
-// The owner of a foreground run waits for it in its SpawnAgent call. A wait
-// that ends first, cancelled with the owner's turn or out of time, leaves the
-// run working as a background one, so its report still reaches the owner when
-// it ends rather than going to a call nobody is waiting on.
 export async function awaitForeground(run: SubagentRun, owner: SessionAgent, timeoutMs: number, signal?: AbortSignal): Promise<void> {
   let delivered = false;
   try {
@@ -127,9 +120,6 @@ export async function awaitForeground(run: SubagentRun, owner: SessionAgent, tim
   }
 }
 
-// A foreground call that will not deliver its result must hand ownership of
-// the report to the normal background path. The status tells whether that
-// path will run on completion or needs to be invoked now.
 export function releaseForegroundResult(run: SubagentRun, owner: SessionAgent): void {
   if (run.runInBackground) return;
   run.runInBackground = true;
@@ -154,8 +144,6 @@ export async function messageSubagent(run: SubagentRun, owner: SessionAgent, tex
         touchSubagent(run);
         return { id: run.id, name: run.name, status: run.status, delivered: text };
       } catch (error) {
-        // A completion can race steering. Only resume after the old turn has
-        // ended; an actual steering failure on a live turn belongs to the caller.
         if (run.worker?.busy) throw error;
       }
     }
@@ -177,8 +165,6 @@ export async function messageSubagent(run: SubagentRun, owner: SessionAgent, tex
     }
     if (!run.worker) {
       run.worker = owner.createSubagent(run.id, run.model, run.thinkingLevel, run.directory, run.definition);
-      // The record kept the spelling the run started under; the worker reads
-      // it as the vendors list it now, and the record follows.
       run.model = run.worker.model;
       if (run.nativeSession) run.worker.restoreNativeSession(run.nativeSession);
       for (const entry of run.transcript) run.worker.transcript.append(entry);
@@ -236,7 +222,6 @@ async function execute(run: SubagentRun, owner: SessionAgent, turn: { text: stri
     status = isAbortError(error) ? 'cancelled' : 'failed';
   } finally {
     clearInterval(watchdog);
-    // Before an unchanged worktree's removal resets the runtime and its gauge.
     run.tokens = worker.context?.tokens;
     run.changes = summarizeChanges(run.transcript.flatMap(entry => entry.content), run.directory);
     if (run.branch && run.startHead) {

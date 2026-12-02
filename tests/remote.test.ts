@@ -5,12 +5,6 @@ import { remoteAddress, stopRemoteControl, syncRemoteSessions, toggleRemote } fr
 import { SavedSession } from '../src/persistence/sessions';
 import { bindScriptedRuntime, unbindRuntime } from './support/runtime';
 
-// The phone's side of remote control, over the loopback listener the smoke
-// runs and the simulator use: what it sends reaches the session the way
-// typing it into that agent's conversation in the terminal does, whether or
-// not a terminal shows the session, and the session carries it through
-// whether or not the phone stays.
-
 const model = 'test-remote-model';
 const peerModel = 'test-remote-peer-model';
 
@@ -22,8 +16,6 @@ async function until(condition: () => boolean, what: string, timeoutMs = 2_000):
   throw new Error(`Timed out waiting for ${what}`);
 }
 
-// Whether a promise has settled by the time everything already on its way
-// has run: a reply that waits on a turn has not.
 async function settledSoon<T>(promise: Promise<T>): Promise<boolean> {
   let settled = false;
   promise.then(() => { settled = true; }, () => { settled = true; });
@@ -33,7 +25,6 @@ async function settledSoon<T>(promise: Promise<T>): Promise<boolean> {
 
 type Frame = Record<string, unknown>;
 
-// A phone: one WebSocket, requests answered by id, and every frame kept.
 class Phone {
   readonly frames: Frame[] = [];
   private readonly socket: WebSocket;
@@ -191,8 +182,6 @@ describe('the phone', () => {
     }
   });
 
-  // No window has to hold a session for the phone to reach it: the window
-  // serving the phone opens it when the phone does.
   test('a session with /rc on that no window holds is listed, and opened on the spot when the phone opens it', async () => {
     bindScriptedRuntime(model, (_input, emit) => { emit({ type: 'text', text: 'Heard it' }); });
     const snapshot = new Session({ id: 'left-serving', name: 'Left serving', model, remote: true,
@@ -204,7 +193,6 @@ describe('the phone', () => {
         opened.push(id);
         const session = Session.fromSnapshot(snapshot);
         sessions.push(session);
-        // The window holds it from now on, as any session it opens.
         syncRemoteSessions(sessions, () => {}, { listed: [], open: unheld.open });
         return session;
       },
@@ -222,8 +210,6 @@ describe('the phone', () => {
     expect(opened).toEqual(['left-serving']);
   });
 
-  // Nothing runs in a session no window holds, so the phone's Stop has
-  // nothing to stop there, and opens nothing.
   test('Stop on a session with /rc on that no window holds opens nothing', async () => {
     const snapshot = new Session({ id: 'left-idle', name: 'Left idle', model, remote: true }).toSnapshot();
     const opened: string[] = [];
@@ -234,16 +220,12 @@ describe('the phone', () => {
     expect(opened).toEqual([]);
   });
 
-  // While remote control cannot listen, each time the window hands over what
-  // it serves it tries again, and a failure that has not changed is not said
-  // again over whatever was said since. Here every port it may use is taken.
   test('says once that remote control is not listening while the failure stays the same', async () => {
     const taken: ReturnType<typeof Bun.serve>[] = [];
     for (let port = 47470; port <= 47479; port++) {
       try {
         taken.push(Bun.serve({ hostname: '127.0.0.1', port, fetch: () => new Response('') }));
       } catch {
-        // Something has it already.
       }
     }
     const snapshot = new Session({ id: 'left-offline', name: 'Left offline', model, remote: true }).toSnapshot();
@@ -253,7 +235,6 @@ describe('the phone', () => {
       syncRemoteSessions([], text => reports.push(text), unheld);
       await until(() => reports.length === 1, 'the failure to be said');
       expect(reports[0]).toContain('No free port');
-      // Trying again fails without waiting on anything.
       syncRemoteSessions([], text => reports.push(text), unheld);
       await new Promise(resolve => setImmediate(resolve));
       expect(remoteAddress()).toBeNull();
@@ -272,10 +253,8 @@ describe('the phone', () => {
     await until(() => pendingQuestions(session.getId()).length === 1, 'the picker to be asked');
     const [picker] = pendingQuestions(session.getId());
     expect(picker.requester).toEqual({ participant: 'sirus' });
-    // The phone is shown it among the session's requests.
     await until(() => connected.frames.some(frame => frame.type === 'view'
       && (frame.requests as { id: string }[]).some(request => request.id === picker.id)), 'the phone to be shown the picker');
-    // The terminal answers it: the chosen item runs.
     const [field] = picker.fields;
     const ask = field.kind === 'choice' ? field.options.find(option => option.label.toLowerCase().startsWith('ask')) : undefined;
     expect(ask).toBeDefined();

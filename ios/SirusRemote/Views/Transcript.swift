@@ -1,10 +1,5 @@
 import SwiftUI
 
-// The rows, kept to the bottom while the reader is at the bottom and left
-// alone once they scroll up to read. Rows are replaced in place as they
-// stream, so nothing above the reader moves. They use the full width; the
-// sidebar's rail floats over them. The rows are read here rather than by
-// the conversation, so a streaming row redraws the transcript alone.
 struct Transcript: View {
     let client: RemoteClient
     let sessionId: String
@@ -23,8 +18,6 @@ struct Transcript: View {
     }
 
     var body: some View {
-        // Until this conversation's first view arrives, the rows are none
-        // yet or another conversation's, so neither is shown.
         let ready = client.shows(sessionId, participant)
         let rows = ready ? client.rows : []
         ScrollView {
@@ -46,10 +39,6 @@ struct Transcript: View {
             Metrics(content: geometry.contentSize.height, container: geometry.containerSize.height,
                     belowView: geometry.contentSize.height - geometry.visibleRect.maxY)
         } action: { old, new in
-            // Growth follows the reader only if they were at the bottom;
-            // a scroll of their own decides whether they still are. The
-            // follow doesn't animate: rows stream in many small steps, and
-            // an animation for each would lag behind and pile up.
             if new.content != old.content || new.container != old.container {
                 if pinned { position.scrollTo(edge: .bottom) }
             } else {
@@ -78,7 +67,6 @@ struct Transcript: View {
             if !pinned {
                 Button {
                     pinned = true
-                    // Eased, never springing, so it can't overshoot the end.
                     withAnimation(Motion.settle) { position.scrollTo(edge: .bottom) }
                 } label: {
                     Image(systemName: "arrow.down")
@@ -96,17 +84,13 @@ struct Transcript: View {
             }
         }
         .animation(motion.snap, value: pinned)
-        // Agents write links, and a sirus: one would ask to move the app to
-        // another Mac; one in a conversation is never the user's own.
+        // Block sirus:// links in agent output to prevent host-switch spoofing.
         .environment(\.openURL, OpenURLAction { url in
             url.scheme == "sirus" ? .discarded : .systemAction
         })
     }
 }
 
-// One row. The speaker's name heads a run of rows from them, as the TUI
-// heads a message; tool calls under it are single quiet lines that open to
-// their detail.
 struct RowView: View, Equatable {
     let row: Row
     let previous: Row?
@@ -131,8 +115,6 @@ struct RowView: View, Equatable {
             if labelled { label }
             switch row.kind {
             case .user:
-                // What the user sent, on a quiet bubble, so a right-aligned
-                // paragraph reads as one message rather than loose lines.
                 Blocks(blocks: row.blocks, names: names, color: Palette.white)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
@@ -171,8 +153,6 @@ struct RowView: View, Equatable {
     }
 }
 
-// "● Edit src/app.ts", the dot in the colour of how the call went, and how it
-// ended when it did not end well. A tap opens the call's short detail.
 private struct ToolLine: View {
     let tool: Tool
     let names: Set<String>
@@ -180,7 +160,6 @@ private struct ToolLine: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // A tap opens the detail, or with none, the whole of a long title.
             Button {
                 withAnimation(Motion.settle) { open.toggle() }
             } label: {
@@ -191,7 +170,6 @@ private struct ToolLine: View {
                         .foregroundStyle(tool.state == .running ? Palette.text : Palette.muted)
                         .lineLimit(open ? nil : 2)
                         .multilineTextAlignment(.leading)
-                    // How it ended stays in view however long the title.
                     if let ending {
                         Text("· \(ending)").foregroundStyle(endingColor).fixedSize()
                     }
@@ -216,8 +194,6 @@ private struct ToolLine: View {
         }
     }
 
-    // As the TUI colours a call: quiet while it runs, green once done, red
-    // when it failed or was declined, muted when stopped.
     private var dot: Color {
         switch tool.state {
         case .running, .other: Palette.subtle
@@ -239,8 +215,6 @@ private struct ToolLine: View {
     private var endingColor: Color { tool.state == .cancelled ? Palette.subtle : Palette.red }
 }
 
-// The runtime folded its conversation here: a rule, and on a tap the summary
-// that is all the agent now knows of what came before.
 private struct Compaction: View {
     let blocks: [Block]
     let names: Set<String>
@@ -281,13 +255,11 @@ struct Blocks: View {
     }
 }
 
-// One markdown block as Sirus split it. Only inline markdown is parsed here.
 struct BlockView: View {
     let block: Block
     let names: Set<String>
     let color: Color
     var compact = false
-    // Prose follows Dynamic Type; compact detail and chrome stay put.
     @ScaledMetric(relativeTo: .body) private var prose: CGFloat = 16
 
     var body: some View {
@@ -344,15 +316,12 @@ struct BlockView: View {
         }
     }
 
-    // Inline markdown, with code spans in platinum and `@name` tinted when
-    // the name is a participant's.
     private func inline(_ source: String) -> AttributedString {
         var text = (try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(source)
         for run in Array(text.runs).reversed() where run.inlinePresentationIntent?.contains(.code) == true {
             let code = String(text[run.range].characters)
-            // A span longer than a line would then break between any two
-            // letters; it is left free to break at its own separators.
+            // Insert word-joiners only on short code spans so long paths still break at separators.
             guard code.count <= 30 else { continue }
             var protected = ""
             for index in code.indices {
@@ -395,10 +364,6 @@ struct BlockView: View {
     }
 }
 
-// Code as a block of mono, scrolling sideways rather than wrapping. A diff's
-// added and removed lines take the TUI's green and red. Outside a tool's
-// detail, the block names its language and has a copy button, since
-// selecting a long block by hand is fiddly on a phone.
 private struct Code: View {
     let text: String
     let language: String?
@@ -422,8 +387,6 @@ private struct Code: View {
                         }
                         .font(.mono(10))
                         .foregroundStyle(copied ? Palette.platinum : Palette.subtle)
-                        // The copy mark turns into a tick and back, rather
-                        // than swapping at once.
                         .animation(Motion.fade, value: copied)
                         .padding(.leading, 16)
                         .frame(minHeight: 28)

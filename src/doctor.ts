@@ -21,8 +21,6 @@ type CommandResult = { code: number; stdout: string; stderr: string };
 export type DoctorRunner = (command: string, args: string[], env: NodeJS.ProcessEnv, directory: string, signal?: AbortSignal) => Promise<CommandResult>;
 
 const runCommand: DoctorRunner = (command, args, env, cwd, signal) => new Promise(resolve => {
-  // Bound both the time and output of a broken installation. Login output is
-  // parsed below, never copied into the report: it may contain credentials.
   execFile(command, args, { env, cwd, signal, timeout: 15_000, maxBuffer: 64 * 1024 }, (error, stdout, stderr) => {
     resolve({ code: error ? typeof error.code === 'number' ? error.code : -1 : 0, stdout, stderr });
   });
@@ -55,7 +53,6 @@ function checkDataDirectory(): DoctorCheck {
   }
 }
 
-// Which Claude Code Sirus runs and why, beside the release it reported.
 function claudeCodeDetail(version: string, code: ClaudeCode): string {
   const home = os.homedir();
   const shown = (file: string) => file.startsWith(home + path.sep) ? `~${file.slice(home.length)}` : file;
@@ -84,7 +81,6 @@ export async function runDoctor(directory = process.cwd(), signal?: AbortSignal,
     const profiles = sources.filter(source => source.kind === 'subscription');
     const checks: DoctorCheck[] = [];
     if (sources.some(source => source.kind === 'api')) checks.push({ name: `${info.displayName} API`, status: 'ok', detail: 'key configured (validity not checked)' });
-    // Also diagnose a vendor login the user has not yet selected in /login.
     for (const source of profiles.length ? profiles : [{ profile: 'default' }]) {
       const env = { ...process.env };
       for (const key of info.scrubEnv) delete env[key];
@@ -114,11 +110,8 @@ export async function runDoctor(directory = process.cwd(), signal?: AbortSignal,
     }
     return checks;
   };
-  // With no Claude Code to be found, the checks below say so by failing to run one.
   const claudeCode = await resolveClaudeCode().catch(() => null);
   const claude = claudeCode?.path ?? 'claude';
-  // Without the pinned binary, whatever `codex` is on PATH, as the account
-  // requests run it.
   const codex = codexBinaryPath() ?? 'codex';
   const [bun, claudeVersion, codexVersion, claudeLogin, codexLogin, git] = await Promise.all([
     version('Bun', process.execPath), version('Claude Code', claude), version('Codex', codex),

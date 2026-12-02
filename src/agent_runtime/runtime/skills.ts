@@ -5,10 +5,6 @@ import path from 'path';
 import { dataDirectory } from '../../dataDirectory';
 import { VENDOR_INFO } from '../providers/catalog';
 
-// The vendors still load their own skills. These wrappers add only what the
-// other vendor has and this one does not, without touching either home or
-// bringing a plugin's hooks or MCP servers across with its skills.
-
 interface Skill {
   name: string;
   folder: string;
@@ -71,7 +67,6 @@ function canonical(file: string): string {
   }
 }
 
-// Read the parent's homes, before a credential gives the child a profile.
 function userHome(): string {
   return process.env.HOME || os.homedir();
 }
@@ -127,7 +122,6 @@ function readSkill(folder: string): Skill | null {
   }
 }
 
-// Follow skill links, but not cycles or a skill's supporting directories.
 function skillsIn(folder: string, seen = new Set<string>()): Skill[] {
   const resolved = canonical(folder);
   if (seen.has(resolved)) return [];
@@ -177,8 +171,6 @@ function claudeInventory(directory: string, includeSynced: boolean): Inventory {
 
 function codexConfig(directory: string): Fields {
   const config = readFields(path.join(homes().codex, 'config.toml'));
-  // Codex reads project plugin settings, but skill enablement comes only
-  // from the user's config (and the session's explicit overrides).
   for (const dir of projects(directory).reverse()) {
     const project = readFields(path.join(dir, '.codex', 'config.toml'));
     const plugins = fields(config.plugins);
@@ -243,8 +235,6 @@ function codexInventory(directory: string, includeSystem = false): Inventory {
   return { skills, plugins };
 }
 
-// A separate credential home loses these native skills. Keep the user's
-// disabled entries out of the links there as well as out of the bridge.
 export function codexPersonalSkills(directory: string): Map<string, string> {
   const root = path.join(homes().codex, 'skills');
   const config = codexConfig(directory);
@@ -277,9 +267,6 @@ function sharedGroups(source: Inventory, target: Inventory, forCodex: boolean): 
   ].filter(group => group.skills.length > 0);
 }
 
-// The inventory determines the directory. Old sessions keep their own links;
-// a changed inventory gets a new directory, so concurrent launches never
-// remove or rewrite one another's skills.
 function writeBridge(groups: SharedGroup[], forCodex: boolean): string | null {
   if (!groups.length) return null;
   const digest = crypto.createHash('sha256').update(JSON.stringify({ forCodex, groups })).digest('hex').slice(0, 24);
@@ -299,8 +286,6 @@ function writeBridge(groups: SharedGroup[], forCodex: boolean): string | null {
         writeFileSync(path.join(plugin, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: group.name ?? 'codex' }));
       }
       for (const [skillIndex, skill] of group.skills.entries()) {
-        // The source folder's basename is the native fallback when there is
-        // no frontmatter name. An index only separates equal folder names.
         const basename = path.basename(skill.folder);
         const link = path.join(skills, existsSync(path.join(skills, basename)) ? `${skillIndex}-${basename}` : basename);
         symlinkSync(path.resolve(skill.folder), link, LINK_TYPE);
@@ -321,7 +306,6 @@ export function claudeSkillPlugins(directory: string): { type: 'local'; path: st
     const bridge = writeBridge(groups, false);
     return bridge ? children(bridge).map(name => ({ type: 'local', path: path.join(bridge, name), skipMcpDiscovery: true })) : [];
   } catch {
-    // An unreadable skill or a read-only data directory must not stop a turn.
     return [];
   }
 }
@@ -330,9 +314,7 @@ export function codexSkillDirectories(directory: string): string[] {
   try {
     const groups = sharedGroups(claudeInventory(directory, false), codexInventory(directory, true), true);
     const bridge = writeBridge(groups, true);
-    // The adapter grants this root workspace writes. Codex protects .agents
-    // beneath each such root, and resolves links before sandboxing writes,
-    // so this does not grant writes to the user's real skill folders.
+    // Codex protects .agents under additionalDirectories and resolves symlinks before sandboxing writes.
     return bridge ? [bridge] : [];
   } catch {
     return [];

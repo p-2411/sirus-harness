@@ -44,8 +44,6 @@ type CompactionStatus,
   type VendorMode,
 } from './runtime';
 
-// A prompt response's usage as the transcript keeps it, with the turn's share
-// of the session's cost when the vendor reports one.
 function turnUsage(usage: Usage, cost: number | null): TurnUsage {
   return {
     inputTokens: usage.inputTokens,
@@ -58,52 +56,19 @@ function turnUsage(usage: Usage, cost: number | null): TurnUsage {
   };
 }
 
-
-
-// The ACP client: one adapter process on stdio, holding the session it was
-// started for and every session forked from it. This is the only code that
-// speaks the wire protocol; what it hands out is the runtime contract in
-// `./runtime`, one `Runtime` object per session.
-//
-// A fork is a second session in the same process, so nothing here can assume
-// an update belongs to the session that started the process. Every
-// `session/update` and `session/request_permission` names its session, and
-// the connection routes by that name to the session's own reducer state,
-// turn and callbacks. Everything the process owns — the child, the
-// connection, the loss that ends them both — stays shared.
-
 const STDERR_TAIL_LINES = 20;
 const KILL_GRACE_MS = 2_000;
-// How long a cancelled prompt may go unanswered before its session is taken
-// as stuck. The adapter normally answers within a second or two.
 const CANCEL_GRACE_MS = 30_000;
 
-// Sirus advertises compaction, notices, async tasks and form elicitation: no fs,
-// terminal, plan or subagents, so the agents run their tools on disk
-// themselves and nothing pulls execution back into this process. Forms are
-// how both adapters put a question to the user; codex-acp still sends its
-// tool approvals as permission requests either way.
-//
-// The `jetbrains.air` object is what asks claude-agent-acp for async task
-// updates, and it also makes the adapter treat Sirus as the JetBrains AIR
-// client and send the AIR shape of the rest: an approval request without the
-// call's diff, plan or command, session modes and question fields tagged under
-// `jetbrains.air` and not at all otherwise. Nothing here reads those tags; see
-// `permission()`, `Launch.modes` and `otherFieldOf`.
+// jetbrains.air opts into claude-agent-acp asyncTask updates.
 const CLIENT_CAPABILITIES: ClientCapabilities = {
   session: { compaction: {}, notices: {} },
   elicitation: { form: {} },
   _meta: { jetbrains: { air: { version: 1, capabilities: ['asyncTasks'] } } },
 };
 
-// The select option each adapter exposes for its reasoning depth.
 const EFFORT_OPTION_IDS: Record<Vendor, string> = { claude: 'effort', gpt: 'reasoning_effort' };
 
-// The steering extension both adapters implement, and what they answer with.
-// `injected` is the only outcome Sirus wants: the text reached the turn in
-// flight. The `promptRequired` opt-in makes an adapter that finds no turn
-// hand the text back instead of starting a detached turn nobody asked for,
-// which would stream into a session the caller thinks is idle.
 const STEERING_METHOD = '_session/steering';
 const STEERING_IDLE_BEHAVIOR = { steering: { idleBehavior: 'promptRequired' } };
 
@@ -119,9 +84,6 @@ function selectOption(options: readonly SessionConfigOption[], id: string): Sele
   return option?.type === 'select' ? option : null;
 }
 
-// The models the vendor offers, from its model option: the value is what
-// Sirus names the model by. `default` is left out: it names whatever the
-// vendor recommends, and Sirus's own `default` means something else.
 function listedModelsIn(options: readonly SessionConfigOption[]): ListedModel[] {
   const option = selectOption(options, 'model');
   if (!option) return [];
@@ -131,19 +93,12 @@ function listedModelsIn(options: readonly SessionConfigOption[]): ListedModel[] 
     .map(choice => ({ id: choice.value, description: vendorWords(choice) }));
 }
 
-// A model in the vendor's words: its name for the model, where the name says
-// something the id does not, then what it says the model is for. An alias
-// such as `sonnet` says which release it is only in the name ("Sonnet 5.5"),
-// which Claude Code sends apart from the description for a signed-in account
-// and at the head of it without one; codex-acp's name is its id again ("6
-// Luna" for `gpt-6-luna`).
 function vendorWords(choice: { value: string; name: string; description?: string | null }): string {
   const description = choice.description ?? '';
   if (!namesMoreThanId(choice.name, choice.value) || description.startsWith(choice.name)) return description;
   return description ? `${choice.name} · ${description}` : choice.name;
 }
 
-// Whether a name has a word its id lacks, whatever the case and separators.
 function namesMoreThanId(name: string, id: string): boolean {
   const words = (text: string) => text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   const idWords = new Set(words(id));
@@ -154,9 +109,6 @@ function selectValues(option: SelectOption): string[] {
   return option.options.flatMap(item => ('options' in item ? item.options : [item]).map(choice => choice.value));
 }
 
-// The Agent SDK message claude-agent-acp forwards when a session asks for
-// it (`emitRawSDKMessages` in the launch spec). Only the init frame is asked
-// for, and only its MCP servers are read.
 const SDK_MESSAGE_METHOD = '_claude/sdkMessage';
 
 function mcpServersIn(message: unknown): { name: string; status: string }[] | null {
@@ -168,16 +120,12 @@ function mcpServersIn(message: unknown): { name: string; status: string }[] | nu
   });
 }
 
-// The Agent call a vendor's subagent request came from, as Claude tags it.
 function parentToolUseIdOf(value: unknown): string | null {
   const meta = (value as { _meta?: { claudeCode?: { parentToolUseId?: unknown } } } | null | undefined)?._meta;
   const id = meta?.claudeCode?.parentToolUseId;
   return typeof id === 'string' ? id : null;
 }
 
-// The session a vendor opened for one of its own subagents, when the update
-// announces one. Both adapters send this only to a client that advertises
-// subagent sessions; it is not in the protocol's own list of updates.
 function announcedSubagent(update: SessionUpdate): string | null {
   const announcement = update as { sessionUpdate: string; subagentSessionId?: unknown };
   return announcement.sessionUpdate === 'subagent_spawned' && typeof announcement.subagentSessionId === 'string'
@@ -189,9 +137,6 @@ function textOf(blocks: readonly ContentBlock[]): string {
   return blocks.filter(block => block.type === 'text').map(block => block.text).join('');
 }
 
-// The updates that make up a turn's reply: text, thoughts, tool calls, the
-// plan and compaction. The rest describe the session and may arrive at any
-// time: its commands, mode, options and context gauge.
 const TURN_CONTENT = new Set<SessionUpdate['sessionUpdate']>([
   'agent_message_chunk',
   'agent_thought_chunk',
@@ -206,88 +151,44 @@ function compactionStatus(status: string): CompactionStatus | null {
   return (COMPACTION_STATUSES as readonly string[]).includes(status) ? status as CompactionStatus : null;
 }
 
-// The vendor refused the value itself, rather than failing the request:
-// codex-acp answers an unlisted value with JSON-RPC's invalid params, while
-// claude-agent-acp answers with an internal error whose detail names the
-// option. Anything else — a rate limit, a lost login — is a real failure and
-// must not be reported as a model the vendor does not have.
+// codex-acp uses -32602; claude-agent-acp returns an internal error naming the option.
 function refusedValue(error: unknown, id: string): boolean {
   return error instanceof RequestError
     && (error.code === -32602 || detailOf(error).includes(`config option ${id}`));
 }
 
-// Where a session sends what it produces. The root's are the runtime's own;
-// a fork's belong to the worker it was taken for.
 type SessionHooks = Pick<RuntimeOptions, 'onPermission' | 'onElicitation' | 'onUpdate'>;
 
-// Everything one session owns: what its reducer has folded so far, the turn
-// it is running, and who to hand the result to. Sessions on one process share
-// nothing but the process.
 interface SessionState {
   id: string;
-  // Where the session runs. A fork keeps its parent's too, since Claude's
-  // adapter looks a session up under the directory it was created in.
   directory: string;
   hooks: SessionHooks;
   model: string;
   modes: SessionMode[];
   currentModeId: string;
-  // Counts `current_mode_update`s, so a set-mode call can tell whether the
-  // vendor pushed a different mode while answering it.
   modeUpdates: number;
   configOptions: SessionConfigOption[];
-  // The effort the vendor picked for the session's model while Sirus had set
-  // none: that model's default, which an agent with no level runs at.
   modelEffort?: { model: string; value: string };
   effortSet?: boolean;
   context: ContextUsage | null;
-  // The running turn's tool calls, so each update folds into its call and a
-  // request from a vendor's subagent finds the Agent call it came from.
-  // Cleared when the turn ends: the transcript keeps them, and nothing more
-  // arrives for them.
   cost: number | null;
-  // What the usage updates of the turn in flight added up to, one per model
-  // call, and how many calls that was: a Codex turn's total, since codex-acp
-  // answers a prompt with its last call's usage alone. Codex repeats a call's
-  // count when only its rate limits changed, so a repeat is not counted.
   turnTokens: number;
   turnCalls: number;
   lastCallTokens: number | null;
   toolCalls: Map<string, ToolCallBlock>;
-  // Calls the user declined, or whose approval the turn's end withdrew, with
-  // why: the vendors report either as failed, and may report the call only
-  // after its approval was answered.
   stopped: Map<string, ToolCallOutcome>;
   tasks: Map<string, BackgroundTask>;
   stoppingTasks: Set<string>;
   stopBackgroundOnCancel: boolean;
-  // Summary chunks by compaction id, until the terminal update carries them.
   summaries: Map<string, string>;
-  // Compactions already reported as over. claude-agent-acp sends a second
-  // terminal update for the same compaction to enrich its token counts, and a
-  // `RuntimeUpdate` carries no id to merge the repeat onto, so it is dropped.
   compacted: Set<string>;
-  // The turn in progress: its signal answers permission requests, and an
-  // exception from `onUpdate` is kept to fail the turn with once it ends.
   turn: { signal: AbortSignal; error: Error | null } | null;
-  // A cancelled turn's `session/prompt` stays in flight until the vendor
-  // answers it; the next turn waits for that answer so the adapter never
-  // holds two prompts at once.
   inFlight: Promise<unknown>;
-  // Set when this session alone is gone: a fork that was disposed. The root
-  // never sets it, because disposing the root ends the process instead.
   closed: boolean;
-  // Set when a cancelled prompt went unanswered past its grace: the adapter
-  // is holding a turn nobody can end, so the session takes no more prompts
-  // and its owner rebuilds it.
   stuck: boolean;
-  // A load can replay transcript updates before it answers. Sirus already
-  // owns that transcript; only live metadata should reach its callbacks.
   reopening: boolean;
 }
 
-// The launch is the vendor's own; the test suite passes one that runs a
-// stand-in adapter.
 export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Launch): Promise<Runtime> {
   throwIfAborted(options.signal);
   if (options.resume) options = { ...options, directory: options.resume.directory };
@@ -296,8 +197,6 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
   const vendorName = VENDOR_INFO[options.vendor].displayName;
   const child = spawn(launch.command, launch.args, { stdio: ['pipe', 'pipe', 'pipe'], env: launch.env });
 
-  // Both adapters write their errors to stderr; the last lines are what the
-  // user sees when the process is lost.
   let stderrTail: string[] = [];
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', (chunk: string) => {
@@ -305,8 +204,6 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     stderrTail = stderrTail.slice(-STDERR_TAIL_LINES);
   });
 
-  // Once set, every call on every session of this process rejects with it:
-  // the runtime is lost and the participant rebuilds it.
   let dead: Error | null = null;
   const lost = (what: string): Error => new AdapterLostError(
     `${vendorName} adapter ${what}${stderrTail.length ? `: ${stderrTail.join(' | ')}` : ''}`,
@@ -314,9 +211,6 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
   child.on('error', error => { dead ??= lost(`failed to start (${error.message})`); });
   child.on('exit', (code, signal) => { dead ??= lost(`exited (${signal ?? code})`); });
 
-  // The error a failed request is reported as: the loss of the process or
-  // the connection when that is why it failed, the adapter's error, read for
-  // its words and category, otherwise.
   function settled(error: unknown): Error {
     if (dead) return dead;
     if (connection.signal.aborted) return (dead = lost('closed the connection'));
@@ -324,14 +218,9 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     return error instanceof Error ? error : new Error(String(error));
   }
 
-  // The live sessions by id, which is also the routing table: a session is
-  // in here exactly while updates for it should reach a caller.
   const sessions = new Map<string, SessionState>();
-  // A new session can send notices or recover background tasks before its
-  // response gives us its id.
   const openingUpdates = new Map<string, SessionUpdate[]>();
   let openingSessions = 0;
-  // What the adapter said it can do, read from the initialize response.
   let canFork = false;
   let canSteer = false;
 
@@ -383,16 +272,11 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
   }
 
   async function finishReopening(state: SessionState): Promise<void> {
-    // The SDK resolves responses ahead of its asynchronous notification
-    // handlers. Drain updates already read before enabling transcript output,
-    // including the last replay chunk immediately preceding the response.
+    // ACP SDK resolves responses before queued notification handlers run.
     await new Promise<void>(resolve => setImmediate(resolve));
     state.reopening = false;
   }
 
-  // The error a call on a session that can no longer answer rejects with.
-  // The loss of the process comes first: it is the whole runtime's, and a
-  // fork on a disposed process is lost rather than closed.
   function live(state: SessionState): void {
     if (dead) throw dead;
     if (state.closed) throw new Error(`${vendorName} runtime was disposed`);
@@ -400,6 +284,7 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
   }
 
   function compaction(state: SessionState, id: string, status: CompactionStatus): RuntimeUpdate | null {
+    // claude-agent-acp emits a duplicate terminal update for the same compaction.
     if (state.compacted.has(id)) return null;
     const summary = state.summaries.get(id);
     if (status !== 'in_progress') {
@@ -432,8 +317,6 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
         };
       case 'tool_call':
       case 'tool_call_update': {
-        // codex-acp reports its own compaction as a tool call tagged in
-        // `_meta`, not as a compaction update; Sirus shows it as the latter.
         if (update._meta?.contextCompaction) {
           const status = compactionStatus(update.status ?? 'in_progress');
           return status ? compaction(state, update.toolCallId, status) : null;
@@ -464,7 +347,6 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
       case 'compaction_update': {
         const status = compactionStatus(update.status);
         if (!status) return null;
-        // The update's own summary replaces whatever the chunks built up.
         if (update.summary) state.summaries.set(update.compactionId, textOf(update.summary));
         return compaction(state, update.compactionId, status);
       }
@@ -486,22 +368,12 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
           })),
         };
       default:
-        // User message echoes and session info carry nothing the transcript
-        // records.
         return null;
     }
   }
 
-  // The sessions the vendor opened on its own for a subagent of one of ours,
-  // by id, and the session each works for. Sirus advertises no subagent
-  // sessions, so neither adapter should announce one; if one does, what it
-  // asks still reaches the user.
   const subagentOwners = new Map<string, SessionState>();
 
-  // Who answers a request naming a session this client never opened: the
-  // session whose subagent it is, known from its announcement or from the
-  // Agent call Claude says it came from. A request from a fork already
-  // closed matches neither and is cancelled, as before.
   function answeringSession(sessionId: string, request: unknown): SessionState | undefined {
     const own = sessions.get(sessionId) ?? subagentOwners.get(sessionId);
     if (own) return own;
@@ -509,13 +381,6 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     return parentCall ? [...sessions.values()].find(state => state.toolCalls.has(parentCall)) : undefined;
   }
 
-  // An update for a session nobody is listening to any more — a fork closed
-  // while the vendor was still streaming — is dropped, and so is anything a
-  // vendor's own subagent streams: only its announcement is kept, so its
-  // requests can be routed. So is a turn's content arriving while the
-  // session runs none: what the adapter still streams for a cancelled prompt
-  // until it answers it, which the next prompt waits for with its reply
-  // already listening.
   function receive(sessionId: string, update: SessionUpdate): void {
     const announced = announcedSubagent(update);
     if (announced) {
@@ -559,10 +424,6 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     const state = answeringSession(request.sessionId, request.toolCall);
     const signal = state?.turn?.signal;
     if (!state || !signal || signal.aborted) return PERMISSION_CANCELLED;
-    // The request is a partial update of a call the vendor has already
-    // reported, which it sends before asking: the diff, the plan or the command
-    // is in that report, and the request may carry only its id, title and
-    // arguments. Whoever answers gets the whole call.
     const toolCall = toolCallBlockFrom(request.toolCall, state.toolCalls.get(request.toolCall.toolCallId));
     let response: RequestPermissionResponse;
     try {
@@ -581,8 +442,6 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     return response;
   }
 
-  // Records why a call will not run, and says so at once when the call is
-  // already in the transcript.
   function stopCall(state: SessionState, id: string, outcome: ToolCallOutcome): void {
     state.stopped.set(id, outcome);
     const call = state.toolCalls.get(id);
@@ -596,15 +455,11 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     }
   }
 
-  // A question outside a turn, or one tied to no session (asked while the
-  // adapter is still starting up), has nobody to answer it.
   async function elicitation(request: CreateElicitationRequest, requestSignal: AbortSignal): Promise<CreateElicitationResponse> {
     const sessionId = 'sessionId' in request && typeof request.sessionId === 'string' ? request.sessionId : null;
     const state = sessionId ? answeringSession(sessionId, request) : undefined;
     const turnSignal = state?.turn?.signal;
     if (!state || !turnSignal) return QUESTION_CANCELLED;
-    // Codex can withdraw a question without ending the turn, including when
-    // it auto-resolves one. The card must stop waiting along with the request.
     const signal = AbortSignal.any([turnSignal, requestSignal]);
     if (signal.aborted) return QUESTION_CANCELLED;
     if (!state.hooks.onElicitation) return QUESTION_DECLINED;
@@ -616,15 +471,11 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     }
   }
 
-  // The casts bridge node's web-stream types and the runtime's globals, which
-  // name the same objects.
   const stream = ndJsonStream(
     Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
     Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>,
   );
-  // Stable ACP's schema does not include AIR task notifications. Route only
-  // those extensions before validation; standard updates keep the SDK's
-  // schema checks.
+  // ACP SDK schema rejects AIR async_task and _claude/sdkMessage extensions.
   const readable = stream.readable.pipeThrough(new TransformStream({
     transform(message, controller) {
       if ('method' in message && message.method === methods.client.session.update && !('id' in message)) {
@@ -634,13 +485,12 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
           return;
         }
       }
-      // Claude's init frame, forwarded raw: the one read is its MCP servers.
       if ('method' in message && message.method === SDK_MESSAGE_METHOD && !('id' in message)) {
         const params = message.params as { sessionId?: unknown; message?: unknown } | undefined;
         const state = typeof params?.sessionId === 'string' ? sessions.get(params.sessionId) : undefined;
         const servers = mcpServersIn(params?.message);
         if (state && servers && !state.reopening) {
-          try { state.hooks.onUpdate({ type: 'mcp_servers', servers }); } catch { /* advisory */ }
+          try { state.hooks.onUpdate({ type: 'mcp_servers', servers }); } catch {}
         }
         return;
       }
@@ -655,17 +505,12 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
   void connection.closed.then(() => { dead ??= lost('closed the connection'); });
 
   let disposed = false;
-  // Ends the process, and with it every session on it. Forks do not come
-  // through here: they close their own session and leave the process alone.
   function disposeProcess(): void {
     if (disposed) return;
     disposed = true;
     dead ??= new Error(`${vendorName} runtime was disposed`);
     connection.close();
     if (child.exitCode === null && child.signalCode === null) {
-      // EOF on stdin is how both adapters learn to stop and take their own
-      // child (the CLI, the app-server) with them; the signals are for one
-      // that does not.
       child.stdin.end();
       child.kill('SIGTERM');
       const force = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS);
@@ -674,9 +519,6 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     }
   }
 
-  // Ends one forked session: stop routing to it and tell the adapter to drop
-  // it, which frees the vendor's own session state. The process stays up for
-  // the owner and the other forks.
   function closeSession(state: SessionState): void {
     if (state.closed) return;
     state.closed = true;
@@ -685,9 +527,7 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     void connection.agent.request(methods.agent.session.close, { sessionId: state.id }).catch(() => undefined);
   }
 
-  // The prompt's text goes last, after its context and images, the way
-  // Claude Code's own input is sent: its last text block is where it looks
-  // for a slash command, and what comes before rides along with it.
+  // Claude Code only detects slash commands in the last text block.
   function promptBlocks(input: PromptInput): ContentBlock[] {
     return [
       ...(input.context ? [{ type: 'text' as const, text: input.context }] : []),
@@ -714,8 +554,6 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
       state.stopBackgroundOnCancel = true;
       for (const task of state.tasks.values()) if (task.canStop) stopCancelledTask(state, task.id);
       void connection.agent.notify(methods.agent.session.cancel, { sessionId: state.id }).catch(() => undefined);
-      // The next prompt waits for this one's answer; one that never comes
-      // must not hold it for good.
       const timer = setTimeout(() => {
         if (answered) return;
         state.stuck = true;
@@ -736,8 +574,7 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
       const costBefore = state.cost ?? 0;
       const response = await abortable(request, signal);
       if (response.stopReason === 'cancelled' && signal.aborted) throw abortReason(signal);
-      // The SDK answers a request ahead of the notifications read before it,
-      // and the vendor's last usage and cost updates are among those.
+      // ACP SDK resolves responses before queued usage/cost notifications run.
       await new Promise<void>(resolve => setImmediate(resolve));
       const usage = usageOfTurn(state, response.usage, state.cost === null ? null : state.cost - costBefore);
       if (usage) state.hooks.onUpdate({ type: 'usage', usage });
@@ -753,11 +590,6 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     }
   }
 
-  // What the turn used: the prompt response's tally, which is the whole
-  // turn's from Claude and the last call's from Codex. A Codex turn of several
-  // calls is what their usage updates added up to, without a breakdown. A
-  // turn that counted nothing and cost nothing, such as Claude's /compact,
-  // reports nothing.
   function usageOfTurn(state: SessionState, reported: Usage | null | undefined, cost: number | null): TurnUsage | null {
     const usage = launch.turnTokens === 'usage_updates' && (state.turnCalls > 1 || !reported)
       ? { totalTokens: state.turnTokens, ...(cost !== null && cost > 0 ? { costUsd: cost } : {}) }
@@ -785,9 +617,6 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     });
   }
 
-  // The mode the session is in, as Sirus's own: the one of the three the launch
-  // spec lists the vendor's mode under, or none when it is one of the vendor's
-  // own.
   function currentMode(state: SessionState): VendorMode {
     const listed = state.modes.find(candidate => candidate.id === state.currentModeId);
     const permissionMode = PERMISSION_MODES.find(candidate => launch.modes[candidate] === state.currentModeId);
@@ -797,12 +626,7 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
   async function setPermissionMode(state: SessionState, mode: PermissionMode): Promise<VendorMode> {
     live(state);
     const modeId = launch.modes[mode];
-    // A mode the session does not list is not asked for, and the session stays
-    // where it is: the result is the mode it is on, which is not the one
-    // asked for, and the caller says so.
     if (state.modes.some(candidate => candidate.id === modeId)) {
-      // A mode the vendor pushes while answering wins over the one asked for
-      // (Claude drops to accept-edits when the model lacks auto mode).
       const seen = state.modeUpdates;
       try {
         await connection.agent.request(methods.agent.session.setMode, { sessionId: state.id, modeId });
@@ -814,9 +638,6 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     return currentMode(state);
   }
 
-  // Sends the value and says whether it took. The offered values are a hint,
-  // not the whole truth — claude-agent-acp resolves ids it never lists, taking
-  // `claude-sonnet-5` for `sonnet` — so asking is the only way to know.
   async function setOption(state: SessionState, id: string, value: string): Promise<boolean> {
     const option = selectOption(state.configOptions, id);
     if (!option) return false;
@@ -839,14 +660,10 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     live(state);
     if (!(await setOption(state, 'model', next))) return false;
     state.model = next;
-    // The effort option is the new model's now.
     reportEfforts(state);
     return true;
   }
 
-  // The depths the effort option offers for the model the session is on:
-  // none when the model has no such option (Claude's Haiku), and nothing to
-  // report when the session lists no model option to tie them to.
   function reportEfforts(state: SessionState): void {
     const update = effortsUpdate(state);
     if (update) state.hooks.onUpdate(update);
@@ -857,9 +674,6 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     if (!selectOption(state.configOptions, 'model')) return null;
     const option = selectOption(state.configOptions, EFFORT_OPTION_IDS[options.vendor]);
     const efforts = option ? selectValues(option) : [];
-    // The model's default is known only when the vendor names it as one of
-    // the levels. Claude, unset, stands on a row of its own ("default") that
-    // says nothing about the level; it is still the value that returns there.
     const modelDefault = modelEffortOf(state);
     const known = offeredThinkingLevels(efforts)?.find(level => level === modelDefault);
     return { type: 'efforts', efforts, ...(known ? { default: known } : {}) };
@@ -879,22 +693,14 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     const option = selectOption(state.configOptions, EFFORT_OPTION_IDS[options.vendor]);
     if (!option) return;
     if (!level) {
-      // Back to the model's default, when this session has seen what it is.
       const modelDefault = modelEffortOf(state);
       if (state.effortSet && modelDefault && await setOption(state, option.id, modelDefault)) state.effortSet = false;
       return;
     }
-    // Exactly what the participant records as the level it runs at.
     const value = fitThinkingLevel(level, offeredThinkingLevels(selectValues(option)) ?? []);
     if (value && await setOption(state, option.id, value)) state.effortSet = true;
   }
 
-  // What every session takes on before its first prompt, in the order the
-  // adapters want it: the mode first, since it decides what the model may do,
-  // then the model, then the depth, when the agent has one; without one the
-  // model keeps the default the vendor picked for it. A model the vendor
-  // refuses fails the session outright — a fresh runtime would fall back to
-  // another, but a fork exists only to carry this conversation on.
   async function configure(state: SessionState, mode: PermissionMode, model: string, level: ThinkingLevel | undefined): Promise<void> {
     await setPermissionMode(state, mode);
     const modelOption = selectOption(state.configOptions, 'model');
@@ -910,9 +716,6 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
   async function steer(state: SessionState, text: string): Promise<void> {
     live(state);
     if (!canSteer) throw new Error(`The ${vendorName} adapter cannot take a message mid-turn`);
-    // Asked here as well as by the adapter: the answer is the caller's to
-    // report, and an adapter that has already let its turn settle would
-    // otherwise decide it for us.
     if (!state.turn) throw new Error(`The ${vendorName} runtime is not running a prompt`);
     let response: SteeringResponse;
     try {
@@ -937,9 +740,6 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     throwIfAborted(forked.setupSignal);
     if (!canFork) throw new Error(`The ${vendorName} adapter cannot fork a session`);
     const opening = openFork();
-    // The vendor may answer a fork request after its caller has gone away.
-    // Let cancellation release the caller promptly, then close that session
-    // when the outstanding request finally settles.
     void opening.then(runtime => {
       if (forked.setupSignal?.aborted) runtime.dispose();
     }).catch(() => undefined);
@@ -962,17 +762,13 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
       try {
         ({ opened: created, state } = await openSession(() => connection.agent.request(methods.agent.session.fork, {
           sessionId: parent.id,
-          // Where the adapter finds the session being forked when the fork only
-          // copies its transcript, and where the new session runs when it does
-          // not; the launch spec says which this vendor does.
+          // claude-agent-acp locates the parent transcript under parent.directory.
           cwd: options.vendor === 'claude' ? parent.directory : forked.directory,
           ...extras,
         }), forked.directory, forked, parent.model));
       } catch (error) {
         throw settled(error);
       }
-      // Registered before the resume, since the adapter starts pushing updates
-      // for the new session the moment it opens it.
       try {
         throwIfAborted(forked.setupSignal);
         state.reopening = launch.forkNeedsResume;
@@ -1016,10 +812,6 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     };
   }
 
-  // Startup waits on the adapter several times over, and one that never
-  // answers would hold the turn for good. Cancelling the turn, which the
-  // user or a worker's watchdog does, ends the process instead, and that
-  // fails whichever request is still waiting.
   const cancelStartup = () => disposeProcess();
   options.signal?.addEventListener('abort', cancelStartup, { once: true });
   try {
@@ -1030,9 +822,6 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
       clientInfo: { name: 'sirus', version: SIRUS_VERSION },
       clientCapabilities: CLIENT_CAPABILITIES,
     });
-    // Both adapters list `fork` among their session capabilities and answer
-    // `_meta.steering.supported`; a vendor that does not is told so by name
-    // rather than made to fail at the wire.
     canFork = initialized.agentCapabilities?.sessionCapabilities?.fork != null;
     const meta = initialized._meta as { steering?: { supported?: boolean } } | null | undefined;
     canSteer = meta?.steering?.supported === true;
@@ -1055,8 +844,6 @@ export async function startAcpRuntime(options: RuntimeOptions, testLaunch?: Laun
     let session;
     let state: SessionState;
     if (options.resume) {
-      // Resume preserves the conversation without replay; older adapters may
-      // offer only load, whose historical notifications are discarded below.
       const capabilities = initialized.agentCapabilities;
       const method = capabilities?.sessionCapabilities?.resume != null
         ? methods.agent.session.resume

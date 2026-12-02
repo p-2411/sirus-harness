@@ -6,19 +6,10 @@ import { abortReason, abortable, throwIfAborted } from '../../../abort';
 import { SIRUS_VERSION } from '../../../version';
 import { subscriptionEnvironment } from '../profiles';
 
-// The ChatGPT account behind a Codex subscription: signing in, who is signed
-// in, and what allowance is left. Conversations run over ACP, which carries
-// none of that, so this file talks to `codex app-server` itself: a JSON-RPC
-// client over stdio reduced to the account requests, started for one call
-// and closed after it. The login lives in Codex's own store; Sirus never
-// sees the credential.
-
 type Json = Record<string, unknown>;
 
 type NotificationHandler = (method: string, params: Json) => void;
 
-// Someone waiting on a notification: told of each one that arrives, and of
-// the app-server's end, after which none will.
 interface Waiter {
   notified: NotificationHandler;
   failed: (error: Error) => void;
@@ -33,11 +24,6 @@ const TARGET_TRIPLES: Record<string, string> = {
   'win32-x64': 'x86_64-pc-windows-msvc',
 };
 
-// The Codex binary arrives through the ACP adapter's dependency on
-// @openai/codex, which ships it in a per-platform package. Null when that
-// package is not installed for this platform: the account requests below
-// then run whatever `codex` is on PATH, and the launch lets the adapter
-// find its own.
 export function codexBinaryPath(): string | null {
   const key = `${process.platform}-${process.arch}`;
   const triple = TARGET_TRIPLES[key];
@@ -55,9 +41,6 @@ export function codexBinaryPath(): string | null {
   }
 }
 
-// Newline-delimited JSON-RPC: client requests with ids, server notifications
-// without, and the odd server-initiated request, which nothing here can
-// answer and is declined.
 export class CodexRpc {
   private child: ChildProcessWithoutNullStreams;
   private nextId = 1;
@@ -69,7 +52,6 @@ export class CodexRpc {
 
   private constructor(child: ChildProcessWithoutNullStreams) {
     this.child = child;
-    // A Sirus process that dies mid-call must not leave an app-server behind.
     process.once('exit', this.onProcessExit);
 
     let buffer = '';
@@ -99,10 +81,7 @@ export class CodexRpc {
     });
   }
 
-  // An app-server on the profile's store, initialized. A profile other than
-  // the default keeps its login in a file: the keychain entry belongs to
-  // the default profile. The process is the caller's only once this
-  // resolves, so a start that is aborted or fails closes it here.
+  // Non-default profiles use file auth so they do not overwrite the default keychain entry.
   static async start(profile = 'default', signal?: AbortSignal): Promise<CodexRpc> {
     throwIfAborted(signal);
     const args = ['app-server', '--listen', 'stdio://'];
@@ -137,8 +116,6 @@ export class CodexRpc {
     this.write({ method, params });
   }
 
-  // Resolves when a notification satisfying the predicate arrives, and
-  // rejects with the reason the app-server went if it goes first.
   waitForNotification(
     method: string,
     predicate: (params: Json) => boolean,
@@ -157,7 +134,6 @@ export class CodexRpc {
         settle();
         reject(new Error(`Timed out waiting for ${method}`));
       }, timeoutMs);
-      // A wait must not keep the CLI alive after the app-server is gone.
       timer.unref();
       const onAbort = () => {
         settle();
@@ -201,7 +177,7 @@ export class CodexRpc {
     try {
       message = JSON.parse(line) as Json;
     } catch {
-      return; // not protocol traffic
+      return;
     }
     const id = message.id;
     const method = message.method;
@@ -226,8 +202,6 @@ export class CodexRpc {
   }
 }
 
-// One call, one app-server: started, used, closed. Starting one takes a
-// fifth of a second, so nothing is kept between calls.
 async function withCodex<T>(
   profile: string,
   signal: AbortSignal | undefined,
@@ -256,13 +230,10 @@ export function readCodexAccount(profile = 'default', signal?: AbortSignal): Pro
   return withCodex(profile, signal, readAccount);
 }
 
-// The raw `account/rateLimits/read` response; `../usage.ts` normalises it.
 export function readCodexRateLimits(profile = 'default', signal?: AbortSignal): Promise<unknown> {
   return withCodex(profile, signal, rpc => rpc.request('account/rateLimits/read'));
 }
 
-// Signs the profile in to ChatGPT in the browser, or reports the account
-// already there. `onAuthUrl` gets the sign-in link as soon as Codex has one.
 export function loginCodex(
   profile: string,
   onAuthUrl: (url: string) => void,
@@ -275,7 +246,6 @@ export function loginCodex(
     const start = await rpc.request<Json>('account/login/start', { type: 'chatgpt' });
     const loginId = start.loginId;
     onAuthUrl(String(start.authUrl));
-    // Told before the process goes, so Codex ends the browser flow cleanly.
     const cancelLogin = () => { void rpc.request('account/login/cancel', { loginId }).catch(() => void 0); };
     signal?.addEventListener('abort', cancelLogin, { once: true });
     let completed: Json;

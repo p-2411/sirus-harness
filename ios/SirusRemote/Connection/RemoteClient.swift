@@ -1,9 +1,6 @@
 import Foundation
 import Observation
 
-// One WebSocket to one Sirus process: its session list, the one conversation
-// subscribed to, and requests answered by id. It reconnects with backoff
-// while the app is in front, and resubscribes when it does.
 @MainActor @Observable final class RemoteClient {
     enum Link: Equatable { case connecting, live, offline }
 
@@ -13,17 +10,11 @@ import Observation
     private(set) var sessions: [RemoteSession] = []
     private(set) var focus: Focus?
 
-    // The subscribed conversation. Rows are upserted by id, so a row that is
-    // still being written is replaced where it stands.
     private(set) var subscription: (sessionId: String, participant: String)?
     private(set) var header: Header?
     private(set) var rows: [Row] = []
     private(set) var requests: [Request] = []
-    // Whether the subscribed conversation's first view has arrived, so an
-    // empty list is known to be empty rather than still on its way.
     private(set) var loaded = false
-    // The last thing Sirus said in the subscribed conversation, numbered so
-    // that saying the same words again is still news.
     private(set) var said: (number: Int, text: String, failed: Bool)?
 
     @ObservationIgnored var onSessions: (@MainActor (RemoteClient) -> Void)?
@@ -51,7 +42,6 @@ import Observation
         if socket == nil || link == .offline { connect() }
     }
 
-    // Closes the socket while the app is away; start() brings it back.
     func stop() {
         running = false
         retry?.cancel()
@@ -66,8 +56,6 @@ import Observation
             header = nil
             requests = []
         }
-        // Another agent in the same session keeps the header, tabs included,
-        // so the switch animates; only its conversation starts afresh.
         if subscription?.sessionId != sessionId || subscription?.participant != participant {
             subscription = (sessionId, participant)
             rows = []
@@ -76,8 +64,6 @@ import Observation
         _ = try await request(.subscribe(sessionId, participant))
     }
 
-    // Whether this conversation's own rows are here: subscribed to, and its
-    // first view arrived. Until then the rows are another's, or none yet.
     func shows(_ sessionId: String, _ participant: String) -> Bool {
         loaded && subscription?.sessionId == sessionId && subscription?.participant == participant
     }
@@ -160,8 +146,6 @@ import Observation
         }
     }
 
-    // The server greets a new socket with the session list; a reconnect
-    // takes up the conversation it had open.
     private func becameLive() {
         link = .live
         attempts = 0

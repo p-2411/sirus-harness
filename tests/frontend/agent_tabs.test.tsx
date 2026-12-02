@@ -52,7 +52,7 @@ test('agent tabs switch transcripts and preserve drafts and cursor editing', asy
     expect(chat.output()).toContain('Builder-only answer');
     expect(chat.output()).not.toContain('Reviewer-only answer');
     await chat.press('build draft');
-    await chat.press('\x1bb'); // Word movement remains available while arrows switch agents.
+    await chat.press('\x1bb');
     await chat.select('right');
     expect(session.getSelectedParticipant()).toBe('reviewer');
     expect(chat.output()).toContain('Reviewer-only answer');
@@ -184,8 +184,6 @@ test('a background approval marks its agent without taking over the selected inp
 });
 
 test('model and reasoning commands configure the selected agent', async () => {
-  // `/model` takes only what a vendor listed, of a vendor the user is signed
-  // in to, so Codex has listed its models and is signed in.
   const previousDirectory = process.env.SIRUS_DATA_DIR;
   process.env.SIRUS_DATA_DIR = mkdtempSync(join(tmpdir(), 'sirus-agent-tabs-models-'));
   rememberListedModels('gpt', [{ id: 'gpt-5.6-luna', description: '' }]);
@@ -218,7 +216,6 @@ test('a queued command keeps explicit recipients when its text mentions other ag
   session.queueMessage('/inspect @sirus and @reviewer', undefined, undefined, ['reviewer']);
   const chat = screen(session);
   try {
-    // Ctrl+Enter: deliver the queue now.
     await session.deliverQueuedMessages();
     await chat.waitFor(() => session.getStatus() === 'idle' && calls.length > 0);
     expect(calls).toEqual(['reviewer']);

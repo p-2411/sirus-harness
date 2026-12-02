@@ -27,7 +27,6 @@ const isWorker = (options: RuntimeOptions) => options.systemPrompt.includes('You
 const git = (directory: string, args: readonly string[]) =>
   execFileSync('git', ['-C', directory, ...args], { encoding: 'utf8' });
 
-// A worker that ends wakes its owner, and nobody awaits that turn.
 async function until(condition: () => boolean, what: string): Promise<void> {
   for (let attempt = 0; attempt < 400; attempt++) {
     if (condition()) return;
@@ -74,8 +73,6 @@ test('directory activity and worker counts use the physical directory across sym
   }
 });
 
-// The vendor runs its own tools now: the scripted turn edits the file itself
-// and reports the call the way an adapter would.
 function writeResponse(content: string = 'agent edit'): ScriptedBinding {
   return bindScriptedRuntime(model, (_input, emit, options) => {
     const oldText = readFileSync(path.join(options.directory, 'file.txt'), 'utf8');
@@ -109,8 +106,6 @@ describe('session checkpoint integration', () => {
     expect(binding.runtimes[0].disposed).toBe(false);
   });
 
-  // The prompt goes back where the user wrote it: the tab it was sent from,
-  // or the one an opening @mention followed it to. Other tabs keep their drafts.
   test('a chat rewind opens the fork on the prompt’s tab with the prompt in that tab’s draft', async () => {
     bindScriptedRuntime(model, (_input, emit) => { emit({ type: 'text', text: 'Done' }); });
     session.addParticipant('peer', model);
@@ -135,9 +130,6 @@ describe('session checkpoint integration', () => {
     }
   });
 
-  // A worker's report is a hidden entry Sirus wrote: rewinding to before it
-  // opens the owner's tab with nothing of the report in the input, and what
-  // was half written there stays.
   test('a chat rewind to before a worker report keeps the owner tab\'s draft', async () => {
     bindScriptedRuntime(model, async (input, emit, options) => {
       if (!isWorker(options) && input.text === 'Delegate it') {
@@ -310,13 +302,10 @@ describe('session checkpoint integration', () => {
     }
   });
 
-  // What /new and /clear open: the same settings, and no part of the record,
-  // the vendor conversation included.
   test('a successor starts its own vendor session while the source remains resumable', async () => {
     const previousHome = process.env.CODEX_HOME;
     process.env.CODEX_HOME = root;
     const binding = bindScriptedRuntime(model, (_input, emit) => { emit({ type: 'text', text: 'Done' }); }, true);
-    // Naming the new session starts a bare runtime of its own; only the agents' are counted.
     const participantStarts = () => binding.starts.filter(start => !start.bare);
     let successor: Session | undefined;
     try {
@@ -361,8 +350,6 @@ describe('session checkpoint integration', () => {
     const firstGate = new Promise<void>(resolve => { releaseFirst = resolve; });
     let turnNumber = 0;
     bindScriptedRuntime(model, async (_input, emit, options, _signal, runtime) => {
-      // A vendor that cannot accept the safe-point delivery leaves the
-      // follow-up queued for a separate turn, with its own checkpoint.
       runtime.steer = async () => { throw new Error('Steering unavailable'); };
       const number = ++turnNumber;
       if (number === 1) await firstGate;
@@ -499,8 +486,6 @@ describe('session checkpoint integration', () => {
       try {
         expect(owner.getStatus()).toBe('idle');
         expect(worker.status).toBe('working');
-        // A project that is not a git repository has no worktree to give it,
-        // so it works in the directory everything else is working in.
         expect(worker.branch).toBeNull();
         expect(worker.directory).toBe(project);
         await expect(session.rewind(checkpoint.id, { files: true, chat: false }))
@@ -598,8 +583,6 @@ describe('session checkpoint integration', () => {
       expect(readFileSync(path.join(worktree, 'file.txt'), 'utf8')).toBe('committed');
       expect(git(repository, ['branch', '--list', branch])).toContain(branch);
 
-      // Its work is not in the project, so nothing it does blocks a rewind
-      // of the files there.
       const [checkpoint] = owner.getCheckpoints();
       expect(readFileSync(path.join(repository, 'file.txt'), 'utf8')).toBe('agent edit');
       await owner.rewind(checkpoint.id, { files: true, chat: false });
@@ -609,7 +592,6 @@ describe('session checkpoint integration', () => {
       release();
       await owner.dispose();
     }
-    // The worktree goes with the session; the branch is left to be merged.
     expect(existsSync(worktree)).toBe(false);
     expect(git(repository, ['branch', '--list', branch]).trim()).toBe('');
     expect(git(repository, ['worktree', 'list'])).not.toContain(worktree);
@@ -644,7 +626,6 @@ describe('session checkpoint integration', () => {
       const [checkpoint] = restorer.getCheckpoints();
       await owner.sendMessage({ role: 'user', content: [{ type: 'text', text: 'Delegate it' }] });
       const [worker] = owner.getWorkers();
-      // It works in a worktree of its own, so the files here may be restored.
       expect(worker.branch).not.toBeNull();
 
       const rewind = restorer.rewind(checkpoint.id, { files: true, chat: false });
@@ -653,7 +634,6 @@ describe('session checkpoint integration', () => {
       expect(worker.reported).toBe(false);
       finishRestore();
       await rewind;
-      // Nothing else happens in the owner's session, and the report goes out.
       await until(() => worker.reported && owner.getStatus() === 'idle', 'the report turn');
       expect(prompts.at(-1)).toContain('Worker result');
     } finally {
@@ -667,8 +647,6 @@ describe('session checkpoint integration', () => {
 
   test('a worktree git fails to cut fails the spawn and leaves nothing of it behind', async () => {
     const repository = committedRepository();
-    // A file where the session's worktrees go: the project has a commit to
-    // branch from, but git has nowhere to put the checkout.
     mkdirSync(path.join(root, 'state', 'worktrees'), { recursive: true });
     writeFileSync(path.join(root, 'state', 'worktrees', 'worktree-failure'), '');
     bindScriptedRuntime(model, () => {});
@@ -676,7 +654,6 @@ describe('session checkpoint integration', () => {
     try {
       await expect(owner.subagentHostFor('sirus')!.spawn('Work on your own branch', { isolation: 'worktree' }, { callId: 'spawn' }))
         .rejects.toThrow('Could not create a worktree for the worker: fatal: could not create leading directories');
-      // No worker went to work in the project instead.
       expect(owner.getWorkers()).toEqual([]);
       expect(git(repository, ['branch', '--list', 'sirus/*'])).toBe('');
       expect(git(repository, ['worktree', 'list']).trim().split('\n')).toHaveLength(1);
@@ -685,8 +662,6 @@ describe('session checkpoint integration', () => {
     }
   });
 
-  // A queued /rewind of the last turn means the last turn when it was typed:
-  // a prompt typed after it waits behind it rather than becoming that turn.
   test('a queued rewind of the last turn does not rewind a turn typed after it', async () => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
@@ -756,7 +731,6 @@ test('changed worktrees survive completion and disposal, including committed cha
   }
 });
 
-// A git project with one commit, which a worker's worktree can be cut from.
 function committedRepository(): string {
   const repository = path.join(root, 'repository');
   mkdirSync(repository);

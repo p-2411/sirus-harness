@@ -185,10 +185,7 @@ describe('MemoryStore', () => {
       .toEqual(['unique']);
     store.close();
 
-    // The assertions above hold purely from `save`'s read-then-update branch and would
-    // still pass even if the `memories_scope_name` unique index (schema.ts) were dropped.
-    // Exercise the index directly: a raw insert duplicating the same (scope_id, name)
-    // pair must be rejected by sqlite itself.
+    // Verify the SQLite unique index directly, bypassing save()'s read-then-update.
     const raw = new Database(databasePath, { strict: true });
     sqliteVec.load(raw);
     const scopeId = raw.query<{ id: number }, [string]>(
@@ -212,7 +209,6 @@ describe('MemoryStore', () => {
     expect(second.id).toBe(first.id);
     expect(store.get(target('project', projectA), 'overlap')?.content).toBe('A dog memory.');
 
-    // A save of an existing name that its delete overtakes writes it anew.
     const saving = store.save(target('project', projectA), { name: 'overlap', content: 'A new cat memory.' });
     expect(store.delete(target('project', projectA), 'overlap')).toBe(true);
     expect(await saving).toMatchObject({ name: 'overlap', content: 'A new cat memory.' });
@@ -236,14 +232,10 @@ describe('MemoryStore', () => {
         : new Float32Array([0, 1]),
     };
     const migrated = openMemoryStore({ databasePath, embedder: replacement });
-    // The search starts the reindex, which reads every memory before it
-    // embeds them; the delete lands while it embeds. A vector left for the
-    // deleted memory would be the nearest one and hide the memory that is left.
     const searching = migrated.search('global', projectA, 'dog', 1);
     expect(migrated.delete(target('global', projectA), 'deleted')).toBe(true);
     expect((await searching).map(memory => memory.name)).toEqual(['kept']);
 
-    // The deleted memory held the highest id, which the next one reuses.
     const fresh = await migrated.save(target('global', projectA), { name: 'fresh', content: 'A new dog memory.' });
     expect((await migrated.search('global', projectA, 'dog', 1))[0].id).toBe(fresh.id);
     migrated.close();
